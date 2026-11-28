@@ -22,6 +22,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  # actions: write lets workers start CI on their branches (gh workflow run).
+  actions: write
   contents: write
   issues: write
   pull-requests: write
