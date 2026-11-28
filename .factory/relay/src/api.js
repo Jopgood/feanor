@@ -3,7 +3,7 @@
 //
 // Local only for now: requests must come from localhost, and CONSOLE_USER says
 // who acts. Hosting and Cloudflare Access come later.
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml } from "../../runner/yaml.mjs";
 import { readState, runEntries } from "../../runner/state.mjs";
 
 const WORKFLOW = "factory.yml";
