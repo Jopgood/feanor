@@ -1,2 +1,69 @@
-# feanor
-A software factory: headless Claude Code workers on GitHub Actions, driven from Linear or GitHub issues.
+# Feanor
+
+A software factory you install in your own repository. File an issue in Linear or GitHub, and headless Claude Code workers on GitHub Actions triage it, write a spec when one is needed, implement it and open a draft pull request. When a stage needs you, it asks in the issue and waits for your reply.
+
+This repository runs Feanor on itself: its own issues are built by its own factory.
+
+## How a task moves
+
+1. A task starts from:
+   - the `factory` label on a GitHub issue, or on a Linear issue in the configured project
+   - an `@factory` comment
+   - an error monitor alert
+2. A Linear issue gets a GitHub tracking issue, moves to In Progress and loses the label, so adding the label again starts a new run. The conversation stays in Linear; the tracking issue holds only the task state.
+3. The runner walks the blueprint in `.factory/factory.yaml`: triage → spec → implement → handoff. Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
+4. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage.
+5. The factory opens draft pull requests only. Merging stays with you.
+
+Only comments from repo owners, members and collaborators reach the factory. Issue and payload text is passed to workers as untrusted data.
+
+| Piece        | Where                                                                    |
+| ------------ | ------------------------------------------------------------------------ |
+| Trigger      | `.github/workflows/factory.yml`                                          |
+| Runner       | `.factory/runner/run-stage.mjs`                                          |
+| Definition   | `.factory/`: `factory.yaml`, workers, stages, skills, automations         |
+| Task state   | One hidden comment on the tracking issue                                 |
+| Webhooks     | `.factory/relay/`: a Cloudflare Worker that verifies webhooks and dispatches |
+| Linear       | `.factory/runner/linear-intake.mjs`, run by the relay or a 30-minute cron |
+
+## Install in your repository
+
+1. Copy `.factory/` and `.github/workflows/factory.yml` into your repository.
+2. Point it at your project:
+   - `.factory/factory.yaml`: `repositories`
+   - `.factory/automations/github-issues/automation.md`: `repos`
+   - `.factory/automations/linear-issues/automation.md`: `teams` (the Linear team key) and `projects`
+   - `.factory/relay/wrangler.jsonc`: `GITHUB_REPO`
+3. Add your project's own setup to the Install step in `factory.yml` if it needs more than `pnpm install` or `npm ci`. Workers follow your repository's `AGENTS.md` for which checks to run.
+4. Set the secrets and permissions:
+
+```sh
+claude setup-token                                # then:
+gh secret set CLAUDE_CODE_OAUTH_TOKEN             # or: gh secret set ANTHROPIC_API_KEY
+gh secret set LINEAR_API_KEY                      # Linear → Settings → Security & access → Personal API keys
+gh label create factory --color 5319e7 --description "Send to the factory"
+gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
+  -f default_workflow_permissions=write -F can_approve_pull_request_reviews=false
+```
+
+Also turn on "Allow GitHub Actions to create and approve pull requests" under Settings → Actions. Pull requests opened with the default token don't start other workflows; to run CI on factory pull requests, add a fine-grained token as `FACTORY_GH_TOKEN`.
+
+### Relay (optional, for instant Linear pickup)
+
+```sh
+cd .factory/relay && npx wrangler deploy
+npx wrangler secret put GITHUB_TOKEN            # fine-grained token for your repo: Contents read and write
+npx wrangler secret put LINEAR_WEBHOOK_SECRET   # from the Linear webhook below
+npx wrangler secret put MONITOR_WEBHOOK_SECRET  # optional: a Standard Webhooks whsec_ secret for /error-monitor
+```
+
+In Linear, add a webhook (Settings → API → Webhooks) for `https://<your relay>/linear`, with Issues and Comments. Without the relay, the 30-minute cron picks up Linear work.
+
+## Develop
+
+```sh
+cd .factory/runner && npm install --no-package-lock && npm test
+node --test .factory/relay/src
+```
+
+To dry-run locally, set `FACTORY_DRY_RUN=1`, point `FACTORY_CLAUDE_BIN` at a fake `claude`, and set `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH` and `GITHUB_REPOSITORY`.
