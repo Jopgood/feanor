@@ -9,7 +9,14 @@
 //   node .factory/runner/run-stage.mjs            # in Actions
 //   FACTORY_DRY_RUN=1 FACTORY_CLAUDE_BIN=./fake-claude node ...   # locally
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -51,6 +58,11 @@ export function writeState(state) {
 }
 
 /** Pulls the last ```json block from a worker's final reply. */
+/** Linear upload URLs (attached images and files) in some text, deduplicated. */
+export function linearUploads(text) {
+	return [...new Set(text.match(/https:\/\/uploads\.linear\.app\/[^\s)"'<>\]]+/g))];
+}
+
 export function extractResult(text) {
 	const blocks = [...text.matchAll(/```json\s*\n([\s\S]*?)```/g)];
 	if (!blocks.length) return null;
@@ -228,7 +240,32 @@ function resolveTask(event, name, def) {
 
 // ---------- running a stage ----------
 
-function buildPrompt(def, stageName, stage, state) {
+// Linear uploads need the API key, so workers can't open them from a link.
+// Download them once per run and tell workers where they are.
+async function fetchLinearUploads(state) {
+	const key = process.env.LINEAR_API_KEY;
+	if (!state.linear || !key || DRY) return [];
+	const urls = linearUploads(JSON.stringify([state.request, state.thread]));
+	const dir = join(process.env.RUNNER_TEMP ?? tmpdir(), "linear-uploads");
+	const files = [];
+	for (const [i, url] of urls.entries()) {
+		try {
+			const r = await fetch(url, { headers: { Authorization: key } });
+			if (!r.ok) throw new Error(`HTTP ${r.status}`);
+			const type = r.headers.get("content-type") ?? "";
+			const ext = type.split(";")[0].split("/")[1]?.replace("jpeg", "jpg");
+			const path = join(dir, `upload-${i + 1}${ext ? `.${ext}` : ""}`);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(path, Buffer.from(await r.arrayBuffer()));
+			files.push({ url, path });
+		} catch (e) {
+			console.log(`::warning::Linear upload ${url} failed: ${e.message}`);
+		}
+	}
+	return files;
+}
+
+function buildPrompt(def, stageName, stage, state, uploads = []) {
 	const routeLines = routes(stage)
 		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}`)
 		.join("\n");
@@ -254,7 +291,7 @@ ${(stage.inputs ?? "request: the requester's ask.").trim()}
 ${JSON.stringify({ request: state.request, previous_stage_outputs: state.outputs, conversation: state.thread }, null, 2)}
 \`\`\`
 
-## Finish
+${uploads.length ? `## Linear attachments\n\nImages and files attached in Linear, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}## Finish
 
 End your final reply with exactly one fenced \`json\` block:
 
@@ -360,13 +397,14 @@ export async function main() {
 	state.linearThread = task.linearThread ?? null;
 
 	const { blueprint } = def.factory;
+	const uploads = await fetchLinearUploads(state);
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
 		const name = state.next;
 		const stage = blueprint.stages[name];
 		if (!stage) throw new Error(`Blueprint has no stage "${name}"`);
 		const worker = stage.worker ?? blueprint.worker;
 		const run = runClaude(
-			buildPrompt(def, name, stage, state),
+			buildPrompt(def, name, stage, state, uploads),
 			worker,
 			def,
 			name,
