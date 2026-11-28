@@ -1,0 +1,23 @@
+# Tests for the factory itself. workflow_dispatch lets the factory start CI on
+# its own branches: pushes made with github.token don't trigger pull_request.
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix .factory/runner --no-package-lock --silent
+      - run: node --test .factory/runner/*.test.mjs
+      - run: node --test .factory/relay/src/*.test.js
