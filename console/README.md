@@ -10,8 +10,8 @@ A web console for watching and steering the factory: tasks, their threads and ga
 ## Run it against this repo
 
 ```bash
+npm install --prefix .factory/runner --no-package-lock   # the Worker reuses the runner's yaml
 cd .factory/relay
-npm install --no-package-lock
 cp .dev.vars.example .dev.vars   # set GITHUB_TOKEN and CONSOLE_USER
 npx wrangler dev                 # API on http://localhost:8787
 

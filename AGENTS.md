@@ -6,7 +6,6 @@ Run these before pushing. CI (`.github/workflows/ci.yml`) runs the same ones on 
 
 ```bash
 npm install --prefix .factory/runner --no-package-lock
-npm install --prefix .factory/relay --no-package-lock
 node --test .factory/runner/*.test.mjs
 node --test .factory/relay/src/*.test.js
 npm ci --prefix console

@@ -1,12 +1,9 @@
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index ae1cd45..e7550b7 100644
+index ae1cd45..cb8f674 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -19,5 +19,9 @@ jobs:
-         with:
-           node-version: 22
+@@ -21,3 +21,6 @@ jobs:
        - run: npm install --prefix .factory/runner --no-package-lock --silent
-+      - run: npm install --prefix .factory/relay --no-package-lock --silent
        - run: node --test .factory/runner/*.test.mjs
        - run: node --test .factory/relay/src/*.test.js
 +      - run: npm ci --prefix console
