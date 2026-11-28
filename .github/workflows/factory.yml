@@ -11,9 +11,10 @@ on:
   repository_dispatch:
     types: [error-monitor, linear-issue, linear-comment, linear-poll]
   # Linear intake: the relay (.factory/relay) sends linear-poll on each Linear
-  # webhook; the cron is a backstop for dropped webhooks.
+  # webhook; the cron is a backstop for dropped webhooks. Off :00 and :30,
+  # where GitHub delays or drops scheduled runs under load.
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 # One task per issue at a time; queued events run after the current one.
