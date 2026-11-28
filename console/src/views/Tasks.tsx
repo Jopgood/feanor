@@ -1,0 +1,357 @@
+import { ExternalLink, MoreHorizontal, Search } from "lucide-react";
+import { useMemo, useState } from "react";
+import Markdown from "react-markdown";
+import { StatusBadge } from "@/components/status";
+import { Badge, Button, Card, Input, Textarea } from "@/components/ui";
+import { act, type ApiFailure, type StageStatus, type Task, type TaskAction } from "@/lib/api";
+import { ago, speaker } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+const TABS = [
+	{ id: "all", label: "All" },
+	{ id: "waiting", label: "Waiting on you" },
+	{ id: "running", label: "Running" },
+	{ id: "failed", label: "Failed" },
+	{ id: "done", label: "Done" },
+] as const;
+
+const BAR: Record<StageStatus, string> = {
+	done: "bg-green-600",
+	waiting: "bg-amber-600",
+	running: "bg-blue-600",
+	failed: "bg-red-600",
+	pending: "bg-border",
+};
+
+export function Tasks({
+	tasks,
+	query,
+	refresh,
+	selected,
+	onSelect,
+	onError,
+}: {
+	tasks: Task[];
+	query: string;
+	refresh: () => void;
+	selected: number | null;
+	onSelect: (issue: number) => void;
+	onError: (e: ApiFailure | null) => void;
+}) {
+	const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("all");
+	// Reply drafts live here, so a poll or a switch between tasks never loses one.
+	const [drafts, setDrafts] = useState<Record<number, string>>({});
+
+	const counts = useMemo(() => {
+		const c: Record<string, number> = { all: tasks.length, waiting: 0, running: 0, failed: 0, done: 0 };
+		for (const t of tasks) c[t.status]++;
+		return c;
+	}, [tasks]);
+
+	const q = query.trim().toLowerCase();
+	const shown = tasks.filter(
+		(t) =>
+			(tab === "all" || t.status === tab) &&
+			(!q || t.title.toLowerCase().includes(q) || String(t.issue).includes(q.replace("#", ""))),
+	);
+	const task = tasks.find((t) => t.issue === selected) ?? shown[0] ?? null;
+
+	return (
+		<div className="flex items-start gap-4 p-6">
+			<div className="w-[360px] shrink-0">
+				<div className="mb-3 flex gap-0.5 rounded-lg bg-accent p-1">
+					{TABS.map((t) => (
+						<button
+							key={t.id}
+							onClick={() => setTab(t.id)}
+							className={cn(
+								"cursor-pointer whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted",
+								tab === t.id && "bg-background text-foreground shadow-sm",
+							)}
+						>
+							{t.label} <span className="ml-0.5 opacity-70">{counts[t.id]}</span>
+						</button>
+					))}
+				</div>
+				<Card className="overflow-hidden">
+					{shown.length === 0 && <p className="p-4 text-sm text-muted">No tasks here.</p>}
+					{shown.map((t) => (
+						<button
+							key={t.issue}
+							onClick={() => onSelect(t.issue)}
+							className={cn(
+								"block w-full cursor-pointer border-b px-4 py-3 text-left last:border-b-0 hover:bg-accent/60",
+								task?.issue === t.issue && "bg-accent",
+							)}
+						>
+							<div className="mb-1.5 flex items-center gap-2 text-xs text-muted">
+								<span className="font-mono">#{t.issue}</span>
+								<StatusBadge status={t.status} />
+								<span className="ml-auto">{ago(t.updatedAt)}</span>
+							</div>
+							<div className="font-medium leading-snug">{t.title}</div>
+							<div className="mt-1.5 text-xs text-muted">
+								{t.source} · {t.status === "done" ? "delivered" : `${t.stage} stage`}
+							</div>
+						</button>
+					))}
+				</Card>
+			</div>
+
+			<div className="min-w-0 flex-1">
+				{task ? (
+					<Detail
+						key={task.issue}
+						task={task}
+						draft={drafts[task.issue] ?? ""}
+						setDraft={(v) => setDrafts((d) => ({ ...d, [task.issue]: v }))}
+						refresh={refresh}
+						onError={onError}
+					/>
+				) : (
+					<Card className="p-8 text-center text-muted">Select a task.</Card>
+				)}
+			</div>
+		</div>
+	);
+}
+
+function Detail({
+	task,
+	draft,
+	setDraft,
+	refresh,
+	onError,
+}: {
+	task: Task;
+	draft: string;
+	setDraft: (v: string) => void;
+	refresh: () => void;
+	onError: (e: ApiFailure | null) => void;
+}) {
+	const [busy, setBusy] = useState(false);
+
+	async function run(action: TaskAction, text?: string) {
+		setBusy(true);
+		onError(null);
+		try {
+			await act(task.issue, action, text);
+			if (action === "reply") setDraft("");
+			refresh();
+		} catch (e) {
+			onError(e as ApiFailure);
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	const runCount = new Set(task.runs.map((r) => r.url)).size;
+	const outputs = Object.entries(task.outputs).filter(([, o]) => o && Object.keys(o).length > 0);
+
+	return (
+		<Card className="overflow-hidden">
+			<div className="p-5 pb-4">
+				<div className="flex items-start justify-between gap-4">
+					<div className="min-w-0">
+						<h2 className="text-lg font-semibold leading-snug">{task.title}</h2>
+						<p className="mt-1 text-sm text-muted">
+							<span className="font-mono">#{task.issue}</span> · {task.source}
+							{task.requester && <> · requested by {task.requester}</>} · {runCount}{" "}
+							{runCount === 1 ? "run" : "runs"}
+						</p>
+					</div>
+					<div className="flex shrink-0 gap-2">
+						{task.linearUrl && (
+							<a href={task.linearUrl} target="_blank" rel="noreferrer">
+								<Button variant="blue" size="sm">
+									Open in Linear
+								</Button>
+							</a>
+						)}
+						<Button variant="outline" size="sm" disabled title="Not available yet" aria-label="More">
+							<MoreHorizontal className="size-4" />
+						</Button>
+					</div>
+				</div>
+				<div className="mt-4 grid auto-cols-fr grid-flow-col gap-2">
+					{task.progress.map((p) => (
+						<div key={p.stage}>
+							<div className={cn("h-1 rounded-full", BAR[p.status])} />
+							<div className="mt-1.5 flex justify-between gap-2 text-xs">
+								<span className="font-medium">{p.stage}</span>
+								{p.status !== "pending" && <span className="text-muted">{p.status}</span>}
+							</div>
+						</div>
+					))}
+				</div>
+			</div>
+
+			<div className="flex border-t">
+				<div className="min-w-0 flex-1 space-y-5 p-5">
+					{task.thread.length === 0 && <p className="text-muted">No messages yet.</p>}
+					{task.thread.map((m, i) => {
+						const who = speaker(m.from, m.text);
+						const factory = m.from.startsWith("factory/");
+						return (
+							<div key={i} className="flex gap-3">
+								<div
+									className={cn(
+										"flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-medium",
+										factory ? "bg-primary text-white" : "bg-accent text-muted",
+									)}
+								>
+									{factory ? "F" : who.name[0]?.toUpperCase()}
+								</div>
+								<div className="min-w-0">
+									<div className="text-xs font-semibold">
+										{who.name}
+										{m.unposted && <span className="ml-2 font-normal text-muted">not posted</span>}
+									</div>
+									<div className="md mt-1 text-[15px] leading-relaxed break-words">
+										<Markdown>{who.text}</Markdown>
+									</div>
+								</div>
+							</div>
+						);
+					})}
+
+					{task.status === "waiting" && (
+						<Gate task={task} draft={draft} setDraft={setDraft} busy={busy} run={run} />
+					)}
+					{task.status === "failed" && <Failure task={task} busy={busy} run={run} />}
+				</div>
+
+				<aside className="w-[260px] shrink-0 space-y-5 border-l p-5">
+					<h3 className="text-sm font-semibold">Outputs</h3>
+					{outputs.length === 0 && <p className="text-sm text-muted">Nothing produced yet.</p>}
+					{outputs.map(([stage, o]) => (
+						<div key={stage} className="space-y-2">
+							<div className="font-mono text-[11px] uppercase tracking-wide text-muted">{stage}</div>
+							{Object.entries(o).map(([k, v]) => (
+								<div key={k}>
+									<div className="font-mono text-xs text-muted">{k}</div>
+									<div className="line-clamp-4 text-sm break-words">
+										<Value v={v} />
+									</div>
+								</div>
+							))}
+						</div>
+					))}
+					<div>
+						<h3 className="mb-2 text-sm font-semibold">Runs</h3>
+						{task.runs.length === 0 && <p className="text-sm text-muted">No runs yet.</p>}
+						{task.runs.map((r, i) => (
+							<a
+								key={i}
+								href={r.url}
+								target="_blank"
+								rel="noreferrer"
+								className="flex items-center justify-between border-b py-2 text-sm last:border-b-0 hover:underline"
+							>
+								<span>{r.stage ?? "run"}</span>
+								<ExternalLink className="size-3.5 text-muted" />
+							</a>
+						))}
+					</div>
+					<div className="space-y-1 text-xs text-muted">
+						<a className="block hover:underline" href={task.url} target="_blank" rel="noreferrer">
+							GitHub issue #{task.issue}
+						</a>
+						<div>Cost so far ${task.costUsd.toFixed(2)}</div>
+					</div>
+					{task.status === "running" && (
+						<Button
+							variant="danger"
+							className="w-full"
+							disabled={busy}
+							onClick={() => window.confirm("Stop this task? The running workflow is cancelled.") && run("stop")}
+						>
+							Stop task
+						</Button>
+					)}
+				</aside>
+			</div>
+		</Card>
+	);
+}
+
+function Value({ v }: { v: unknown }) {
+	const s = typeof v === "string" ? v : JSON.stringify(v);
+	if (/^https?:\/\/\S+$/.test(s))
+		return (
+			<a className="text-[#0b6bcb] hover:underline" href={s} target="_blank" rel="noreferrer">
+				{s.replace(/^https?:\/\/(github\.com\/)?/, "")}
+			</a>
+		);
+	return <>{s}</>;
+}
+
+type Run = (action: TaskAction, text?: string) => Promise<void>;
+
+function Gate({
+	task,
+	draft,
+	setDraft,
+	busy,
+	run,
+}: {
+	task: Task;
+	draft: string;
+	setDraft: (v: string) => void;
+	busy: boolean;
+	run: Run;
+}) {
+	const approve = task.stage === "spec" ? "Approve spec" : "Approve";
+	return (
+		<div className="rounded-lg border bg-sidebar p-4">
+			<div className="mb-3 flex items-center gap-2 text-sm font-medium">
+				<span className="size-2 rounded-full bg-amber-600" />
+				The <span className="font-mono">{task.stage}</span> stage is waiting on you
+			</div>
+			<Textarea
+				value={draft}
+				onChange={(e) => setDraft(e.target.value)}
+				placeholder="Answer the question, or ask for changes"
+				disabled={busy}
+				aria-label="Reply"
+			/>
+			<div className="mt-3 flex justify-end gap-2">
+				<Button variant="blue" disabled={busy} onClick={() => run("approve")}>
+					{approve}
+				</Button>
+				<Button disabled={busy || !draft.trim()} onClick={() => run("reply", draft)}>
+					Send reply
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+function Failure({ task, busy, run }: { task: Task; busy: boolean; run: Run }) {
+	return (
+		<div className="rounded-lg border border-red-200 bg-red-50 p-4">
+			<div className="mb-2 flex items-center gap-2 text-sm font-medium text-red-700">
+				<Badge tone="red">Failed</Badge> The <span className="font-mono">{task.stage}</span> stage stopped
+			</div>
+			<p className="mb-3 text-sm break-words whitespace-pre-wrap">{task.error ?? "Unknown error."}</p>
+			<Button disabled={busy} onClick={() => run("retry")}>
+				Retry stage
+			</Button>
+		</div>
+	);
+}
+
+export function Search_({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+	return (
+		<div className="relative w-[220px]">
+			<Search className="absolute top-2.5 left-3 size-4 text-muted" />
+			<Input
+				className="pl-9"
+				placeholder="Search tasks"
+				value={value}
+				onChange={(e) => onChange(e.target.value)}
+				aria-label="Search tasks"
+			/>
+		</div>
+	);
+}

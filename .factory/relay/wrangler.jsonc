@@ -5,6 +5,7 @@
 	"compatibility_flags": ["nodejs_compat"],
 	"vars": { "GITHUB_REPO": "Jopgood/feanor" },
 	"observability": { "enabled": true }
+	// Console (local): .dev.vars sets GITHUB_TOKEN and CONSOLE_USER, see .dev.vars.example.
 	// Secrets (wrangler secret put): GITHUB_TOKEN, LINEAR_WEBHOOK_SECRET,
 	// and optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.
 }
