@@ -1,0 +1,365 @@
+// Console API: read task state and runs from GitHub, and send the factory's
+// console-* repository_dispatch events. The GitHub token stays in the Worker.
+//
+// Local only for now: requests must come from localhost, and CONSOLE_USER says
+// who acts. Hosting and Cloudflare Access come later.
+import { parse as parseYaml } from "yaml";
+import { readState, runEntries } from "../../runner/state.mjs";
+
+const WORKFLOW = "factory.yml";
+const ACTIVE = new Set(["queued", "in_progress", "waiting", "pending", "requested"]);
+const RUN_NAME = /^factory #(\d+|-) (.+)$/;
+const MAX_TEXT = 10_000;
+const TASK_TTL_MS = 8_000;
+const FILE_TTL_MS = 60_000;
+
+export class ApiError extends Error {
+	constructor(status, message) {
+		super(message);
+		this.status = status;
+	}
+}
+
+// ---------- pure helpers (covered by api.test.js) ----------
+
+export function isLocal(request) {
+	const local = (h) => ["localhost", "127.0.0.1", "[::1]", "::1"].includes(h);
+	try {
+		if (!local(new URL(request.url).hostname)) return false;
+		const origin = request.headers.get("origin");
+		return !origin || local(new URL(origin).hostname);
+	} catch {
+		return false;
+	}
+}
+
+/** `factory #9 linear-comment` → { issue: 9, event: "linear-comment" }. */
+export function parseRunName(name) {
+	const m = RUN_NAME.exec(name ?? "");
+	return m ? { issue: m[1] === "-" ? null : Number(m[1]), event: m[2] } : null;
+}
+
+export function runStatus(run) {
+	if (run.status !== "completed") return run.status === "in_progress" ? "running" : "queued";
+	if (run.conclusion === "success") return "success";
+	if (run.conclusion === "cancelled") return "cancelled";
+	if (run.conclusion === "skipped") return "skipped";
+	return "failed";
+}
+
+const runId = (url) => /\/runs\/(\d+)/.exec(url)?.[1] ?? null;
+
+/** Done, running, failed or waiting; a task with no run and no wait died. */
+export function deriveStatus(state, activeRun) {
+	if (state.done) return { status: "done" };
+	if (activeRun) return { status: "running" };
+	if (state.stopped) return { status: "failed", error: "Stopped from the console" };
+	if (state.failed) return { status: "failed", error: state.failed.error };
+	if (state.waiting) return { status: "waiting" };
+	return { status: "failed", error: "The run died before the stage finished." };
+}
+
+/** One segment per blueprint stage: done, waiting, running, failed or pending. */
+export function stageProgress(stages, state, status) {
+	const current = state.failed?.stage ?? state.waiting ?? state.next;
+	let reached = true;
+	return stages.map((name) => {
+		if (state.done) return { stage: name, status: name in (state.outputs ?? {}) ? "done" : "pending" };
+		if (name === current) {
+			reached = false;
+			return { stage: name, status: status === "failed" ? "failed" : status };
+		}
+		return { stage: name, status: reached ? "done" : "pending" };
+	});
+}
+
+const field = (text, name) => new RegExp(`^${name}: (.+)$`, "m").exec(text ?? "")?.[1]?.trim();
+
+export function taskView(issue, state, activeRun, stages = []) {
+	const { status, error } = deriveStatus(state, activeRun);
+	const stage = state.failed?.stage ?? state.waiting ?? state.next;
+	const lastWait = [...(state.thread ?? [])].reverse().find((t) => t.from?.startsWith("factory/"));
+	return {
+		issue: issue.number,
+		title: issue.title,
+		url: issue.url,
+		updatedAt: issue.updatedAt,
+		status,
+		error,
+		stage,
+		source: state.linear ? "Linear" : "GitHub",
+		requester: field(state.request, "author")?.replace(/^@/, "") ?? null,
+		linearUrl: /^URL: (https:\/\/linear\.app\/\S+)/m.exec(state.request ?? "")?.[1] ?? null,
+		thread: state.thread ?? [],
+		question: status === "waiting" ? (lastWait?.text ?? null) : null,
+		outputs: state.outputs ?? {},
+		runs: runEntries(state),
+		costUsd: state.cost_usd ?? 0,
+		progress: stageProgress(stages, state, status),
+	};
+}
+
+export function parseAutomation(id, text) {
+	const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+	const meta = m ? (parseYaml(m[1]) ?? {}) : {};
+	const trigger = meta.triggers?.[0] ?? {};
+	return {
+		id,
+		name: meta.displayName ?? id,
+		provider: trigger.provider ?? null,
+		event: trigger.event ?? null,
+		enabled: meta.enabled !== false,
+		description: (m ? m[2] : text).trim().split("\n")[0] ?? "",
+	};
+}
+
+// ---------- GitHub I/O ----------
+
+function client(env, fetchImpl) {
+	const call = async (path, { method = "GET", body, accept } = {}) => {
+		const r = await fetchImpl(`https://api.github.com${path}`, {
+			method,
+			headers: {
+				Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+				Accept: accept ?? "application/vnd.github+json",
+				"Content-Type": "application/json",
+				"User-Agent": "feanor-console",
+			},
+			body: body ? JSON.stringify(body) : undefined,
+		});
+		if (!r.ok) {
+			// Say what GitHub said, never the token.
+			const detail = await r.text().catch(() => "");
+			let msg = detail;
+			try {
+				msg = JSON.parse(detail).message ?? detail;
+			} catch {}
+			throw new ApiError(502, `GitHub ${r.status}: ${String(msg).slice(0, 200)}`);
+		}
+		return r;
+	};
+	return {
+		json: async (path, opts) => (await call(path, opts)).json(),
+		text: async (path) => (await call(path, { accept: "application/vnd.github.raw+json" })).text(),
+		send: (path, opts) => call(path, opts),
+	};
+}
+
+const cache = new Map();
+async function cached(key, ttl, load, now = Date.now()) {
+	const hit = cache.get(key);
+	if (hit && now - hit.at < ttl) return hit.value;
+	const value = await load();
+	cache.set(key, { at: now, value });
+	return value;
+}
+export const clearCache = () => cache.clear();
+
+const TASKS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
+issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url updatedAt
+comments(first:30){nodes{databaseId body}}}}}}`;
+
+async function listRuns(gh, env) {
+	const d = await gh.json(`/repos/${env.GITHUB_REPO}/actions/workflows/${WORKFLOW}/runs?per_page=50`);
+	return d.workflow_runs ?? [];
+}
+
+async function loadBlueprint(gh, env) {
+	const repo = env.GITHUB_REPO;
+	const file = (p) => gh.text(`/repos/${repo}/contents/.factory/${p}`);
+	const factory = parseYaml(await file("factory.yaml"));
+	const bp = factory.blueprint ?? {};
+	const stages = await Promise.all(
+		Object.entries(bp.stages ?? {}).map(async ([name, s]) => ({
+			name,
+			worker: s.worker ?? bp.worker,
+			inputs: s.inputs ?? "",
+			outputs: s.outputs ?? "",
+			routes: (typeof s.to === "string" ? [{ stage: s.to }] : (s.to ?? [])).map((r) => ({
+				stage: r.stage,
+				when: r.when ?? "",
+			})),
+			instructions: s.prompt?.file
+				? await file(s.prompt.file).catch(() => "")
+				: (s.prompt ?? ""),
+		})),
+	);
+	const dir = await gh.json(`/repos/${repo}/contents/.factory/workers`);
+	const workers = await Promise.all(
+		dir.filter((d) => d.type === "dir").map(async (d) => {
+			const text = await file(`workers/${d.name}/worker.md`).catch(() => "");
+			const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+			const meta = m ? (parseYaml(m[1]) ?? {}) : {};
+			return {
+				name: d.name,
+				model: meta.model ?? factory.agentDefaults?.model ?? null,
+				description: meta.description ?? "",
+				instructions: (m ? m[2] : text).trim(),
+			};
+		}),
+	);
+	return { name: factory.name, start: bp.start?.to, defaultWorker: bp.worker, stages, workers };
+}
+
+async function loadAutomations(gh, env) {
+	const dir = await gh.json(`/repos/${env.GITHUB_REPO}/contents/.factory/automations`);
+	return Promise.all(
+		dir.filter((d) => d.type === "dir").map(async (d) =>
+			parseAutomation(
+				d.name,
+				await gh.text(`/repos/${env.GITHUB_REPO}/contents/.factory/automations/${d.name}/automation.md`),
+			),
+		),
+	);
+}
+
+async function loadTasks(gh, env) {
+	const [owner, name] = env.GITHUB_REPO.split("/");
+	const [data, runs, blueprint] = await Promise.all([
+		gh.json("/graphql", { method: "POST", body: { query: TASKS_QUERY, variables: { owner, name } } }),
+		listRuns(gh, env),
+		cached("blueprint", FILE_TTL_MS, () => loadBlueprint(gh, env)),
+	]);
+	if (data.errors) throw new ApiError(502, `GitHub: ${data.errors[0]?.message ?? "GraphQL error"}`);
+	const active = new Set(
+		runs
+			.filter((r) => ACTIVE.has(r.status))
+			.map((r) => parseRunName(r.name))
+			.filter((n) => n?.issue && n.event !== "console-stop")
+			.map((n) => n.issue),
+	);
+	const stages = blueprint.stages.map((s) => s.name);
+	const tasks = [];
+	for (const issue of data.data?.repository?.issues?.nodes ?? []) {
+		const saved = readState(
+			issue.comments.nodes.map((c) => ({ id: c.databaseId, body: c.body })),
+		);
+		if (saved) tasks.push(taskView(issue, saved.state, active.has(issue.number), stages));
+	}
+	return tasks;
+}
+
+const tasksOf = (gh, env) => cached("tasks", TASK_TTL_MS, () => loadTasks(gh, env));
+
+async function listRunViews(gh, env) {
+	const [runs, tasks] = await Promise.all([listRuns(gh, env), tasksOf(gh, env)]);
+	const stages = new Map();
+	for (const t of tasks)
+		for (const r of t.runs) {
+			const id = runId(r.url);
+			if (id && r.stage) stages.set(id, [...(stages.get(id) ?? []), r.stage]);
+		}
+	return runs.map((r) => {
+		const n = parseRunName(r.name);
+		const start = Date.parse(r.run_started_at ?? r.created_at);
+		const end = r.status === "completed" ? Date.parse(r.updated_at) : Date.now();
+		return {
+			id: r.id,
+			url: r.html_url,
+			status: runStatus(r),
+			issue: n?.issue ?? null,
+			event: n?.event ?? r.event,
+			stage: [...new Set(stages.get(String(r.id)) ?? [])].join(", ") || null,
+			startedAt: r.run_started_at ?? r.created_at,
+			durationSec: Math.max(0, Math.round((end - start) / 1000)),
+		};
+	});
+}
+
+// ---------- actions ----------
+
+const ACTIONS = {
+	reply: "console-reply",
+	approve: "console-approve",
+	retry: "console-retry",
+	stop: "console-stop",
+};
+
+async function act(gh, env, issue, action, body) {
+	if (!env.CONSOLE_USER)
+		throw new ApiError(403, "CONSOLE_USER is not set, so the console can't act. Set it in .dev.vars.");
+	const task = (await tasksOf(gh, env)).find((t) => t.issue === issue);
+	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
+	const text = typeof body?.text === "string" ? body.text.trim() : "";
+	if (action === "reply") {
+		if (!text) throw new ApiError(400, "Write a reply first.");
+		if (text.length > MAX_TEXT) throw new ApiError(400, "Reply is too long.");
+	}
+	if (action !== "reply" && task.status === "done")
+		throw new ApiError(409, `#${issue} is already done.`);
+	if (action === "approve" && task.status !== "waiting")
+		throw new ApiError(409, `#${issue} is not waiting on you.`);
+	if (action === "retry" && task.status !== "failed")
+		throw new ApiError(409, `#${issue} has no failed stage to retry.`);
+	if (action === "stop" && task.status !== "running")
+		throw new ApiError(409, `#${issue} is not running.`);
+
+	await gh.send(`/repos/${env.GITHUB_REPO}/dispatches`, {
+		method: "POST",
+		body: {
+			event_type: ACTIONS[action],
+			client_payload: { issue, actor: env.CONSOLE_USER, ...(action === "reply" ? { text } : {}) },
+		},
+	});
+	let cancelled = 0;
+	if (action === "stop") {
+		// Halt spend now; the console-stop run marks the state so nothing restarts.
+		for (const run of await listRuns(gh, env)) {
+			const n = parseRunName(run.name);
+			if (ACTIVE.has(run.status) && n?.issue === issue && n.event !== "console-stop") {
+				await gh.send(`/repos/${env.GITHUB_REPO}/actions/runs/${run.id}/cancel`, { method: "POST" });
+				cancelled++;
+			}
+		}
+	}
+	cache.delete("tasks");
+	return { ok: true, cancelled };
+}
+
+// ---------- routes ----------
+
+const json = (data, status = 200) =>
+	new Response(JSON.stringify(data), {
+		status,
+		headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+	});
+
+export async function handleApi(request, env, fetchImpl = fetch) {
+	try {
+		if (!isLocal(request)) throw new ApiError(403, "The console only answers on localhost.");
+		if (!env.GITHUB_TOKEN) throw new ApiError(500, "GITHUB_TOKEN is not set for the Worker.");
+		const gh = client(env, fetchImpl);
+		const { pathname } = new URL(request.url);
+		const parts = pathname.split("/").filter(Boolean).slice(1); // drop "api"
+
+		if (request.method === "GET") {
+			if (parts[0] === "me") return json({ user: env.CONSOLE_USER ?? null, repo: env.GITHUB_REPO });
+			if (parts[0] === "tasks" && parts.length === 1) return json({ tasks: await tasksOf(gh, env) });
+			if (parts[0] === "tasks" && parts.length === 2) {
+				const t = (await tasksOf(gh, env)).find((t) => String(t.issue) === parts[1]);
+				if (!t) throw new ApiError(404, "No such task.");
+				return json(t);
+			}
+			if (parts[0] === "runs") return json({ runs: await listRunViews(gh, env) });
+			if (parts[0] === "blueprint")
+				return json(await cached("blueprint", FILE_TTL_MS, () => loadBlueprint(gh, env)));
+			if (parts[0] === "automations")
+				return json({ automations: await cached("automations", FILE_TTL_MS, () => loadAutomations(gh, env)) });
+		}
+
+		if (request.method === "POST" && parts[0] === "tasks" && parts.length === 3 && ACTIONS[parts[2]]) {
+			const issue = Number(parts[1]);
+			if (!Number.isInteger(issue) || issue < 1) throw new ApiError(400, "Bad issue number.");
+			let body = {};
+			try {
+				body = await request.json();
+			} catch {}
+			return json(await act(gh, env, issue, parts[2], body));
+		}
+		throw new ApiError(404, "Not found.");
+	} catch (e) {
+		if (e instanceof ApiError) return json({ error: e.message }, e.status);
+		console.log(`api error: ${e.message}`);
+		return json({ error: "Unexpected error in the console API." }, 500);
+	}
+}

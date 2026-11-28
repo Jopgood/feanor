@@ -5,7 +5,9 @@
 //   POST /linear         Linear webhook (Issues, Comments) → `linear-poll`, which
 //                        runs linear-intake.mjs right away instead of on its cron.
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
+//   /api/*               The console API (local only): see api.js.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { handleApi } from "./api.js";
 
 const FACTORY_COMMENT = /^(\*\*Feanor|Feanor picked)/;
 const LINEAR_TOLERANCE_MS = 60_000;
@@ -73,6 +75,7 @@ async function dispatch(env, event_type, client_payload = {}) {
 export default {
 	async fetch(request, env) {
 		const { pathname } = new URL(request.url);
+		if (pathname.startsWith("/api/")) return handleApi(request, env);
 		if (request.method !== "POST") return new Response("ok");
 		const body = await request.text();
 
