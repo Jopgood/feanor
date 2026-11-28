@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
 	chooseNext,
 	extractResult,
+	linearUploads,
 	matchesFilter,
 	parseFrontmatter,
 	readState,
@@ -111,4 +112,11 @@ test("newReplies forwards member comments after the pickup, once", async () => {
 	assert.deepEqual(ids(true), ["r1", "ping"]);
 	// Done or running: only an @factory mention reaches it (and gets a 👀).
 	assert.deepEqual(ids(false), ["ping"]);
+});
+
+test("linearUploads finds Linear upload links once each", () => {
+	const a = "https://uploads.linear.app/abc/def/mock.png";
+	const text = `See ![mock](${a}) and [file](${a}), not https://linear.app/x.`;
+	assert.deepEqual(linearUploads(text), [a]);
+	assert.deepEqual(linearUploads("nothing here"), []);
 });
