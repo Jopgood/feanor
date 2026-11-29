@@ -10,14 +10,14 @@ A web console for watching and steering the factory: tasks, their threads and ga
 ## Run it against this repo
 
 ```bash
-npm install --prefix .factory/runner --no-package-lock   # the Worker reuses the runner's yaml
+pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runner's yaml
 cd .factory/relay
 cp .dev.vars.example .dev.vars   # set GITHUB_TOKEN and CONSOLE_USER
 npx wrangler dev                 # API on http://localhost:8787
 
 cd console
-npm ci
-npm run dev                      # http://localhost:5173, proxies /api to the Worker
+pnpm install --frozen-lockfile
+pnpm dev                      # http://localhost:5173, proxies /api to the Worker
 ```
 
 The token needs `repo` and `workflow` access (issues, Actions, dispatch). `CONSOLE_USER` is who replies, approvals, retries and stops are attributed to; without it actions are refused.
@@ -26,14 +26,14 @@ The token needs `repo` and `workflow` access (issues, Actions, dispatch). `CONSO
 
 ```bash
 cd console
-npm run fixtures                 # the real API code over a fake GitHub, port 8787
-npm run dev
+pnpm fixtures                 # the real API code over a fake GitHub, port 8787
+pnpm dev
 ```
 
 Replying, approving, retrying and stopping all work against the fixtures, which is how the screenshots in `screenshots/` were taken.
 
 ## Other
 
-- `npm run build` typechecks and builds; `npm test` runs the formatting tests.
+- `pnpm build` typechecks and builds; `pnpm test` runs the formatting tests.
 - Not yet: hosting on the Worker behind Cloudflare Access, `CONSOLE_ALLOWED_EMAILS`, toggling automations, creating tasks, websockets, mobile layouts.
 - "New task", the repo switcher and the "..." menu from the mock are shown but disabled.

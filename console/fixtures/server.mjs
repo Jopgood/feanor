@@ -2,7 +2,7 @@
 // running against a fake GitHub with seeded tasks, so every view can be shown
 // and every action tried without a token or real runs.
 //
-//   npm run fixtures        # serves http://localhost:8787, then `npm run dev`
+//   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";

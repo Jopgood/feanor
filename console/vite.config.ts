@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 // The API is the relay Worker (`wrangler dev` in .factory/relay, port 8787), or
-// `npm run fixtures` for seeded demo data. Override with CONSOLE_API.
+// `pnpm fixtures` for seeded demo data. Override with CONSOLE_API.
 const api = process.env.CONSOLE_API ?? "http://localhost:8787";
 
 export default defineConfig({

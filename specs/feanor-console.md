@@ -18,7 +18,7 @@ A web console for watching and steering the factory, so tasks no longer have to 
 12. **Errors.** A GitHub API failure (rate limit, bad token) shows an error banner with the message. It never shows the token. The browser never receives the GitHub token.
 
 ## Technical design
-- **`console/`**: Vite + React + TypeScript + shadcn/ui, Geist and Geist Mono, Tailwind tokens from the mock (background white, sidebar #FAFAFA, border #E4E4E7, text #09090B, muted #6B6B74, primary #18181B, 8 to 12px corners). A lockfile (`package-lock.json`) is committed. Views: Tasks, Blueprint, Automations, Runs. Dev server proxies `/api` to the Worker.
+- **`console/`**: Vite + React + TypeScript + shadcn/ui, Geist and Geist Mono, Tailwind tokens from the mock (background white, sidebar #FAFAFA, border #E4E4E7, text #09090B, muted #6B6B74, primary #18181B, 8 to 12px corners). A lockfile (`pnpm-lock.yaml`) is committed. Views: Tasks, Blueprint, Automations, Runs. Dev server proxies `/api` to the Worker.
 - **`.factory/runner/state.mjs`** (new, side-effect free): `STATE_MARKER`, `readState`, `writeState`. `run-stage.mjs` imports and re-exports them, so its behavior and tests are unchanged. The Worker imports `readState` from here.
 - **Relay Worker (`.factory/relay/src/`)**: new `api.js` routes under `/api`, kept apart from the signed webhooks `/linear` and `/error-monitor`:
   - `GET /api/tasks`, `GET /api/tasks/:issue`: list issues, read state comments with `readState`, derive status (behavior 2), join with runs.
@@ -31,7 +31,7 @@ A web console for watching and steering the factory, so tasks no longer have to 
   - On stage failure, write `state.failed = { stage, error }` instead of leaving the task stuck in `waiting`.
   - `enabled: false` automations are skipped.
 - **Tests**: add node tests for `state.mjs`, the new `resolveTask` cases, status derivation, and the API routes (mocked `fetch`). Add a CI step for console build and typecheck.
-- **Run locally**: `npm run dev` in `console/` plus `wrangler dev` in `.factory/relay`, documented in `console/README.md`.
+- **Run locally**: `pnpm dev` in `console/` plus `wrangler dev` in `.factory/relay`, documented in `console/README.md`.
 
 ## Decisions
 - **Local first vs hosted now.** Local first, because the requester said so and "runs locally against this repo" is the done criterion. The Worker is already the API, so hosting later only adds the static asset binding and Access JWT verification.
@@ -69,5 +69,5 @@ A web console for watching and steering the factory, so tasks no longer have to 
 ## Validation
 - `node --test .factory/runner/*.test.mjs` and `node --test .factory/relay/src/*.test.js` pass with new tests for behaviors 2, 4 to 6, 8, 9 and 11 (state derivation, `resolveTask` for each `console-*` event, `enabled: false`, stop flag, retry, API validation).
 - Console build and typecheck pass in CI.
-- End to end against this repo with `wrangler dev` and `npm run dev`: the Tasks view shows the real tasks of this repo; a reply, an approve, a retry (on a seeded failed task) and a stop (on a running task) each take effect, confirmed by the resulting state comment and Actions run.
+- End to end against this repo with `wrangler dev` and `pnpm dev`: the Tasks view shows the real tasks of this repo; a reply, an approve, a retry (on a seeded failed task) and a stop (on a running task) each take effect, confirmed by the resulting state comment and Actions run.
 - Screenshots of Tasks (each tab), task detail with gate, failure, Blueprint, Automations and Runs, captured with a headless browser against seeded fixture tasks plus one real task, attached to the implementation pull request.

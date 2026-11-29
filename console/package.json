@@ -1,6 +1,7 @@
 {
 	"name": "feanor-console",
 	"private": true,
+	"packageManager": "pnpm@10.34.9",
 	"version": "0.0.0",
 	"type": "module",
 	"scripts": {
