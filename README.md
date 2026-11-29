@@ -46,7 +46,7 @@ gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
   -f default_workflow_permissions=write -F can_approve_pull_request_reviews=false
 ```
 
-Also turn on "Allow GitHub Actions to create and approve pull requests" under Settings → Actions. On a public repository, CI runs on factory pull requests wait for a maintainer to approve them, and the default token can't push changes to `.github/workflows/`. The implement stage starts CI itself with `workflow_dispatch`, which isn't held. To remove both limits, add a fine-grained token as `FACTORY_GH_TOKEN`.
+Also turn on "Allow GitHub Actions to create and approve pull requests" under Settings → Actions. On a public repository, CI runs on factory pull requests wait for a maintainer to approve them, and the default token can't push changes to `.github/workflows/`. The implement stage starts CI itself with `workflow_dispatch`, which isn't held. To remove both limits, add a fine-grained token as `FACTORY_GH_TOKEN`, with Contents and Workflows read and write on the repository. The factory uses it only for `git push`; comments and pull requests stay on the bot token, so the factory never takes its own comments for a person's.
 
 ### Relay (recommended, for Linear pickup)
 
