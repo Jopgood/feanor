@@ -34,7 +34,7 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
    - `.factory/automations/github-issues/automation.md`: `repos`
    - `.factory/automations/linear-issues/automation.md`: `teams` (the Linear team key) and `projects`
    - `.factory/relay/wrangler.jsonc`: `GITHUB_REPO`
-3. Add your project's own setup to the Install step in `factory.yml` if it needs more than `pnpm install` or `npm ci`. Workers follow your repository's `AGENTS.md` for which checks to run.
+3. Add your project's own setup to the Install step in `factory.yml` if it needs more than `pnpm install`. Workers follow your repository's `AGENTS.md` for which checks to run.
 4. Set the secrets and permissions:
 
 ```sh
@@ -51,7 +51,7 @@ Also turn on "Allow GitHub Actions to create and approve pull requests" under Se
 ### Relay (recommended, for Linear pickup)
 
 ```sh
-npm install --prefix .factory/runner --no-package-lock   # the relay bundles the runner's yaml
+pnpm install --dir .factory/runner --no-lockfile   # the relay bundles the runner's yaml
 cd .factory/relay && npx wrangler deploy
 npx wrangler secret put GITHUB_TOKEN            # fine-grained token for your repo: Contents read and write
 npx wrangler secret put LINEAR_WEBHOOK_SECRET   # from the Linear webhook below
@@ -63,7 +63,7 @@ In Linear, add a webhook (Settings → API → Webhooks) for `https://<your rela
 ## Develop
 
 ```sh
-cd .factory/runner && npm install --no-package-lock && npm test
+cd .factory/runner && pnpm install --no-lockfile && pnpm test
 node --test .factory/relay/src/*.test.js
 ```
 
