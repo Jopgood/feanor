@@ -6,6 +6,8 @@
 //                        runs linear-intake.mjs right away instead of on its cron.
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
 //   /api/*               The console API (local only): see api.js.
+//   cron (wrangler.jsonc) `linear-poll` on a schedule, as a backstop for missed
+//                        webhooks. GitHub's own schedule is unreliable.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { handleApi } from "./api.js";
 
@@ -73,6 +75,10 @@ async function dispatch(env, event_type, client_payload = {}) {
 }
 
 export default {
+	async scheduled(_controller, env) {
+		await dispatch(env, "linear-poll");
+	},
+
 	async fetch(request, env) {
 		const { pathname } = new URL(request.url);
 		if (pathname.startsWith("/api/")) return handleApi(request, env);

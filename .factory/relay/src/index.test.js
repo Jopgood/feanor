@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { linearWants, verifyLinear } from "./index.js";
+import relay, { linearWants, verifyLinear } from "./index.js";
 
 test("verifyLinear checks the HMAC and the timestamp", () => {
 	const now = 1_800_000_000_000;
@@ -42,4 +42,19 @@ test("verifyStandard checks a Standard Webhooks signature", async () => {
 	assert.equal(verifyStandard(secret, "id1", "1800000000", `v1,${sig}`, "{}", now), true);
 	assert.equal(verifyStandard(secret, "id1", "1800000000", "v1,bad", "{}", now), false);
 	assert.equal(verifyStandard(secret, "id1", "1800000000", `v1,${sig}`, "{}", now + 600_000), false);
+});
+
+test("the cron sends linear-poll", async (t) => {
+	const calls = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		calls.push({ url, body: JSON.parse(init.body) });
+		return new Response(null, { status: 204 });
+	});
+	await relay.scheduled({}, { GITHUB_REPO: "o/r", GITHUB_TOKEN: "t" });
+	assert.deepEqual(calls, [
+		{
+			url: "https://api.github.com/repos/o/r/dispatches",
+			body: { event_type: "linear-poll", client_payload: {} },
+		},
+	]);
 });
