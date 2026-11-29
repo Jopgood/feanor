@@ -4,7 +4,9 @@
 	"compatibility_date": "2026-11-01",
 	"compatibility_flags": ["nodejs_compat"],
 	"vars": { "GITHUB_REPO": "Jopgood/feanor" },
-	"observability": { "enabled": true }
+	"observability": { "enabled": true },
+	// Polls Linear through the factory as a backstop for missed webhooks.
+	"triggers": { "crons": ["*/10 * * * *"] }
 	// Secrets (wrangler secret put): GITHUB_TOKEN, LINEAR_WEBHOOK_SECRET,
 	// and optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.
 }

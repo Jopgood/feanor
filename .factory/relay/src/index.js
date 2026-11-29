@@ -5,6 +5,8 @@
 //   POST /linear         Linear webhook (Issues, Comments) → `linear-poll`, which
 //                        runs linear-intake.mjs right away instead of on its cron.
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
+//   cron (wrangler.jsonc) `linear-poll` on a schedule, as a backstop for missed
+//                        webhooks. GitHub's own schedule is unreliable.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 const FACTORY_COMMENT = /^(\*\*Feanor|Feanor picked)/;
@@ -71,6 +73,10 @@ async function dispatch(env, event_type, client_payload = {}) {
 }
 
 export default {
+	async scheduled(_controller, env) {
+		await dispatch(env, "linear-poll");
+	},
+
 	async fetch(request, env) {
 		const { pathname } = new URL(request.url);
 		if (request.method !== "POST") return new Response("ok");
