@@ -120,3 +120,9 @@ test("linearUploads finds Linear upload links once each", () => {
 	assert.deepEqual(linearUploads(text), [a]);
 	assert.deepEqual(linearUploads("nothing here"), []);
 });
+
+test("extractResult keeps code fences inside the message", () => {
+	const message = "Run:\n```bash\npnpm dev\n```\nand see ```json\n{}\n``` too.";
+	const text = `Done.\n\n\`\`\`json\n${JSON.stringify({ next: "handoff", message }, null, 2)}\n\`\`\``;
+	assert.deepEqual(extractResult(text), { next: "handoff", message });
+});
