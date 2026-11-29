@@ -60,6 +60,12 @@ A web console for watching and steering the factory, so tasks no longer have to 
 - Multi-repo support, a database, mobile layouts.
 - Websockets or push updates (planned next).
 
+## MCP later
+- The console operations (list tasks, reply, approve, retry, stop, read blueprint, automations and runs) sit behind one Worker API that does not depend on the UI.
+- Each operation could become an MCP tool later, calling the same API.
+- Authorization stays in the Worker, so an MCP client gets the same checks as the console.
+- Nothing MCP-specific is built now. An MCP server is a separate follow-up.
+
 ## Validation
 - `node --test .factory/runner/*.test.mjs` and `node --test .factory/relay/src/*.test.js` pass with new tests for behaviors 2, 4 to 6, 8, 9 and 11 (state derivation, `resolveTask` for each `console-*` event, `enabled: false`, stop flag, retry, API validation).
 - Console build and typecheck pass in CI.
