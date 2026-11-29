@@ -9,7 +9,15 @@ on:
   issue_comment:
     types: [created]
   repository_dispatch:
-    types: [error-monitor, linear-issue, linear-comment, linear-poll]
+    types:
+      - error-monitor
+      - linear-issue
+      - linear-comment
+      - linear-poll
+      - console-reply
+      - console-approve
+      - console-retry
+      - console-stop
   # Linear intake: the relay (.factory/relay) sends linear-poll on each Linear
   # webhook; the cron is a backstop for dropped webhooks. Off :00 and :30,
   # where GitHub delays or drops scheduled runs under load.
@@ -17,9 +25,13 @@ on:
     - cron: "7,37 * * * *"
   workflow_dispatch:
 
+# Shows in the console's Runs table; the stage is only known to the runner.
+run-name: factory #${{ github.event.issue.number || github.event.client_payload.issue || '-' }} ${{ github.event.action || github.event_name }}
+
 # One task per issue at a time; queued events run after the current one.
+# console-stop gets its own group so it doesn't queue behind the run it stops.
 concurrency:
-  group: factory-${{ github.event.issue.number || github.event.client_payload.issue || github.run_id }}
+  group: ${{ github.event.action == 'console-stop' && format('factory-stop-{0}', github.run_id) || format('factory-{0}', github.event.issue.number || github.event.client_payload.issue || github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -51,6 +63,24 @@ jobs:
           npm install --prefix .factory/runner --no-package-lock --silent
           node .factory/runner/linear-intake.mjs
 
+  # Writes `stopped` into the task state; the console cancels the Actions run itself.
+  stop:
+    if: github.event_name == 'repository_dispatch' && github.event.action == 'console-stop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.FACTORY_GH_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .factory
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm install --prefix .factory/runner --no-package-lock --silent
+          node .factory/runner/run-stage.mjs
+
   run:
     # Cheap pre-filter; the runner re-checks everything.
     if: >-
@@ -58,7 +88,8 @@ jobs:
       (github.event_name == 'issue_comment' &&
         github.event.comment.user.type != 'Bot' &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
-      (github.event_name == 'repository_dispatch' && github.event.action != 'linear-poll')
+      (github.event_name == 'repository_dispatch' &&
+        github.event.action != 'linear-poll' && github.event.action != 'console-stop')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:

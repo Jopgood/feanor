@@ -51,6 +51,7 @@ Also turn on "Allow GitHub Actions to create and approve pull requests" under Se
 ### Relay (recommended, for Linear pickup)
 
 ```sh
+npm install --prefix .factory/runner --no-package-lock   # the relay bundles the runner's yaml
 cd .factory/relay && npx wrangler deploy
 npx wrangler secret put GITHUB_TOKEN            # fine-grained token for your repo: Contents read and write
 npx wrangler secret put LINEAR_WEBHOOK_SECRET   # from the Linear webhook below

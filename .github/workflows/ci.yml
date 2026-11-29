@@ -21,3 +21,6 @@ jobs:
       - run: npm install --prefix .factory/runner --no-package-lock --silent
       - run: node --test .factory/runner/*.test.mjs
       - run: node --test .factory/relay/src/*.test.js
+      - run: npm ci --prefix console
+      - run: npm run build --prefix console
+      - run: npm test --prefix console
