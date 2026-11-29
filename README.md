@@ -24,7 +24,7 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
 | Definition   | `.factory/`: `factory.yaml`, workers, stages, skills, automations         |
 | Task state   | One hidden comment on the tracking issue                                 |
 | Webhooks     | `.factory/relay/`: a Cloudflare Worker that verifies webhooks and dispatches |
-| Linear       | `.factory/runner/linear-intake.mjs`, run by the relay or a 30-minute cron |
+| Linear       | `.factory/runner/linear-intake.mjs`, run by the relay (webhook and cron) |
 
 ## Install in your repository
 
@@ -48,7 +48,7 @@ gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
 
 Also turn on "Allow GitHub Actions to create and approve pull requests" under Settings → Actions. Pull requests opened with the default token don't start other workflows; to run CI on factory pull requests, add a fine-grained token as `FACTORY_GH_TOKEN`.
 
-### Relay (optional, for instant Linear pickup)
+### Relay (recommended, for Linear pickup)
 
 ```sh
 cd .factory/relay && npx wrangler deploy
@@ -57,13 +57,13 @@ npx wrangler secret put LINEAR_WEBHOOK_SECRET   # from the Linear webhook below
 npx wrangler secret put MONITOR_WEBHOOK_SECRET  # optional: a Standard Webhooks whsec_ secret for /error-monitor
 ```
 
-In Linear, add a webhook (Settings → API → Webhooks) for `https://<your relay>/linear`, with Issues and Comments. Without the relay, the 30-minute cron picks up Linear work.
+In Linear, add a webhook (Settings → API → Webhooks) for `https://<your relay>/linear`, with Issues and Comments, for pickup within seconds. The relay also polls every 10 minutes (`triggers.crons` in `wrangler.jsonc`) to catch missed webhooks. Without the relay, only the workflow's own cron polls, and GitHub runs scheduled workflows late or not at all, so replies can wait until you run the workflow by hand.
 
 ## Develop
 
 ```sh
 cd .factory/runner && npm install --no-package-lock && npm test
-node --test .factory/relay/src
+node --test .factory/relay/src/*.test.js
 ```
 
 To dry-run locally, set `FACTORY_DRY_RUN=1`, point `FACTORY_CLAUDE_BIN` at a fake `claude`, and set `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH` and `GITHUB_REPOSITORY`.
