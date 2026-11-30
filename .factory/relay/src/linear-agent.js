@@ -1,0 +1,191 @@
+// Feanor as a Linear agent (hosted mode): the "Add to Linear" install and the
+// `POST /linear-agent` webhook for agent sessions.
+//
+// Payload shapes follow Linear's agent docs and are not yet verified against a
+// live workspace: agentSession.{id,issue,comment,creator}, agentActivity,
+// organizationId, appUserId, and the `Linear-Delivery` header.
+import { isMention } from "../../runner/mention.mjs";
+import { activityFor } from "../../runner/activity.mjs";
+import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.js";
+import { sendDispatch } from "./dispatch.js";
+import { linearWants, verifyLinear } from "./index.js";
+
+const SCOPES = "read,write,app:assignable,app:mentionable";
+const text = (s, status = 200) => new Response(s, { status });
+
+export async function gql(token, query, variables = {}) {
+	const r = await fetch("https://api.linear.app/graphql", {
+		method: "POST",
+		headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+		body: JSON.stringify({ query, variables }),
+	});
+	const json = await r.json();
+	if (!r.ok || json.errors) throw new Error(JSON.stringify(json.errors ?? r.status));
+	return json.data;
+}
+
+/** Posts an agent activity: `{type: thought|elicitation|response|error, body}`. */
+export const postActivity = (token, sessionId, { type, body }) =>
+	gql(
+		token,
+		"mutation($i:AgentActivityCreateInput!){agentActivityCreate(input:$i){success}}",
+		{ i: { agentSessionId: sessionId, content: { type, body } } },
+	);
+
+/** Maps a stage result to an activity and posts it. */
+export const postStageActivity = (token, sessionId, stage) =>
+	postActivity(token, sessionId, activityFor(stage));
+
+// ---------- install ----------
+
+export async function handleInstall(request, env) {
+	const url = new URL(request.url);
+	const redirect = `${url.origin}/install/linear/callback`;
+	if (url.pathname === "/install/linear") {
+		const state = crypto.randomUUID();
+		const q = new URLSearchParams({
+			client_id: env.LINEAR_CLIENT_ID,
+			redirect_uri: redirect,
+			response_type: "code",
+			scope: SCOPES,
+			actor: "app",
+			state,
+		});
+		return new Response(null, {
+			status: 302,
+			headers: {
+				Location: `https://linear.app/oauth/authorize?${q}`,
+				"Set-Cookie": `feanor_oauth=${state}; HttpOnly; Secure; SameSite=Lax; Path=/install/linear; Max-Age=600`,
+			},
+		});
+	}
+	if (url.pathname === "/install/linear/callback") {
+		const code = url.searchParams.get("code");
+		const cookie = /feanor_oauth=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1];
+		if (!code || !cookie || cookie !== url.searchParams.get("state"))
+			return text("bad install request", 400);
+		const t = await exchangeCode(env, code, redirect);
+		const { organization, viewer } = await gql(
+			t.access_token,
+			"{ organization { id name } viewer { id } }",
+		);
+		await saveWorkspace(env, organization.id, viewer.id, t);
+		return text(`Feanor is installed in ${organization.name}. Mention @feanor on an issue to start.`);
+	}
+	return text("not found", 404);
+}
+
+// ---------- webhook ----------
+
+/** Records a delivery; false if it was seen before. */
+async function firstDelivery(env, id) {
+	const r = await env.DB.prepare("INSERT OR IGNORE INTO events (delivery_id) VALUES (?)").bind(id).run();
+	return (r.meta?.changes ?? 0) > 0;
+}
+
+const GITHUB_URL = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/;
+
+/** The tracking issue for a Linear issue: from D1, then its attachments, else a new one. */
+async function trackingIssue(env, cfg, issue) {
+	const row = await env.DB.prepare("SELECT tracking_issue FROM sessions WHERE linear_issue_id = ?")
+		.bind(issue.id).first();
+	if (row?.tracking_issue) return row.tracking_issue;
+	const { repo, token } = await githubAuth(env);
+	const { issue: l } = await gql(cfg.appToken, "query($id:String!){issue(id:$id){attachments{nodes{url}}}}", { id: issue.id });
+	for (const a of l.attachments.nodes) {
+		const m = GITHUB_URL.exec(a.url);
+		if (m && m[1].toLowerCase() === repo.toLowerCase()) return Number(m[2]);
+	}
+	const r = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+		method: "POST",
+		headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "feanor-relay" },
+		body: JSON.stringify({
+			title: `${issue.identifier} ${issue.title}`,
+			body: `Tracking issue for Linear [${issue.identifier}](${issue.url}), opened by Feanor.\n\n${issue.description ?? ""}`,
+		}),
+	});
+	if (!r.ok) throw new Error(`create tracking issue: ${r.status}`);
+	const created = await r.json();
+	await gql(cfg.appToken, "mutation($i:AttachmentCreateInput!){attachmentCreate(input:$i){success}}", {
+		i: { issueId: issue.id, url: created.html_url, title: `GitHub #${created.number}` },
+	});
+	return created.number;
+}
+
+async function remember(env, issue, repo, number, session) {
+	await env.DB.prepare(
+		`INSERT INTO sessions (linear_issue_id, repo, tracking_issue, agent_session_id) VALUES (?1,?2,?3,?4)
+		 ON CONFLICT(linear_issue_id) DO UPDATE SET tracking_issue = ?3, agent_session_id = ?4`,
+	).bind(issue, repo, number, session).run();
+}
+
+export async function handleAgent(request, env, body) {
+	const secret = env.LINEAR_AGENT_WEBHOOK_SECRET || env.LINEAR_WEBHOOK_SECRET;
+	if (!verifyLinear(secret, request.headers.get("linear-signature"), body))
+		return text("bad signature", 401);
+	const p = JSON.parse(body);
+	const s = p.agentSession;
+	const activity = p.agentActivity;
+	const delivery =
+		request.headers.get("linear-delivery") ??
+		`${p.type}:${p.action}:${s?.id ?? p.data?.id}:${activity?.id ?? p.webhookTimestamp}`;
+	const cfg = await agentConfig(env, p.organizationId);
+	if (!cfg) return text("unknown workspace", 202);
+	if (!(await firstDelivery(env, delivery))) return text("duplicate");
+
+	// Label and comment events behave as on /linear: poke the poller.
+	if (p.type === "Comment" || p.type === "Issue") {
+		// A mention of the app also opens a session; that event handles it.
+		if (p.type === "Comment" && isMention(p.data?.body, cfg)) return text("ignored");
+		if (!linearWants(p)) return text("ignored");
+		const r = await sendDispatch(env, "linear-poll");
+		return text(r.ok ? "dispatched" : "dispatch failed", r.ok ? 202 : 502);
+	}
+	if (p.type !== "AgentSessionEvent" || !s?.issue) return text("ignored");
+
+	const actor = p.action === "prompted" ? (activity?.user ?? s.creator) : s.creator;
+	const actorId = actor?.id ?? activity?.userId ?? s.creatorId;
+	if (actor?.guest) return text("ignored: guest");
+	if (actorId && actorId === (cfg.appUserId ?? p.appUserId)) return text("ignored: own");
+	if (p.action !== "created" && p.action !== "prompted") return text("ignored");
+
+	// Linear shows an agent as unresponsive after ~10 s: answer first.
+	await postActivity(cfg.appToken, s.id, {
+		type: "thought",
+		body: p.action === "created" ? "Feanor is on it." : "Got your reply.",
+	}).catch((e) => console.log(`first activity: ${e.message}`));
+
+	try {
+		const number = await trackingIssue(env, cfg, s.issue);
+		const { repo } = await githubAuth(env);
+		await remember(env, s.issue.id, repo, number, s.id);
+		const reply =
+			p.action === "prompted" ? (activity?.content?.body ?? activity?.body ?? "") : (s.comment?.body ?? "");
+		const r = await sendDispatch(env, "linear-agent", {
+			issue: number,
+			session: s.id,
+			action: p.action,
+			author: actor?.name ?? "a Linear member",
+			reply: reply.slice(0, 50000),
+			linear: {
+				id: s.issue.id,
+				identifier: s.issue.identifier,
+				url: s.issue.url,
+				title: s.issue.title,
+				description: (s.issue.description ?? "").slice(0, 50000),
+				creator: s.creator?.name ?? "unknown",
+			},
+		});
+		if (r.ok) return text("dispatched", 202);
+		throw new Error(`dispatch ${r.status}`);
+	} catch (e) {
+		console.log(`agent session ${s.id}: ${e.message}`);
+		// Let Linear's retry of this delivery through.
+		await env.DB.prepare("DELETE FROM events WHERE delivery_id = ?").bind(delivery).run().catch(() => {});
+		await postActivity(cfg.appToken, s.id, {
+			type: "error",
+			body: "Feanor could not start the run. Check the relay's logs and try again.",
+		}).catch(() => {});
+		return text("dispatch failed", 502);
+	}
+}

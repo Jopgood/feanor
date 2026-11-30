@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { saveWorkspace } from "./config.js";
+import { decrypt } from "./crypto.js";
+import relay from "./index.js";
+
+// A D1-shaped wrapper over node:sqlite.
+function d1() {
+	const db = new DatabaseSync(":memory:");
+	for (const f of ["0001_init.sql", "0002_agent.sql"])
+		db.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"));
+	const stmt = (sql, args = []) => ({
+		bind: (...a) => stmt(sql, a),
+		first: async () => db.prepare(sql).get(...args) ?? null,
+		run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+	});
+	return { prepare: (sql) => stmt(sql), raw: db };
+}
+
+const SECRET = "whsec";
+const sign = (body) => createHmac("sha256", SECRET).update(body).digest("hex");
+const baseEnv = () => ({
+	FEANOR_MODE: "hosted",
+	DB: d1(),
+	TOKEN_ENCRYPTION_KEY: "k",
+	LINEAR_AGENT_WEBHOOK_SECRET: SECRET,
+	GITHUB_REPO: "o/r",
+	GITHUB_TOKEN: "gh",
+});
+
+async function setup(t) {
+	const env = baseEnv();
+	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok", refresh_token: "r" });
+	const calls = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		const body = init?.body ? JSON.parse(init.body) : undefined;
+		calls.push({ url: String(url), body });
+		if (String(url).endsWith("/graphql")) {
+			const q = body.query;
+			if (q.includes("attachments")) return Response.json({ data: { issue: { attachments: { nodes: [{ url: "https://github.com/o/r/issues/7" }] } } } });
+			return Response.json({ data: { agentActivityCreate: { success: true } } });
+		}
+		return new Response(null, { status: 204 });
+	});
+	return { env, calls };
+}
+
+const event = (over = {}, session = {}) => ({
+	type: "AgentSessionEvent",
+	action: "created",
+	organizationId: "org1",
+	webhookTimestamp: Date.now(),
+	agentSession: {
+		id: "sess1",
+		issue: { id: "iss1", identifier: "JOP-1", title: "T", url: "https://linear.app/x", description: "D" },
+		creator: { id: "user1", name: "Ann" },
+		...session,
+	},
+	...over,
+});
+
+const post = (env, payload, { delivery = "d1", sig } = {}) => {
+	const body = JSON.stringify(payload);
+	return relay.fetch(
+		new Request("https://relay.test/linear-agent", {
+			method: "POST",
+			headers: { "linear-signature": sig ?? sign(body), "linear-delivery": delivery },
+			body,
+		}),
+		env,
+	);
+};
+const dispatches = (calls) => calls.filter((c) => c.url.includes("/dispatches"));
+const activities = (calls) => calls.filter((c) => c.body?.variables?.i?.content).map((c) => c.body.variables.i.content);
+
+test("bad signature gets 401 and no side effects", async (t) => {
+	const { env, calls } = await setup(t);
+	const r = await post(env, event(), { sig: "nope" });
+	assert.equal(r.status, 401);
+	assert.equal(calls.length, 0);
+	assert.equal(env.DB.raw.prepare("select count(*) n from events").get().n, 0);
+});
+
+test("a created event posts the first activity and dispatches once", async (t) => {
+	const { env, calls } = await setup(t);
+	assert.equal((await post(env, event())).status, 202);
+	assert.deepEqual(activities(calls)[0], { type: "thought", body: "Feanor is on it." });
+	const d = dispatches(calls);
+	assert.equal(d.length, 1);
+	assert.equal(d[0].body.event_type, "linear-agent");
+	assert.equal(d[0].body.client_payload.issue, 7);
+	assert.equal(d[0].body.client_payload.session, "sess1");
+	// The first activity goes out before the dispatch.
+	assert.ok(calls.findIndex((c) => c.body?.variables?.i?.content) < calls.findIndex((c) => c.url.includes("/dispatches")));
+	// A repeated delivery id does nothing.
+	const before = calls.length;
+	assert.equal(await (await post(env, event())).text(), "duplicate");
+	assert.equal(calls.length, before);
+});
+
+test("a prompted reply is forwarded with its text", async (t) => {
+	const { env, calls } = await setup(t);
+	const p = event({ action: "prompted", agentActivity: { content: { body: "yes, ship it" }, user: { id: "user1", name: "Ann" } } });
+	await post(env, p);
+	assert.equal(dispatches(calls)[0].body.client_payload.reply, "yes, ship it");
+	assert.equal(dispatches(calls)[0].body.client_payload.action, "prompted");
+});
+
+test("guests and Feanor's own activities are ignored", async (t) => {
+	const { env, calls } = await setup(t);
+	const guest = await post(env, event({}, { creator: { id: "g", guest: true } }), { delivery: "g1" });
+	assert.match(await guest.text(), /guest/);
+	const own = await post(
+		env,
+		event({ action: "prompted", agentActivity: { content: { body: "x" }, user: { id: "app-user" } } }),
+		{ delivery: "o1" },
+	);
+	assert.match(await own.text(), /own/);
+	assert.equal(calls.length, 0);
+});
+
+test("a failed dispatch posts an error activity and lets the retry through", async (t) => {
+	const { env, calls } = await setup(t);
+	const real = globalThis.fetch;
+	t.mock.method(globalThis, "fetch", async (url, init) =>
+		String(url).includes("/dispatches") ? new Response("no", { status: 500 }) : real(url, init));
+	assert.equal((await post(env, event())).status, 502);
+	assert.equal(activities(calls).at(-1).type, "error");
+	assert.equal(env.DB.raw.prepare("select count(*) n from events").get().n, 0);
+});
+
+test("unknown workspaces are ignored; single mode has no /linear-agent", async (t) => {
+	const { env } = await setup(t);
+	assert.equal((await post(env, event({ organizationId: "other" }))).status, 202);
+	const single = { ...env, FEANOR_MODE: "single" };
+	assert.equal((await post(single, event())).status, 404);
+});
+
+test("comments that mention the app are left to the session; label events poke the poller", async (t) => {
+	const { env, calls } = await setup(t);
+	await post(env, { type: "Comment", action: "create", organizationId: "org1", webhookTimestamp: Date.now(), data: { body: "@feanor hi" } }, { delivery: "c1" });
+	assert.equal(dispatches(calls).length, 0);
+	await post(env, { type: "Issue", action: "update", organizationId: "org1", webhookTimestamp: Date.now(), data: { labels: [{ name: "factory" }] } }, { delivery: "i1" });
+	assert.equal(dispatches(calls)[0].body.event_type, "linear-poll");
+});
+
+test("tokens are stored encrypted", async (t) => {
+	const { env } = await setup(t);
+	const row = env.DB.raw.prepare("select * from workspaces").get();
+	assert.notEqual(row.app_token_enc, "lin_tok");
+	assert.equal(await decrypt("k", row.app_token_enc), "lin_tok");
+});
+
+test("install redirects to Linear with actor=app", async () => {
+	const r = await relay.fetch(new Request("https://relay.test/install/linear"), { ...baseEnv(), LINEAR_CLIENT_ID: "cid" });
+	const u = new URL(r.headers.get("location"));
+	assert.equal(u.searchParams.get("actor"), "app");
+	assert.match(u.searchParams.get("scope"), /app:mentionable/);
+});
