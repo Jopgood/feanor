@@ -1,13 +1,13 @@
-# Linear `factory` app user (JOP-37)
+# Linear `feanor` app user (JOP-37)
 
 ## Summary
-In Linear, typing `@` opens a picker that cannot resolve `@factory`, so users must dismiss it to finish a message. Register Feanor as a Linear app (agent) user named `factory`. Then `@factory` is a real, pickable mention, and the factory reacts to it. The trigger logic stays behind one function, so Slack and other tools can reuse it later. Plain-text `@factory` keeps working.
+In Linear, typing `@` opens a picker that cannot resolve `@factory`, so users must dismiss it to finish a message. Register Feanor as a Linear app (agent) user named `feanor`, the project's real name. Then `@feanor` is a real, pickable mention, and the factory reacts to it. The trigger logic stays behind one function, so Slack and other tools can reuse it later. Plain-text `@factory` keeps working, and so does plain-text `@feanor`. The names live in one place, so a rename is a one-line change.
 
 ## Behavior
-1. Typing `@fac` in a Linear comment shows `factory` in the picker. Picking it inserts a mention and the user can keep typing.
-2. A comment on an in-progress factory issue that mentions the `factory` user (picked mention) is forwarded to the factory the same way a plain `@factory` comment is today: `linear-comment` dispatch, 👀 reaction, reply in the same thread.
-3. Plain-text `@factory` (`/(^|\s)@factory\b/i`) still triggers, so old habits and the GitHub path (`issue_comment`) are unchanged.
-4. The mention is recognised by a single `isMention(body)` function used by `newReplies`, the Linear dispatch and the GitHub paths in `run-stage.mjs`. It matches plain `@factory`, or a Linear mention link to the factory app user (matched by the app user's id or profile URL, from config).
+1. Typing `@fac` in a Linear comment shows `feanor` in the picker. Picking it inserts a mention and the user can keep typing.
+2. A comment on an in-progress factory issue that mentions the `feanor` user (picked mention) is forwarded to the factory the same way a plain `@factory` comment is today: `linear-comment` dispatch, 👀 reaction, reply in the same thread.
+3. Plain-text `@feanor` and `@factory` (`/(^|\s)@(feanor|factory)\b/i`) both trigger, so old habits and the GitHub path (`issue_comment`) are unchanged.
+4. The mention is recognised by a single `isMention(body)` function used by `newReplies`, the Linear dispatch and the GitHub paths in `run-stage.mjs`. It matches plain `@feanor` or `@factory`, or a Linear mention link to the factory app user (matched by the app user's id or profile URL, from config).
 5. When the app user is mentioned, Linear sends an agent-session webhook. The relay verifies it, posts a short acknowledgement activity ("Feanor is on it") with the app token, and dispatches `linear-poll` so pickup is fast. If the acknowledgement fails, it still dispatches. Without the ack Linear shows the agent as unresponsive.
 6. Existing rules still apply to mention comments: workspace members only (no guests), not from the factory itself, not already 👀-reacted, only after the pickup comment.
 7. Waiting stages still take any reply with no mention needed. The `factory` label still starts a run.
@@ -15,8 +15,8 @@ In Linear, typing `@` opens a picker that cannot resolve `@factory`, so users mu
 9. If the app is not configured (secrets unset), the Worker ignores agent webhooks and everything works as it does today.
 
 ## Technical design
-- **Linear (manual, in README):** create an OAuth app "factory" (Settings → API → Applications). Enable the webhook for agent session events, pointing at `<worker>/linear-agent`. Install it to the workspace with `actor=app` and scopes `app:mentionable` (add `app:assignable` only if the requester wants it). Use the client-credentials or install flow to get an app access token. Record the app user id.
-- **`.factory/runner/run-stage.mjs`:** replace the `MENTION` regex with `isMention(body, env)`. Keep exporting `MENTION` for plain text. Callers at lines ~101, 207 and 231 use `isMention`. The link form is read from `LINEAR_APP_USER_ID` (and the profile URL), so tests can pass it in.
+- **Linear (manual, in README):** create an OAuth app "feanor" (Settings → API → Applications). Enable the webhook for agent session events, pointing at `<worker>/linear-agent`. Install it to the workspace with `actor=app` and scopes `app:mentionable` (add `app:assignable` only if the requester wants it). Use the client-credentials or install flow to get an app access token. Record the app user id.
+- **`.factory/runner/run-stage.mjs`:** replace the `MENTION` regex with `isMention(body, env)`. Keep exporting `MENTION` for plain text, built from a single `AGENT_NAMES = ["feanor", "factory"]` list. That list is the one place the handle is defined; the relay Worker gets the primary name from an `AGENT_NAME` var (default `feanor`) for the ack text. Callers at lines ~101, 207 and 231 use `isMention`. The link form is read from `LINEAR_APP_USER_ID` (and the profile URL), so tests can pass it in.
 - **`.factory/runner/linear-intake.mjs`:** `newReplies` calls `isMention`. The Linear workflow gets `LINEAR_APP_USER_ID` as a repo variable in `factory.yml`.
 - **`.factory/relay/src/index.js`:** new `POST /linear-agent`. It verifies `linear-signature` with `LINEAR_AGENT_WEBHOOK_SECRET` (reusing `verifyLinear`). On `AgentSessionEvent` `created` or `prompted` it posts an `agentActivityCreate` thought with `LINEAR_APP_TOKEN`, then calls `dispatch(env, "linear-poll")`.
 - **Secrets (Worker):** `LINEAR_AGENT_WEBHOOK_SECRET`, `LINEAR_APP_TOKEN`. Repo variable: `LINEAR_APP_USER_ID`. The existing `LINEAR_API_KEY` and `/linear` webhook stay.
@@ -27,9 +27,12 @@ In Linear, typing `@` opens a picker that cannot resolve `@factory`, so users mu
 - **Native app user vs a text keyword (`factory:`).** Chosen by the requester: the app user, since it carries over to Slack and other tools and looks professional. The keyword stays only as plain `@factory` compatibility.
 - **Detect the mention by polling the comment link vs using the agent-session webhook payload alone.** Chosen: both. The webhook acks and pokes the poller. The poller keeps the single forwarding path (reactions, threads, dedupe), so the change is small and the existing tests still cover it.
 - **Mentionable only vs also assignable.** Chosen: mentionable only (see assumptions).
+- **App name `factory` vs `feanor`.** Chosen: `feanor` (requester's suggestion): it matches the repo and project, and avoids confusion with the company Factory. `@factory` stays accepted as an alias so existing habits and the GitHub path don't break.
 - **Keep the plain-text match.** Chosen: yes, so nothing breaks and the GitHub comment path is untouched.
 
 ## Assumptions
+- "Centralising" (requester's second question) is read as: define the agent's name and the mention logic in one place, not scattered. That is what `AGENT_NAMES` and `isMention` do. If it meant one Linear app and relay shared by many repos or workspaces, that is out of scope here and needs a separate spec. (Question for requester.)
+- The `factory` label, workflow names and `.factory/` directory are not renamed; only the mention handle and the Linear app name are.
 - Mentionable only. Assigning issues to `factory` is not needed. (Question for requester.)
 - New Worker secrets and a Linear OAuth app are acceptable. (Question for requester.)
 - A picked mention is stored in the comment body as a link containing the app user's profile URL or id. I couldn't check a real payload from here, so the implementer must capture one and fix the matcher and its tests to match.
@@ -41,8 +44,10 @@ In Linear, typing `@` opens a picker that cannot resolve `@factory`, so users mu
 - Assigning or delegating issues to `factory`.
 - Replacing the polling intake, or streaming progress into the agent session UI.
 - Removing plain-text `@factory`.
+- Renaming the `factory` label, `.factory/` directory or workflows.
+- A single app or relay shared across several repos (unless the requester says that is what centralising meant).
 
 ## Validation
-- Unit: `isMention` matches plain `@factory`, the Linear mention link, and not `@factoryx`, `email@factory`, or other users' links. `newReplies` forwards a link-mention comment and still skips guests, factory comments and 👀-marked ones. Run with `node --test .factory/runner/*.test.mjs`.
+- Unit: `isMention` matches plain `@feanor` or `@factory`, the Linear mention link, and not `@factoryx`, `email@factory`, or other users' links. `newReplies` forwards a link-mention comment and still skips guests, factory comments and 👀-marked ones. Run with `node --test .factory/runner/*.test.mjs`.
 - Unit: relay `/linear-agent` returns 401 on a bad signature, posts the ack and dispatches on a valid `created` event, still dispatches if the ack fails, and ignores events when secrets are unset (`node --test .factory/relay/src/*.test.js`).
 - Manual, recorded: in Linear, type `@fac`, pick `factory` in a comment on an in-progress factory issue, finish the message, and see the 👀 reaction and a factory reply.
