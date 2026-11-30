@@ -12,10 +12,6 @@ test("single mode reads env", async () => {
 	assert.equal(cfg.webhookSecret, "s");
 });
 
-test("hosted githubAuth reads env until the GitHub App lands", async () => {
-	assert.deepEqual(await githubAuth({ FEANOR_MODE: "hosted", GITHUB_REPO: "o/r", GITHUB_TOKEN: "t" }), { repo: "o/r", token: "t" });
-});
-
 test("D1 migration applies to an empty database", () => {
 	const db = new DatabaseSync(":memory:");
 	db.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));

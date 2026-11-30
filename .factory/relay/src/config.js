@@ -1,6 +1,6 @@
 // The only place the relay reads credentials. `single` mode (the default) reads
-// env vars exactly as before. `hosted` mode will read D1 and mint GitHub App
-// installation tokens (steps 2 and 3 of specs/feanor-app.md).
+// env vars exactly as before. `hosted` mode reads D1 and mints GitHub App
+// installation tokens (specs/feanor-app.md).
 import { decrypt, encrypt } from "./crypto.js";
 
 export const AGENT_NAMES = ["feanor", "factory"];
@@ -72,6 +72,40 @@ export async function saveWorkspace(env, org, appUserId, t) {
 
 /** The repo to dispatch to and a token for it. */
 export async function githubAuth(env, repo = env.GITHUB_REPO) {
-	// ponytail: hosted mode reads the repo and token from env until step 3 (GitHub App).
-	return { repo, token: env.GITHUB_TOKEN };
+	if (mode(env) !== "hosted") return { repo, token: env.GITHUB_TOKEN };
+	return { repo, token: await installationToken(env, repo) };
+}
+
+const b64url = (u8) => Buffer.from(u8).toString("base64url");
+
+/** An RS256 JWT that authenticates as the GitHub App itself (valid 9 minutes). */
+export async function appJwt(env, now = Date.now()) {
+	if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) throw new Error("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY are not set");
+	// The key must be PKCS#8 ("BEGIN PRIVATE KEY"); convert GitHub's PKCS#1 download first.
+	const der = Buffer.from(env.GITHUB_APP_PRIVATE_KEY.replace(/\\n/g, "\n").replace(/-----[^-]+-----|\s/g, ""), "base64");
+	const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+	const enc = (o) => b64url(new TextEncoder().encode(JSON.stringify(o)));
+	const iat = Math.floor(now / 1000);
+	const input = `${enc({ alg: "RS256", typ: "JWT" })}.${enc({ iat: iat - 60, exp: iat + 540, iss: String(env.GITHUB_APP_ID) })}`;
+	const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(input));
+	return `${input}.${b64url(new Uint8Array(sig))}`;
+}
+
+/** Mints a short-lived installation token for a repo, scoped to that repo. */
+export async function installationToken(env, repo) {
+	const row = await env.DB.prepare("SELECT github_installation_id AS id FROM installations WHERE repo = ?")
+		.bind(String(repo).toLowerCase()).first();
+	if (!row) throw new Error(`the GitHub App is not installed on ${repo}`);
+	const r = await fetch(`https://api.github.com/app/installations/${row.id}/access_tokens`, {
+		method: "POST",
+		headers: {
+			Authorization: `Bearer ${await appJwt(env)}`,
+			Accept: "application/vnd.github+json",
+			"Content-Type": "application/json",
+			"User-Agent": "feanor-relay",
+		},
+		body: JSON.stringify({ repositories: [String(repo).split("/")[1]] }),
+	});
+	if (!r.ok) throw new Error(`installation token for ${repo}: ${r.status}`);
+	return (await r.json()).token;
 }
