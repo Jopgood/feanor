@@ -10,7 +10,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MENTION, parseFrontmatter, readState } from "./run-stage.mjs";
+import { isMention, mentionConfig } from "./mention.mjs";
+import { parseFrontmatter, readState } from "./run-stage.mjs";
 
 const FACTORY_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = process.env.GITHUB_REPOSITORY;
@@ -98,7 +99,7 @@ export function newReplies(comments, waiting) {
 	const asked = sorted.findLastIndex((c) => FACTORY_PREFIX.test(c.body));
 	return sorted.slice(pickup + 1).filter(
 		(c, i) =>
-			(MENTION.test(c.body) || (waiting && pickup + 1 + i > asked)) &&
+			(isMention(c.body, mentionConfig()) || (waiting && pickup + 1 + i > asked)) &&
 			c.user &&
 			!c.user.guest &&
 			!FACTORY_PREFIX.test(c.body) &&

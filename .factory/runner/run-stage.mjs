@@ -21,12 +21,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { linearComment } from "./linear-intake.mjs";
+import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
 
-export { readState, writeState };
+export { isMention, readState, writeState };
 
 const FACTORY_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const MENTION = /(^|\s)@factory\b/i;
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MAX_STAGES_PER_RUN = 8;
 const DRY = process.env.FACTORY_DRY_RUN === "1";
@@ -204,7 +204,7 @@ export function resolveTask(event, name, def) {
 		return {
 			issue: i.number,
 			reply: `@${c.user.login}: ${c.body}`,
-			mention: MENTION.test(c.body),
+			mention: isMention(c.body, mentionConfig()),
 			request: `Requested by @${c.user.login} in a comment on ${i.html_url} ("${i.title}"):\n\n${c.body}`,
 		};
 	}
@@ -228,7 +228,7 @@ export function resolveTask(event, name, def) {
 			issue,
 			linearThread: thread,
 			reply: `${author} (in Linear): ${body}`,
-			mention: MENTION.test(body),
+			mention: isMention(body, mentionConfig()),
 			request: `Requested by ${author} in a Linear comment:\n\n${body}`,
 		};
 	}

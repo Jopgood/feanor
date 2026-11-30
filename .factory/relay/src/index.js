@@ -10,6 +10,7 @@
 //                        webhooks. GitHub's own schedule is unreliable.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { handleApi } from "./api.js";
+import { githubAuth } from "./config.js";
 
 const FACTORY_COMMENT = /^(\*\*Feanor|Feanor picked)/;
 const LINEAR_TOLERANCE_MS = 60_000;
@@ -54,12 +55,13 @@ export function linearWants(p) {
 }
 
 async function dispatch(env, event_type, client_payload = {}) {
+	const { repo, token } = await githubAuth(env);
 	const r = await fetch(
-		`https://api.github.com/repos/${env.GITHUB_REPO}/dispatches`,
+		`https://api.github.com/repos/${repo}/dispatches`,
 		{
 			method: "POST",
 			headers: {
-				Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+				Authorization: `Bearer ${token}`,
 				Accept: "application/vnd.github+json",
 				"Content-Type": "application/json",
 				"User-Agent": "feanor-relay",
