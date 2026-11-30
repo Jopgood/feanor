@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { linearComment } from "./linear-intake.mjs";
+import { createStepIssues, linearComment } from "./linear-intake.mjs";
 import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
 
@@ -382,6 +382,23 @@ function runClaude(prompt, workerName, def, stageName) {
 	};
 }
 
+// A stage marked `creates: linear-sub-issues` turns its `steps` output into
+// sub-issues of the task's Linear issue, once per task: a rerun keeps the
+// ones it made. A GitHub-only task gets none, and its handoff lists the steps.
+export async function createSubIssues(state, outputs, earlier, create = createStepIssues) {
+	if (Array.isArray(earlier) && earlier.length) return earlier;
+	const steps = (Array.isArray(outputs?.steps) ? outputs.steps : []).filter(
+		(s) => typeof s?.title === "string" && s.title.trim(),
+	);
+	if (steps.length < 2 || !state.linear || DRY) return undefined;
+	try {
+		return await create(state.linear, steps, outputs.spec);
+	} catch (e) {
+		console.log(`::warning::Creating Linear sub-issues failed: ${e.message}`);
+		return { error: e.message };
+	}
+}
+
 // ---------- main ----------
 
 export async function main() {
@@ -469,7 +486,12 @@ export async function main() {
 				? `The \`${name}\` stage did not finish cleanly. Reply here to retry it. Run: ${runUrl}`
 				: "");
 
+		const earlier = state.outputs[name]?.sub_issues;
 		state.outputs[name] = result?.outputs ?? {};
+		if (stage.creates === "linear-sub-issues" && !run.failed) {
+			const sub = await createSubIssues(state, state.outputs[name], earlier);
+			if (sub) state.outputs[name].sub_issues = sub;
+		}
 		if (message) {
 			const text = `**Feanor · ${name}**\n\n${message}`;
 			// A Linear task talks only in Linear (no GitHub emails), and only when

@@ -41,7 +41,9 @@ blueprint:
         file: stages/spec.md
       to:
         - stage: implement
-          when: The requester approved the spec.
+          when: The requester approved the spec, and its Delivery section has one step.
+        - stage: breakdown
+          when: The requester approved the spec, and its Delivery section has more than one step.
         - stage: spec
           when: The requester gave feedback on the spec. Revise it on the same branch and pull request.
     implement:
@@ -54,9 +56,23 @@ blueprint:
       prompt:
         file: stages/implement.md
       to: handoff
+    breakdown:
+      worker: foreman
+      # The runner turns `steps` into Linear sub-issues of the task's issue.
+      creates: linear-sub-issues
+      inputs: |-
+        spec: the approved spec pull request, with its Delivery section.
+      outputs: |-
+        spec: the spec file's path, for example specs/feanor-app.md.
+        steps: the delivery steps in order, each an object with `title` and `description`.
+      prompt:
+        file: stages/breakdown.md
+      to: handoff
     handoff:
       worker: foreman
       inputs: |-
         report: the builder's result, summary, and links.
-      prompt: Deliver the PR to the requester.
+        breakdown: the step sub-issues the runner created, when the spec has several steps.
+      prompt:
+        file: stages/handoff.md
       to: end

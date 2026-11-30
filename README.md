@@ -19,8 +19,9 @@ This repository runs Feanor on itself: its own issues are built by its own facto
    - an error monitor alert
 2. A Linear issue gets a GitHub tracking issue, moves to In Progress and loses the label, so adding the label again starts a new run. The conversation stays in Linear; the tracking issue holds only the task state.
 3. The runner walks the blueprint in `.factory/factory.yaml`: triage → spec → implement → handoff. Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
-4. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage.
-5. The factory opens draft pull requests only. Merging stays with you.
+4. A spec too big for one pull request lists delivery steps. Once you approve it, the breakdown stage files each step as a Linear sub-issue of the task's issue, each blocked by the one before. Label a step `factory` to start it: it runs as its own task, and its pull request closes only that step.
+5. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage.
+6. The factory opens draft pull requests only. Merging stays with you.
 
 Only comments from repo owners, members and collaborators reach the factory. Issue and payload text is passed to workers as untrusted data.
 

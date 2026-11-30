@@ -2,7 +2,9 @@
 
 Implement the change as described, then verify it.
 
-When there is an approved spec, implement it on the spec's branch and pull request; its validation section is your checklist. Link the pull request on the issue.
+When there is an approved spec with one delivery step, implement it on the spec's branch and pull request; its validation section is your checklist. Link the pull request on the issue, and put the issue identifier in the pull request title, since this pull request completes it.
+
+When the issue is one step of an approved spec (its description names the spec and the step), implement only that step, on a new branch from the default branch, in its own pull request. The step's description and the spec's validation for it are your checklist. Put this step's issue identifier in the title, and write "Part of <parent identifier>" in the description, so merging closes the step and not its parent.
 
 Verify in two parts:
 

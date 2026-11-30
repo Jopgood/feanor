@@ -7,6 +7,7 @@ Classify the goal: an answer, a requested change, or unclear. For a change, rese
    - For a bug report: if the research in step 1 identifies the cause, a reproduction is not necessary. If the cause is not clear from the research, reproduce the bug if you can.
    - For a feature request: identify the requirements.
    - For a question: return the evidence-backed answer to the foreman; do not turn it into an implementation plan. Track the underlying problem only if it deserves an issue.
+   - For one step of an approved spec (the issue's description says "Step N of M" and names the spec): the spec already settles the design. Read the spec and the step, then recommend no new spec, so the work goes straight to implement.
 3. Issue decision. Decide if the work needs an issue. If the work is too small to track, skip the issue, note that, and end the stage; the conversation is the record.
 4. Find or create the issue. If the request came from an issue, adopt it. Otherwise search for an existing issue that tracks the same work, and adopt a clear match. If the request is a follow-up to work already in progress (an open factory PR, or an issue already moving through the factory), adopt that work instead of creating a parallel issue. If there is no clear match, create a new issue. Keep the issue URL at hand; every later stage needs it.
 5. For a new issue, follow the issue content template below. For an adopted issue, add what you learned as a comment.
