@@ -11,5 +11,5 @@ triggers:
 Use the Linear issue that triggered this run as the request:
 
 - author: the requester
-- URL: the Linear issue this work tracks; link the pull request on the GitHub tracking issue, and put the Linear identifier (for example JOP-26) in the pull request title so Linear links it
+- URL: the Linear issue this work tracks; link the pull request on the GitHub tracking issue. A pull request that completes the issue puts the Linear identifier (for example JOP-26) in its title, which Linear treats as closing it; any other pull request for the issue (a spec, or one step of several) writes "Part of JOP-26" in its description instead, which links it without closing
 - title / description: the description to follow
