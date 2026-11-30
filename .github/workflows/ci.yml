@@ -1,9 +1,12 @@
 # Tests for the factory itself. workflow_dispatch lets the factory start CI on
 # its own branches: pushes made with github.token don't trigger pull_request.
+# Pushes to main check each merge, and give the README badge a status.
 name: ci
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,11 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           version: 10.34.9
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: pnpm install --dir .factory/runner --no-lockfile --silent
