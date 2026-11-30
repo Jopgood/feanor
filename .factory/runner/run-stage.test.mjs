@@ -177,3 +177,9 @@ test("resolveTask routes console events and honours enabled: false", () => {
 	assert.equal(isEnabled({}), true);
 	assert.equal(isEnabled({ enabled: false }), false);
 });
+
+test("extractResult keeps code fences inside the message", () => {
+	const message = "Run:\n```bash\npnpm dev\n```\nand see ```json\n{}\n``` too.";
+	const text = `Done.\n\n\`\`\`json\n${JSON.stringify({ next: "handoff", message }, null, 2)}\n\`\`\``;
+	assert.deepEqual(extractResult(text), { next: "handoff", message });
+});
