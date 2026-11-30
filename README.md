@@ -1,8 +1,15 @@
 # Feanor
 
-A software factory you install in your own repository. File an issue in Linear or GitHub, and headless Claude Code workers on GitHub Actions triage it, write a spec when one is needed, implement it and open a draft pull request. When a stage needs you, it asks in the issue and waits for your reply.
+[![ci](https://github.com/Jopgood/feanor/actions/workflows/ci.yml/badge.svg)](https://github.com/Jopgood/feanor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-18181B.svg)](LICENSE)
+
+![Feanor: a software factory for your repo](.github/assets/feanor.png)
+
+**A software factory for your repo.** File an issue in Linear or GitHub, and headless Claude Code workers on GitHub Actions triage it, write a spec when one is needed, implement it and open a draft pull request. When a stage needs you, it asks where the issue lives, in Linear or on GitHub, and waits for your reply.
 
 This repository runs Feanor on itself: its own issues are built by its own factory.
+
+> **Status:** early and experimental. Expect rough edges, and changes to the blueprint and task state between versions.
 
 ## How a task moves
 
@@ -25,6 +32,7 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
 | Task state   | One hidden comment on the tracking issue                                 |
 | Webhooks     | `.factory/relay/`: a Cloudflare Worker that verifies webhooks and dispatches |
 | Linear       | `.factory/runner/linear-intake.mjs`, run by the relay (webhook and cron) |
+| Console      | `console/`: a local web console for tasks, the blueprint, automations and runs |
 
 ## Install in your repository
 
@@ -62,10 +70,7 @@ In Linear, add a webhook (Settings → API → Webhooks) for `https://<your rela
 
 ## Develop
 
-```sh
-cd .factory/runner && pnpm install --no-lockfile && pnpm test
-node --test .factory/relay/src/*.test.js
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks CI runs. To try the console without any tokens, run `pnpm fixtures` and `pnpm dev` in `console/`.
 
 To dry-run locally, set `FACTORY_DRY_RUN=1`, point `FACTORY_CLAUDE_BIN` at a fake `claude`, and set `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH` and `GITHUB_REPOSITORY`.
 
