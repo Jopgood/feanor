@@ -12,9 +12,8 @@ test("single mode reads env", async () => {
 	assert.equal(cfg.webhookSecret, "s");
 });
 
-test("hosted mode is not implemented yet", async () => {
-	await assert.rejects(agentConfig({ FEANOR_MODE: "hosted" }, "w"));
-	await assert.rejects(githubAuth({ FEANOR_MODE: "hosted" }, "o/r"));
+test("hosted githubAuth reads env until the GitHub App lands", async () => {
+	assert.deepEqual(await githubAuth({ FEANOR_MODE: "hosted", GITHUB_REPO: "o/r", GITHUB_TOKEN: "t" }), { repo: "o/r", token: "t" });
 });
 
 test("D1 migration applies to an empty database", () => {

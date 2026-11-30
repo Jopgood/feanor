@@ -20,7 +20,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { createStepIssues, linearComment } from "./linear-intake.mjs";
+import { createStepIssues, linearActivity, linearComment } from "./linear-intake.mjs";
+import { activityFor } from "./activity.mjs";
 import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
 
@@ -230,6 +231,23 @@ export function resolveTask(event, name, def) {
 			reply: `${author} (in Linear): ${body}`,
 			mention: isMention(body, mentionConfig()),
 			request: `Requested by ${author} in a Linear comment:\n\n${body}`,
+		};
+	}
+
+	if (name === "repository_dispatch" && event.action === "linear-agent") {
+		// An agent session from the relay's /linear-agent route (hosted mode).
+		const { issue, session, author, reply, linear: l } = event.client_payload;
+		const request = `Requested by ${author} in a Linear agent session:\n\n${reply || l.description}`;
+		return {
+			issue,
+			linear: l.id,
+			agentSession: session,
+			// A reply in the session goes to the waiting stage; with the run
+			// finished it starts a follow-up (no @ needed inside a session).
+			// `action` (created/prompted) only matters to the relay.
+			reply: `${author} (in Linear): ${reply || l.description}`,
+			mention: true,
+			request: `${request}\n\nURL: ${l.url}\nGitHub tracking issue: https://github.com/${repo}/issues/${issue}\ntitle: ${l.identifier} ${l.title}\ndescription:\n${l.description}`,
 		};
 	}
 
@@ -456,6 +474,8 @@ export async function main() {
 	const runUrl = process.env.FACTORY_RUN_URL ?? "local";
 	// Answer in the Linear thread that woke us; a new issue posts top-level.
 	state.linearThread = task.linearThread ?? null;
+	// An agent session gets activities instead of comments.
+	state.agentSession = task.agentSession ?? null;
 
 	const { blueprint } = def.factory;
 	const uploads = await fetchLinearUploads(state);
@@ -498,7 +518,12 @@ export async function main() {
 			// it needs the requester or is done. Other tasks get every stage here.
 			const posted = !state.linear || next === "wait" || next === "end";
 			if (!state.linear) comment(task.issue, text);
-			else if (posted && !DRY) {
+			else if (state.agentSession && process.env.LINEAR_APP_TOKEN && !DRY) {
+				await linearActivity(
+					state.agentSession,
+					activityFor({ failed: run.failed, next, message, outputs: state.outputs[name] }),
+				).catch((e) => console.log(`::warning::Linear activity failed: ${e.message}`));
+			} else if (posted && !DRY) {
 				await linearComment(state.linear, text, state.linearThread).catch((e) =>
 					console.log(`::warning::Linear comment failed: ${e.message}`),
 				);

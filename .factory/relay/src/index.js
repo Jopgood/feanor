@@ -5,12 +5,16 @@
 //   POST /linear         Linear webhook (Issues, Comments) → `linear-poll`, which
 //                        runs linear-intake.mjs right away instead of on its cron.
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
+//   POST /linear-agent   Hosted mode: Linear agent sessions (see linear-agent.js).
+//   GET /install/linear  Hosted mode: "Add to Linear" OAuth install.
 //   /api/*               The console API (local only): see api.js.
 //   cron (wrangler.jsonc) `linear-poll` on a schedule, as a backstop for missed
 //                        webhooks. GitHub's own schedule is unreliable.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { handleApi } from "./api.js";
-import { githubAuth } from "./config.js";
+import { mode } from "./config.js";
+import { sendDispatch } from "./dispatch.js";
+import { handleAgent, handleInstall } from "./linear-agent.js";
 
 const FACTORY_COMMENT = /^(\*\*Feanor|Feanor picked)/;
 const LINEAR_TOLERANCE_MS = 60_000;
@@ -55,22 +59,7 @@ export function linearWants(p) {
 }
 
 async function dispatch(env, event_type, client_payload = {}) {
-	const { repo, token } = await githubAuth(env);
-	const r = await fetch(
-		`https://api.github.com/repos/${repo}/dispatches`,
-		{
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${token}`,
-				Accept: "application/vnd.github+json",
-				"Content-Type": "application/json",
-				"User-Agent": "feanor-relay",
-			},
-			body: JSON.stringify({ event_type, client_payload }),
-		},
-	);
-	if (!r.ok)
-		console.log(`dispatch ${event_type}: ${r.status} ${await r.text()}`);
+	const r = await sendDispatch(env, event_type, client_payload);
 	return new Response(r.ok ? "dispatched" : "dispatch failed", {
 		status: r.ok ? 202 : 502,
 	});
@@ -84,6 +73,9 @@ export default {
 	async fetch(request, env) {
 		const { pathname } = new URL(request.url);
 		if (pathname.startsWith("/api/")) return handleApi(request, env);
+		// Hosted mode only: single mode keeps exactly the routes it had.
+		if (mode(env) === "hosted" && pathname.startsWith("/install/linear"))
+			return handleInstall(request, env);
 		if (request.method !== "POST") return new Response("ok");
 		const body = await request.text();
 
@@ -94,6 +86,9 @@ export default {
 			if (!linearWants(JSON.parse(body))) return new Response("ignored");
 			return dispatch(env, "linear-poll");
 		}
+
+		if (pathname === "/linear-agent" && mode(env) === "hosted")
+			return handleAgent(request, env, body);
 
 		if (pathname === "/error-monitor" && env.MONITOR_WEBHOOK_SECRET) {
 			const h = (n) => request.headers.get(n);

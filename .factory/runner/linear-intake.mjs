@@ -21,7 +21,10 @@ export async function linear(query, variables = {}) {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
-			Authorization: process.env.LINEAR_API_KEY,
+			// An app token (agent mode) is a bearer token; a personal key is sent bare.
+			Authorization: process.env.LINEAR_APP_TOKEN
+				? `Bearer ${process.env.LINEAR_APP_TOKEN}`
+				: process.env.LINEAR_API_KEY,
 		},
 		body: JSON.stringify({ query, variables }),
 	});
@@ -33,6 +36,12 @@ export async function linear(query, variables = {}) {
 export const linearComment = (issueId, body, parentId) =>
 	linear("mutation($i:CommentCreateInput!){commentCreate(input:$i){success}}", {
 		i: { issueId, body, ...(parentId && { parentId }) },
+	});
+
+/** Posts an agent activity `{type, body}` to a Linear agent session. */
+export const linearActivity = (agentSessionId, { type, body }) =>
+	linear("mutation($i:AgentActivityCreateInput!){agentActivityCreate(input:$i){success}}", {
+		i: { agentSessionId, content: { type, body } },
 	});
 
 /**
