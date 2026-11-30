@@ -1,4 +1,5 @@
 ---
+enabled: true
 triggers:
   - provider: github
     event: issue_labeled

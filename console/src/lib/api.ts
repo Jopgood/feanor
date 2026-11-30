@@ -1,0 +1,98 @@
+export type Status = "waiting" | "running" | "failed" | "done";
+export type StageStatus = Status | "pending";
+
+export interface Task {
+	issue: number;
+	title: string;
+	url: string;
+	updatedAt: string;
+	status: Status;
+	error?: string;
+	stage: string;
+	source: "Linear" | "GitHub";
+	requester: string | null;
+	linearUrl: string | null;
+	thread: { from: string; text: string; unposted?: boolean }[];
+	question: string | null;
+	outputs: Record<string, Record<string, unknown>>;
+	runs: { url: string; stage: string | null }[];
+	costUsd: number;
+	progress: { stage: string; status: StageStatus }[];
+}
+
+export interface RunRow {
+	id: number;
+	url: string;
+	status: "queued" | "running" | "success" | "failed" | "cancelled" | "skipped";
+	issue: number | null;
+	event: string;
+	stage: string | null;
+	startedAt: string;
+	durationSec: number;
+}
+
+export interface Blueprint {
+	name: string;
+	start: string;
+	defaultWorker: string;
+	stages: {
+		name: string;
+		worker: string;
+		inputs: string;
+		outputs: string;
+		routes: { stage: string; when: string }[];
+		instructions: string;
+	}[];
+	workers: { name: string; model: string | null; description: string; instructions: string }[];
+}
+
+export interface Automation {
+	id: string;
+	name: string;
+	provider: string | null;
+	event: string | null;
+	enabled: boolean;
+	description: string;
+}
+
+/** `offline`: the API didn't answer. `api`: it answered with an error. */
+export class ApiFailure extends Error {
+	constructor(
+		public kind: "offline" | "api",
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+export async function get<T>(path: string): Promise<T> {
+	let r: Response;
+	try {
+		r = await fetch(path);
+	} catch {
+		throw new ApiFailure("offline", "Can't reach the console API.");
+	}
+	return read<T>(r);
+}
+
+export type TaskAction = "reply" | "approve" | "retry" | "stop";
+
+export async function act(issue: number, action: TaskAction, text?: string) {
+	let r: Response;
+	try {
+		r = await fetch(`/api/tasks/${issue}/${action}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ text }),
+		});
+	} catch {
+		throw new ApiFailure("offline", "Can't reach the console API.");
+	}
+	return read<{ ok: true }>(r);
+}
+
+async function read<T>(r: Response): Promise<T> {
+	const body = await r.json().catch(() => null);
+	if (!r.ok) throw new ApiFailure("api", body?.error ?? `The API answered ${r.status}.`);
+	return body as T;
+}

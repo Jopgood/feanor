@@ -1,0 +1,3 @@
+# Copy to .dev.vars for `wrangler dev` (the console's local API). Never commit .dev.vars.
+GITHUB_TOKEN=ghp_xxx   # repo + actions + issues scope; stays in the Worker, never reaches the browser
+CONSOLE_USER=James      # who the console's replies, approvals, retries and stops are attributed to

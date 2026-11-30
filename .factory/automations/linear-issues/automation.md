@@ -1,4 +1,5 @@
 ---
+enabled: true
 triggers:
   - provider: linear
     event: issue_labeled
