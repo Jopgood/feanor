@@ -1,9 +1,12 @@
 # Tests for the factory itself. workflow_dispatch lets the factory start CI on
 # its own branches: pushes made with github.token don't trigger pull_request.
+# Pushes to main check each merge, and give the README badge a status.
 name: ci
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
