@@ -68,3 +68,13 @@ node --test .factory/relay/src/*.test.js
 ```
 
 To dry-run locally, set `FACTORY_DRY_RUN=1`, point `FACTORY_CLAUDE_BIN` at a fake `claude`, and set `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH` and `GITHUB_REPOSITORY`.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks, and [SECURITY.md](SECURITY.md) to report a vulnerability privately. Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+Feanor is released under the [MIT License](LICENSE). The stage, worker and skill prompts started from Warp's MIT-licensed examples, and the license keeps their credit.
+
+The name "Feanor" and any logo identify this project and are not covered by the license: forks are welcome, but please give them a different name.
