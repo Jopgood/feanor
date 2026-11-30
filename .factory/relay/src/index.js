@@ -7,6 +7,7 @@
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
 //   POST /linear-agent   Hosted mode: Linear agent sessions (see linear-agent.js).
 //   POST /github        Hosted mode: GitHub App webhooks (see github-app.js).
+//   POST /runner/*      Hosted mode: runner output, authenticated by Actions OIDC (see runner.js).
 //   GET /install/linear  Hosted mode: "Add to Linear" OAuth install.
 //   /api/*               The console API (local only): see api.js.
 //   cron (wrangler.jsonc) `linear-poll` on a schedule, as a backstop for missed
@@ -17,6 +18,7 @@ import { mode } from "./config.js";
 import { sendDispatch } from "./dispatch.js";
 import { handleGithub } from "./github-app.js";
 import { handleAgent, handleInstall } from "./linear-agent.js";
+import { handleRunner } from "./runner.js";
 
 const FACTORY_COMMENT = /^(\*\*Feanor|Feanor picked)/;
 const LINEAR_TOLERANCE_MS = 60_000;
@@ -91,6 +93,9 @@ export default {
 
 		if (pathname === "/linear-agent" && mode(env) === "hosted")
 			return handleAgent(request, env, body);
+
+		if (pathname.startsWith("/runner/") && mode(env) === "hosted")
+			return handleRunner(request, env, body);
 
 		if (pathname === "/github" && mode(env) === "hosted")
 			return handleGithub(request, env, body);

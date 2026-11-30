@@ -24,6 +24,7 @@ import { createStepIssues, linearActivity, linearComment } from "./linear-intake
 import { activityFor } from "./activity.mjs";
 import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
+import { relayUrl, report } from "./report.mjs";
 
 export { isMention, readState, writeState };
 
@@ -479,6 +480,9 @@ export async function main() {
 
 	const { blueprint } = def.factory;
 	const uploads = await fetchLinearUploads(state);
+	// With FEANOR_RELAY_URL set, Linear output goes through the control plane.
+	const viaRelay = Boolean(relayUrl()) && !DRY;
+	const warnRelay = (e) => console.log(`::warning::Relay report failed: ${e.message}`);
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
 		// A stop from the console lands in state while this job runs.
 		if (i > 0 && loadState(task.issue)?.state.stopped) {
@@ -490,6 +494,8 @@ export async function main() {
 		const stage = blueprint.stages[name];
 		state.runs.push({ url: runUrl, stage: name });
 		if (!stage) throw new Error(`Blueprint has no stage "${name}"`);
+		if (viaRelay && state.agentSession)
+			await report("state", { issue: task.issue, stage: name, status: "running" }).catch(warnRelay);
 		const worker = stage.worker ?? blueprint.worker;
 		const run = runClaude(
 			buildPrompt(def, name, stage, state, uploads),
@@ -518,6 +524,13 @@ export async function main() {
 			// it needs the requester or is done. Other tasks get every stage here.
 			const posted = !state.linear || next === "wait" || next === "end";
 			if (!state.linear) comment(task.issue, text);
+			else if (viaRelay) {
+				const act = activityFor({ failed: run.failed, next, message, outputs: state.outputs[name] });
+				await (state.agentSession
+					? report("activity", { issue: task.issue, ...act })
+					: report("message", { issue: task.issue, text, thread: state.linearThread })
+				).catch(warnRelay);
+			}
 			else if (state.agentSession && process.env.LINEAR_APP_TOKEN && !DRY) {
 				await linearActivity(
 					state.agentSession,
