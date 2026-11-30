@@ -21,9 +21,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { linearComment } from "./linear-intake.mjs";
+import { readState, writeState } from "./state.mjs";
+
+export { readState, writeState };
 
 const FACTORY_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-const STATE_MARKER = "<!-- feanor-state";
 export const MENTION = /(^|\s)@factory\b/i;
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MAX_STAGES_PER_RUN = 8;
@@ -42,19 +44,6 @@ export function parseFrontmatter(text) {
 export function routes(stage) {
 	if (typeof stage.to === "string") return [{ stage: stage.to, when: "" }];
 	return stage.to ?? [{ stage: "end", when: "" }];
-}
-
-export function readState(comments) {
-	const c = comments.find((c) => c.body?.startsWith(STATE_MARKER));
-	if (!c) return null;
-	const json = c.body.slice(STATE_MARKER.length, c.body.indexOf("-->"));
-	return { commentId: c.id, state: JSON.parse(json) };
-}
-
-export function writeState(state) {
-	// `--` can't appear inside an HTML comment; JSON-escape it.
-	const json = JSON.stringify(state).replaceAll("--", "\\u002d\\u002d");
-	return `${STATE_MARKER}${json}-->\n_Feanor task state. Stage: **${state.waiting ?? state.next}**._`;
 }
 
 /** Pulls the last ```json block from a worker's final reply. */
@@ -168,9 +157,36 @@ function loadFactory() {
 
 // ---------- event → task ----------
 
-function resolveTask(event, name, def) {
+/** An automation runs unless its frontmatter says `enabled: false`. */
+export function isEnabled(meta) {
+	return meta?.enabled !== false;
+}
+
+/** The console's repository_dispatch events: reply, approve, retry, stop. */
+export const CONSOLE_EVENTS = [
+	"console-reply",
+	"console-approve",
+	"console-retry",
+	"console-stop",
+];
+
+export function consoleTask(action, payload = {}) {
+	const issue = Number(payload.issue);
+	const actor = String(payload.actor ?? "").trim();
+	if (!issue || !actor) return null;
+	if (action === "console-stop") return { issue, stop: true, actor };
+	if (action === "console-retry")
+		return { issue, retry: true, actor, reply: `${actor} (in console): retry` };
+	const text = action === "console-approve" ? "approved" : String(payload.text ?? "").trim();
+	if (!text) return null;
+	// Console replies are addressed to the factory: no @factory mention needed.
+	return { issue, actor, reply: `${actor} (in console): ${text}`, mention: true };
+}
+
+export function resolveTask(event, name, def) {
 	if (name === "issues" && event.action === "labeled") {
 		const { meta, body } = def.automation("github-issues");
+		if (!isEnabled(meta)) return null;
 		const filter = meta.triggers[0].filter;
 		if (!filter.labels.includes(event.label?.name)) return null;
 		const i = event.issue;
@@ -195,7 +211,8 @@ function resolveTask(event, name, def) {
 
 	if (name === "repository_dispatch" && event.action === "linear-issue") {
 		// Sent by linear-intake.mjs, which already applied the automation filter.
-		const { body } = def.automation("linear-issues");
+		const { meta, body } = def.automation("linear-issues");
+		if (!isEnabled(meta)) return null;
 		const { issue, linear: l } = event.client_payload;
 		return {
 			issue,
@@ -216,8 +233,12 @@ function resolveTask(event, name, def) {
 		};
 	}
 
+	if (name === "repository_dispatch" && CONSOLE_EVENTS.includes(event.action))
+		return consoleTask(event.action, event.client_payload);
+
 	if (name === "repository_dispatch") {
 		const { meta, body } = def.automation("error-monitor");
+		if (!isEnabled(meta)) return null;
 		const { filter } = meta.triggers[0];
 		const alert = event.client_payload ?? {};
 		if (!filter.webhook_ids.includes(event.action)) return null;
@@ -371,6 +392,15 @@ export async function main() {
 
 	let saved = loadState(task.issue);
 	let state;
+	if (task.stop) {
+		if (!saved || saved.state.done) return console.log("Nothing to stop.");
+		saved.state.stopped = true;
+		saveState(task.issue, saved, saved.state);
+		return console.log(`#${task.issue} stopped by ${task.actor}.`);
+	}
+	if (task.retry && !(saved && !saved.state.done)) {
+		return console.log("Nothing to retry.");
+	}
 	if (saved && !saved.state.done) {
 		// Runs on one issue are serialized by the workflow's concurrency group,
 		// so an open task that isn't waiting means its last run died mid-stage.
@@ -380,8 +410,11 @@ export async function main() {
 		}
 		state = saved.state;
 		state.thread.push({ from: "requester", text: task.reply });
-		state.next = state.waiting ?? state.next;
+		// Retry re-runs the failed stage; a reply resumes the waiting one.
+		state.next = (task.retry && state.failed?.stage) || (state.waiting ?? state.next);
 		state.waiting = null;
+		state.failed = null;
+		state.stopped = false;
 	} else if (task.reply && !task.mention) {
 		return console.log("Comment is not for the factory.");
 	} else {
@@ -403,15 +436,22 @@ export async function main() {
 		};
 		// Reuse the finished task's comment: readState only reads the first one.
 	}
-	state.runs.push(process.env.FACTORY_RUN_URL ?? "local");
+	const runUrl = process.env.FACTORY_RUN_URL ?? "local";
 	// Answer in the Linear thread that woke us; a new issue posts top-level.
 	state.linearThread = task.linearThread ?? null;
 
 	const { blueprint } = def.factory;
 	const uploads = await fetchLinearUploads(state);
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
+		// A stop from the console lands in state while this job runs.
+		if (i > 0 && loadState(task.issue)?.state.stopped) {
+			state.stopped = true;
+			saved = saveState(task.issue, saved, state);
+			break;
+		}
 		const name = state.next;
 		const stage = blueprint.stages[name];
+		state.runs.push({ url: runUrl, stage: name });
 		if (!stage) throw new Error(`Blueprint has no stage "${name}"`);
 		const worker = stage.worker ?? blueprint.worker;
 		const run = runClaude(
@@ -426,7 +466,7 @@ export async function main() {
 		const message =
 			result?.message ||
 			(run.failed || !result
-				? `The \`${name}\` stage did not finish cleanly. Reply here to retry it. Run: ${process.env.FACTORY_RUN_URL ?? "local"}`
+				? `The \`${name}\` stage did not finish cleanly. Reply here to retry it. Run: ${runUrl}`
 				: "");
 
 		state.outputs[name] = result?.outputs ?? {};
@@ -447,6 +487,8 @@ export async function main() {
 				...(posted ? {} : { unposted: true }),
 			});
 		}
+		// A failed stage is recorded, so the console can show it and retry it.
+		state.failed = run.failed ? { stage: name, error: message } : null;
 		if (next === "wait") state.waiting = name;
 		else state.next = next;
 		state.done = state.next === "end";

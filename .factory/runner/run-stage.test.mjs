@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	chooseNext,
+	consoleTask,
+	isEnabled,
+	resolveTask,
 	extractResult,
 	linearUploads,
 	matchesFilter,
@@ -119,6 +122,60 @@ test("linearUploads finds Linear upload links once each", () => {
 	const text = `See ![mock](${a}) and [file](${a}), not https://linear.app/x.`;
 	assert.deepEqual(linearUploads(text), [a]);
 	assert.deepEqual(linearUploads("nothing here"), []);
+});
+
+test("state.mjs is shared and run-stage re-exports it", async () => {
+	const st = await import("./state.mjs");
+	assert.equal(st.readState, readState);
+	assert.equal(st.writeState, writeState);
+	assert.deepEqual(
+		st.runEntries({ runs: ["https://x/1", { url: "https://x/2", stage: "spec" }] }),
+		[
+			{ url: "https://x/1", stage: null },
+			{ url: "https://x/2", stage: "spec" },
+		],
+	);
+	assert.deepEqual(st.runEntries({}), []);
+});
+
+test("consoleTask turns console events into tasks", () => {
+	const p = { issue: 9, actor: "James", text: " Use both menus " };
+	assert.deepEqual(consoleTask("console-reply", p), {
+		issue: 9,
+		actor: "James",
+		reply: "James (in console): Use both menus",
+		mention: true,
+	});
+	assert.equal(consoleTask("console-approve", p).reply, "James (in console): approved");
+	assert.equal(consoleTask("console-retry", p).retry, true);
+	assert.deepEqual(consoleTask("console-stop", p), { issue: 9, stop: true, actor: "James" });
+	// Empty replies, a missing actor and a missing issue are refused.
+	assert.equal(consoleTask("console-reply", { ...p, text: "  " }), null);
+	assert.equal(consoleTask("console-reply", { ...p, actor: "" }), null);
+	assert.equal(consoleTask("console-stop", { actor: "James" }), null);
+});
+
+test("resolveTask routes console events and honours enabled: false", () => {
+	const def = {
+		automation: (n) => ({
+			meta: {
+				enabled: n !== "linear-issues",
+				triggers: [{ filter: { labels: ["factory"], webhook_ids: ["error-monitor"] } }],
+			},
+			body: "body",
+		}),
+	};
+	const dispatch = (action, client_payload) => ({ action, client_payload });
+	assert.equal(
+		resolveTask(dispatch("console-stop", { issue: 4, actor: "J" }), "repository_dispatch", def).stop,
+		true,
+	);
+	const linear = { issue: 4, linear: { id: "l", creator: "c", url: "u", identifier: "JOP-1", title: "t", description: "d" } };
+	assert.equal(resolveTask(dispatch("linear-issue", linear), "repository_dispatch", def), null);
+	const labeled = { action: "labeled", label: { name: "factory" }, issue: { number: 2, user: { login: "a" }, html_url: "u", title: "t" } };
+	assert.equal(resolveTask(labeled, "issues", def).issue, 2);
+	assert.equal(isEnabled({}), true);
+	assert.equal(isEnabled({ enabled: false }), false);
 });
 
 test("extractResult keeps code fences inside the message", () => {

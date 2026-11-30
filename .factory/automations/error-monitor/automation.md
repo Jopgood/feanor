@@ -1,5 +1,6 @@
 ---
 displayName: Triage error monitor alert
+enabled: true
 triggers:
   - provider: webhook
     event: received

@@ -15,9 +15,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --prefix .factory/runner --no-package-lock --silent
+      - run: pnpm install --dir .factory/runner --no-lockfile --silent
       - run: node --test .factory/runner/*.test.mjs
       - run: node --test .factory/relay/src/*.test.js
+      - run: pnpm install --dir console --frozen-lockfile
+      - run: pnpm --dir console build
+      - run: pnpm --dir console test
