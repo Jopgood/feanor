@@ -52,14 +52,19 @@ export function linearUploads(text) {
 	return [...new Set(text.match(/https:\/\/uploads\.linear\.app\/[^\s)"'<>\]]+/g))];
 }
 
+// The result block ends the reply, and its message can hold its own code fences,
+// so it runs to the last ``` and starts at whichever ```json opener parses.
 export function extractResult(text) {
-	const blocks = [...text.matchAll(/```json\s*\n([\s\S]*?)```/g)];
-	if (!blocks.length) return null;
-	try {
-		return JSON.parse(blocks.at(-1)[1]);
-	} catch {
-		return null;
+	const end = text.lastIndexOf("```");
+	const openers = [...text.matchAll(/```json\s*\n/g)].reverse();
+	for (const m of openers) {
+		const start = m.index + m[0].length;
+		if (start > end) continue;
+		try {
+			return JSON.parse(text.slice(start, end));
+		} catch {}
 	}
+	return null;
 }
 
 /** Validates the worker's chosen route; anything off-blueprint waits on a human. */

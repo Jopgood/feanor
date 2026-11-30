@@ -99,7 +99,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      GH_TOKEN: ${{ secrets.FACTORY_GH_TOKEN || github.token }}
+      # API calls (comments, PRs) stay on the bot token, so the factory never
+      # mistakes its own comments for a person's. FACTORY_GH_TOKEN is only for
+      # git pushes, below: it can push workflow files and starts CI normally.
+      GH_TOKEN: ${{ github.token }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
