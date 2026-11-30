@@ -126,8 +126,11 @@ jobs:
           if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; fi
           pnpm install --dir .factory/runner --no-lockfile --silent
           npm install -g @anthropic-ai/claude-code
+          # GitHub credits commits by email. This is the Actions bot's own
+          # address; feanor@users.noreply.github.com would credit a real
+          # user called "feanor".
           git config user.name "feanor[bot]"
-          git config user.email "feanor@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Run factory
         env:
