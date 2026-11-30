@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { saveWorkspace } from "./config.js";
@@ -20,6 +20,12 @@ function d1() {
 	return { prepare: (sql) => stmt(sql), raw: db };
 }
 
+// Hosted mode has no personal token: the App's key mints one per dispatch.
+function appEnv() {
+	const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+	return { GITHUB_APP_ID: "123", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }) };
+}
+
 const SECRET = "whsec";
 const sign = (body) => createHmac("sha256", SECRET).update(body).digest("hex");
 const baseEnv = () => ({
@@ -28,11 +34,12 @@ const baseEnv = () => ({
 	TOKEN_ENCRYPTION_KEY: "k",
 	LINEAR_AGENT_WEBHOOK_SECRET: SECRET,
 	GITHUB_REPO: "o/r",
-	GITHUB_TOKEN: "gh",
+	...appEnv(),
 });
 
 async function setup(t) {
 	const env = baseEnv();
+	env.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok", refresh_token: "r" });
 	const calls = [];
 	t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -43,6 +50,7 @@ async function setup(t) {
 			if (q.includes("attachments")) return Response.json({ data: { issue: { attachments: { nodes: [{ url: "https://github.com/o/r/issues/7" }] } } } });
 			return Response.json({ data: { agentActivityCreate: { success: true } } });
 		}
+		if (String(url).includes("/access_tokens")) return Response.json({ token: "ghs_inst" }, { status: 201 });
 		return new Response(null, { status: 204 });
 	});
 	return { env, calls };

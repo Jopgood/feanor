@@ -11,5 +11,9 @@
 	// Secrets (wrangler secret put): GITHUB_TOKEN, LINEAR_WEBHOOK_SECRET,
 	// Hosted mode (FEANOR_MODE=hosted, a D1 binding named DB, migrations/): LINEAR_CLIENT_ID,
 	// LINEAR_CLIENT_SECRET, LINEAR_AGENT_WEBHOOK_SECRET, TOKEN_ENCRYPTION_KEY.
+	// GitHub App (hosted mode, replaces GITHUB_TOKEN): GITHUB_APP_ID, GITHUB_WEBHOOK_SECRET and
+	// GITHUB_APP_PRIVATE_KEY, which must be PKCS#8 ("BEGIN PRIVATE KEY"). GitHub downloads PKCS#1:
+	// convert with `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
+	// App webhook URL: <worker>/github, events: Installation, Installation repositories.
 	// Optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.
 }

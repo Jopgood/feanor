@@ -6,6 +6,7 @@
 //                        runs linear-intake.mjs right away instead of on its cron.
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
 //   POST /linear-agent   Hosted mode: Linear agent sessions (see linear-agent.js).
+//   POST /github        Hosted mode: GitHub App webhooks (see github-app.js).
 //   GET /install/linear  Hosted mode: "Add to Linear" OAuth install.
 //   /api/*               The console API (local only): see api.js.
 //   cron (wrangler.jsonc) `linear-poll` on a schedule, as a backstop for missed
@@ -14,6 +15,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { handleApi } from "./api.js";
 import { mode } from "./config.js";
 import { sendDispatch } from "./dispatch.js";
+import { handleGithub } from "./github-app.js";
 import { handleAgent, handleInstall } from "./linear-agent.js";
 
 const FACTORY_COMMENT = /^(\*\*Feanor|Feanor picked)/;
@@ -89,6 +91,9 @@ export default {
 
 		if (pathname === "/linear-agent" && mode(env) === "hosted")
 			return handleAgent(request, env, body);
+
+		if (pathname === "/github" && mode(env) === "hosted")
+			return handleGithub(request, env, body);
 
 		if (pathname === "/error-monitor" && env.MONITOR_WEBHOOK_SECRET) {
 			const h = (n) => request.headers.get(n);
