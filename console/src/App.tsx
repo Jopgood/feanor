@@ -101,7 +101,7 @@ export default function App() {
 				</SidebarHeader>
 				<SidebarContent>
 					<SidebarGroup>
-						<SidebarGroupLabel>Factory</SidebarGroupLabel>
+						<SidebarGroupLabel className="font-mono tracking-wider uppercase">Factory</SidebarGroupLabel>
 						<SidebarGroupContent>
 							<SidebarMenu>
 								{NAV.map(({ id, label, icon: Icon }) => (
@@ -138,11 +138,11 @@ export default function App() {
 			</Sidebar>
 
 			<SidebarInset className="min-w-0 overflow-auto">
-				<header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
+				<header className="bg-dots flex h-14 shrink-0 items-center justify-between border-b px-4">
 					<div className="flex min-w-0 items-center gap-2 text-sm">
 						<SidebarTrigger aria-label="Toggle sidebar" />
 						<span className="text-muted-foreground">Feanor</span> <span className="mx-1 text-muted-foreground">/</span>
-						<span className="truncate font-medium">{NAV.find((n) => n.id === view)?.label}</span>
+						<span className="truncate font-mono text-xs tracking-wider uppercase">{NAV.find((n) => n.id === view)?.label}</span>
 						{offline && (
 							<span className="ml-3 shrink-0 rounded-md bg-status-amber-bg px-2 py-0.5 text-xs text-status-amber-foreground">
 								offline, showing last data
