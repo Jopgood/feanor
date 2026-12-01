@@ -1,11 +1,35 @@
-import { Clock, Factory, ListTodo, Plus, Workflow, Zap, ChevronsUpDown } from "lucide-react";
+import { ChevronsUpDown, Clock, Factory, ListTodo, Plus, Workflow, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import type { ApiFailure, Automation, Blueprint, RunRow, Task } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
-import { cn } from "@/lib/utils";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+	Sidebar,
+	SidebarContent,
+	SidebarFooter,
+	SidebarGroup,
+	SidebarGroupContent,
+	SidebarGroupLabel,
+	SidebarHeader,
+	SidebarInset,
+	SidebarMenu,
+	SidebarMenuBadge,
+	SidebarMenuButton,
+	SidebarMenuItem,
+	SidebarProvider,
+	SidebarRail,
+	SidebarTrigger,
+} from "@/components/ui/sidebar";
 import { Search_, Tasks } from "@/views/Tasks";
 import { Automations, BlueprintView, Runs } from "@/views/Tables";
 
@@ -18,6 +42,9 @@ const NAV = [
 type View = (typeof NAV)[number]["id"];
 
 const initialView = (): View => (NAV.find((n) => n.id === location.hash.slice(1))?.id ?? "tasks");
+
+// shadcn's SidebarProvider writes its open state to the sidebar_state cookie; read it back on load.
+const initialOpen = () => !/(?:^|; )sidebar_state=false/.test(document.cookie);
 
 export default function App() {
 	const [view, setView] = useState<View>(initialView);
@@ -44,51 +71,76 @@ export default function App() {
 	const user = me.data?.user;
 
 	return (
-		<div className="flex h-full">
-			<aside className="flex w-[258px] shrink-0 flex-col border-r bg-sidebar">
-				<div className="flex items-center gap-3 p-4">
-					<div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-						<Factory className="size-4" />
-					</div>
-					<div className="min-w-0 flex-1 leading-tight">
-						<div className="font-semibold text-link">Feanor</div>
-						<div className="truncate text-xs text-muted-foreground">{repo}</div>
-					</div>
-					<ChevronsUpDown className="size-4 text-muted-foreground" aria-label="Repository switcher (not available yet)" />
-				</div>
-				<div className="px-4 pt-3 pb-2 text-xs text-muted-foreground">Factory</div>
-				<nav className="space-y-1 px-2">
-					{NAV.map(({ id, label, icon: Icon }) => (
-						<Button
-							key={id}
-							variant="ghost"
-							onClick={() => setView(id)}
-							className={cn("w-full justify-start gap-3 px-3", view === id && "bg-accent font-medium")}
-						>
-							<Icon className="size-4" />
-							{label}
-							{id === "tasks" && waiting > 0 && (
-								<span className="ml-auto rounded-md border bg-background px-1.5 text-xs">{waiting}</span>
-							)}
-						</Button>
-					))}
-				</nav>
-				<div className="mt-auto flex items-center gap-3 border-t p-4">
-					<div className="flex size-8 items-center justify-center rounded-full bg-accent text-xs font-medium">
-						{(user ?? "?")[0]?.toUpperCase()}
-					</div>
-					<div className="min-w-0 leading-tight">
-						<div className="truncate text-sm font-medium">{user ?? "Not signed in"}</div>
-						<div className="truncate text-xs text-muted-foreground">
-							{user ? "Local console" : "Set CONSOLE_USER to act"}
-						</div>
-					</div>
-				</div>
-			</aside>
+		<TooltipProvider>
+		<SidebarProvider defaultOpen={initialOpen()} className="h-full min-h-0">
+			<Sidebar collapsible="icon">
+				<SidebarHeader>
+					<SidebarMenu>
+						<SidebarMenuItem>
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<SidebarMenuButton size="lg" tooltip={repo}>
+										<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+											<Factory className="size-4" />
+										</div>
+										<div className="grid flex-1 text-left leading-tight">
+											<span className="truncate font-semibold">Feanor</span>
+											<span className="truncate text-xs text-muted-foreground">{repo}</span>
+										</div>
+										<ChevronsUpDown className="ml-auto size-4" />
+									</SidebarMenuButton>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="start" className="min-w-56">
+									<DropdownMenuLabel>Repositories</DropdownMenuLabel>
+									<DropdownMenuItem disabled>{repo}</DropdownMenuItem>
+									<DropdownMenuItem disabled>More repositories are not available yet</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						</SidebarMenuItem>
+					</SidebarMenu>
+				</SidebarHeader>
+				<SidebarContent>
+					<SidebarGroup>
+						<SidebarGroupLabel>Factory</SidebarGroupLabel>
+						<SidebarGroupContent>
+							<SidebarMenu>
+								{NAV.map(({ id, label, icon: Icon }) => (
+									<SidebarMenuItem key={id}>
+										<SidebarMenuButton isActive={view === id} tooltip={label} onClick={() => setView(id)}>
+											<Icon />
+											<span>{label}</span>
+										</SidebarMenuButton>
+										{id === "tasks" && waiting > 0 && <SidebarMenuBadge aria-label={`${waiting} waiting`}>{waiting}</SidebarMenuBadge>}
+									</SidebarMenuItem>
+								))}
+							</SidebarMenu>
+						</SidebarGroupContent>
+					</SidebarGroup>
+				</SidebarContent>
+				<SidebarFooter>
+					<SidebarMenu>
+						<SidebarMenuItem>
+							<SidebarMenuButton size="lg" tooltip={user ?? "Not signed in"} className="cursor-default">
+								<div className="flex size-8 items-center justify-center rounded-full bg-sidebar-accent text-xs font-medium">
+									{(user ?? "?")[0]?.toUpperCase()}
+								</div>
+								<div className="grid flex-1 text-left leading-tight">
+									<span className="truncate text-sm font-medium">{user ?? "Not signed in"}</span>
+									<span className="truncate text-xs text-muted-foreground">
+										{user ? "Local console" : "Set CONSOLE_USER to act"}
+									</span>
+								</div>
+							</SidebarMenuButton>
+						</SidebarMenuItem>
+					</SidebarMenu>
+				</SidebarFooter>
+				<SidebarRail />
+			</Sidebar>
 
-			<main className="flex min-w-0 flex-1 flex-col overflow-auto">
-				<header className="flex h-14 shrink-0 items-center justify-between border-b px-6">
-					<div className="text-sm">
+			<SidebarInset className="min-w-0 overflow-auto">
+				<header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
+					<div className="flex items-center gap-2 text-sm">
+						<SidebarTrigger aria-label="Toggle sidebar" />
 						<span className="text-muted-foreground">Feanor</span> <span className="mx-1 text-muted-foreground">/</span>
 						<span className="font-medium">{NAV.find((n) => n.id === view)?.label}</span>
 						{offline && (
@@ -135,7 +187,8 @@ export default function App() {
 				{!active.data && !active.error && <div className="flex items-center gap-2 p-6 text-muted-foreground">
 						<Spinner /> Loading…
 					</div>}
-			</main>
-		</div>
+			</SidebarInset>
+		</SidebarProvider>
+		</TooltipProvider>
 	);
 }
