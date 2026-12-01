@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+
+// Every repository_dispatch type the relay and runner send. GitHub silently
+// drops a dispatch whose type the workflow doesn't list, so no run starts.
+function sentTypes() {
+	const types = new Set();
+	const dirs = [".factory/relay/src", ".factory/runner"];
+	for (const dir of dirs)
+		for (const f of readdirSync(join(root, dir))) {
+			if (!/\.m?js$/.test(f) || f.includes(".test.")) continue;
+			const src = readFileSync(join(root, dir, f), "utf8");
+			const re = /(?:[dD]ispatch\(env, |event_type: )"([a-z-]+)"|^\s*\w+: "(console-[a-z]+)",$/gm;
+			for (const m of src.matchAll(re)) types.add(m[1] ?? m[2]);
+		}
+	return types;
+}
+
+test("the factory workflow listens for every dispatch type the code sends", () => {
+	const wf = parse(readFileSync(join(root, ".github/workflows/factory.yml"), "utf8"));
+	const listened = new Set(wf.on.repository_dispatch.types);
+	const sent = sentTypes();
+	assert.ok(sent.has("linear-agent") && sent.has("console-stop"), "the scan found the known types");
+	assert.deepEqual([...sent].filter((t) => !listened.has(t)), []);
+});

@@ -13,6 +13,7 @@ on:
       - error-monitor
       - linear-issue
       - linear-comment
+      - linear-agent
       - linear-poll
       - console-reply
       - console-approve
