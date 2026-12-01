@@ -8,7 +8,8 @@
 //   POST /linear-agent   Hosted mode: Linear agent sessions (see linear-agent.js).
 //   POST /github        Hosted mode: GitHub App webhooks (see github-app.js).
 //   POST /runner/*      Hosted mode: runner output, authenticated by Actions OIDC (see runner.js).
-//   GET /install/linear  Hosted mode: "Add to Linear" OAuth install.
+//   GET /install/linear  Hosted mode: "Add to Linear" OAuth install; /install/github the GitHub App's.
+//   GET /setup           Hosted mode: link a team/project to a repository (see setup.js).
 //   /api/*               The console API (local only): see api.js.
 //   cron (wrangler.jsonc) `linear-poll` on a schedule, as a backstop for missed
 //                        webhooks. GitHub's own schedule is unreliable.
@@ -19,6 +20,7 @@ import { sendDispatch } from "./dispatch.js";
 import { handleGithub } from "./github-app.js";
 import { handleAgent, handleInstall } from "./linear-agent.js";
 import { handleRunner } from "./runner.js";
+import { handleGithubInstall, handleSetup } from "./setup.js";
 
 const FACTORY_COMMENT = /^(\*\*Feanor|Feanor picked)/;
 const LINEAR_TOLERANCE_MS = 60_000;
@@ -80,6 +82,8 @@ export default {
 		// Hosted mode only: single mode keeps exactly the routes it had.
 		if (mode(env) === "hosted" && pathname.startsWith("/install/linear"))
 			return handleInstall(request, env);
+		if (mode(env) === "hosted" && pathname === "/install/github") return handleGithubInstall(request, env);
+		if (mode(env) === "hosted" && pathname.startsWith("/setup")) return handleSetup(request, env);
 		if (request.method !== "POST") return new Response("ok");
 		const body = await request.text();
 
