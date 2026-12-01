@@ -12,6 +12,10 @@ export function verifyGithub(secret, signature, body) {
 const text = (body, status = 200) => new Response(body, { status });
 const names = (repos) => (repos ?? []).map((r) => r.full_name.toLowerCase());
 
+// Links point at repositories, so they go when the App leaves a repository.
+const unlink = (env, repos) =>
+	Promise.all(repos.map((repo) => env.DB.prepare("DELETE FROM links WHERE repo = ?").bind(repo).run()));
+
 const add = (env, id, repos) =>
 	Promise.all(repos.map((repo) =>
 		env.DB.prepare("INSERT OR IGNORE INTO installations (github_installation_id, repo) VALUES (?, ?)").bind(id, repo).run()));
@@ -29,14 +33,16 @@ export async function handleGithub(request, env, body) {
 
 	if (event === "installation") {
 		if (p.action === "created") await add(env, id, names(p.repositories));
-		else if (p.action === "deleted")
+		else if (p.action === "deleted") {
+			await env.DB.prepare("DELETE FROM links WHERE repo IN (SELECT repo FROM installations WHERE github_installation_id = ?)").bind(id).run();
 			await env.DB.prepare("DELETE FROM installations WHERE github_installation_id = ?").bind(id).run();
-		else return text("ignored");
+		} else return text("ignored");
 		return text("ok");
 	}
 	if (event === "installation_repositories") {
 		await add(env, id, names(p.repositories_added));
 		await remove(env, id, names(p.repositories_removed));
+		await unlink(env, names(p.repositories_removed));
 		return text("ok");
 	}
 	return text("ignored");

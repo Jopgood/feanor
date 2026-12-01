@@ -9,6 +9,7 @@ import { activityFor } from "../../runner/activity.mjs";
 import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.js";
 import { sendDispatch } from "./dispatch.js";
 import { linearWants, verifyLinear } from "./index.js";
+import { readSession, sessionCookie } from "./setup.js";
 
 const SCOPES = "read,write,app:assignable,app:mentionable";
 const text = (s, status = 200) => new Response(s, { status });
@@ -70,9 +71,19 @@ export async function handleInstall(request, env) {
 			"{ organization { id name } viewer { id } }",
 		);
 		await saveWorkspace(env, organization.id, viewer.id, t);
-		return text(`Feanor is installed in ${organization.name}. Mention @feanor on an issue to start.`);
+		const prior = readSession(env, request) ?? {};
+		return new Response(null, {
+			status: 302,
+			headers: { Location: "/setup", "Set-Cookie": sessionCookie(env, { org: organization.id, inst: prior.inst ?? [] }) },
+		});
 	}
 	return text("not found", 404);
+}
+
+/** Deletes a workspace's stored token and its links. */
+export async function removeWorkspace(env, org) {
+	await env.DB.prepare("DELETE FROM links WHERE linear_org_id = ?").bind(org).run();
+	await env.DB.prepare("DELETE FROM workspaces WHERE linear_org_id = ?").bind(org).run();
 }
 
 // ---------- webhook ----------
@@ -124,6 +135,11 @@ export async function handleAgent(request, env, body) {
 	if (!verifyLinear(secret, request.headers.get("linear-signature"), body))
 		return text("bad signature", 401);
 	const p = JSON.parse(body);
+	// Uninstalling the app revokes its OAuth grant: drop the token and the links.
+	if (p.type === "OAuthApp" && p.action === "revoked") {
+		await removeWorkspace(env, p.organizationId);
+		return text("removed");
+	}
 	const s = p.agentSession;
 	const activity = p.agentActivity;
 	const delivery =
