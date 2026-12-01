@@ -109,6 +109,13 @@ test("a created event posts the first activity and dispatches once", async (t) =
 	assert.equal(calls.length, before);
 });
 
+test("the session is stored under the lowercase repository name the runner looks up", async (t) => {
+	const { env } = await setup(t);
+	env.GITHUB_REPO = "O/R";
+	assert.equal((await post(env, event())).status, 202);
+	assert.equal(env.DB.raw.prepare("select repo from sessions").get().repo, "o/r");
+});
+
 test("a prompted reply is forwarded with its text", async (t) => {
 	const { env, calls } = await setup(t);
 	const p = event({ action: "prompted", agentActivity: { content: { body: "yes, ship it" }, user: { id: "user1", name: "Ann" } } });

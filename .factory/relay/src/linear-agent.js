@@ -123,11 +123,12 @@ async function trackingIssue(env, cfg, issue) {
 	return created.number;
 }
 
+// Repository names are stored lowercase, as the runner routes look them up.
 async function remember(env, issue, repo, number, session) {
 	await env.DB.prepare(
 		`INSERT INTO sessions (linear_issue_id, repo, tracking_issue, agent_session_id) VALUES (?1,?2,?3,?4)
 		 ON CONFLICT(linear_issue_id) DO UPDATE SET tracking_issue = ?3, agent_session_id = ?4`,
-	).bind(issue, repo, number, session).run();
+	).bind(issue, repo.toLowerCase(), number, session).run();
 }
 
 export async function handleAgent(request, env, body) {
