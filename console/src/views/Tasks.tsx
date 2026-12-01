@@ -1,6 +1,8 @@
 import { ExternalLink, MoreHorizontal, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import Markdown from "react-markdown";
+import { EmptyState } from "@/components/blueprint/EmptyState";
+import { StatusCountRow } from "@/components/charts/StatusCountRow";
 import { StatusBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +12,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { act, type ApiFailure, type StageStatus, type Task, type TaskAction } from "@/lib/api";
+import { statusCounts } from "@/lib/charts";
 import { ago, speaker } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -49,9 +52,7 @@ export function Tasks({
 	const [drafts, setDrafts] = useState<Record<number, string>>({});
 
 	const counts = useMemo(() => {
-		const c: Record<string, number> = { all: tasks.length, waiting: 0, running: 0, failed: 0, done: 0 };
-		for (const t of tasks) c[t.status]++;
-		return c;
+		return { all: tasks.length, ...statusCounts(tasks) };
 	}, [tasks]);
 
 	const q = query.trim().toLowerCase();
@@ -65,6 +66,9 @@ export function Tasks({
 	return (
 		<div className="flex items-start gap-4 p-6">
 			<div className="w-[360px] shrink-0">
+				<div className="mb-3">
+					<StatusCountRow counts={counts} active={tab} onSelect={setTab} />
+				</div>
 				<Tabs value={tab} onValueChange={(v) => setTab(v as (typeof TABS)[number]["id"])}>
 					<TabsList className="mb-3 h-auto w-full justify-start gap-0.5 rounded-lg p-1">
 						{TABS.map((t) => (
@@ -73,13 +77,13 @@ export function Tasks({
 								value={t.id}
 								className="h-auto flex-none cursor-pointer gap-0 px-2 py-1 text-xs data-active:shadow-sm"
 							>
-								{t.label} <span className="ml-0.5 opacity-70">{counts[t.id]}</span>
+								{t.label} <span className="ml-1 font-mono opacity-70">{counts[t.id]}</span>
 							</TabsTrigger>
 						))}
 					</TabsList>
 				</Tabs>
 				<Card className="overflow-hidden">
-					{shown.length === 0 && <p className="p-4 text-sm text-muted-foreground">No tasks here.</p>}
+					{shown.length === 0 && <EmptyState className="m-3">No tasks here.</EmptyState>}
 					{shown.map((t) => (
 						<button
 							key={t.issue}
@@ -114,7 +118,7 @@ export function Tasks({
 						onError={onError}
 					/>
 				) : (
-					<Card className="p-8 text-center text-muted-foreground">Select a task.</Card>
+					<EmptyState className="h-48">Select a task.</EmptyState>
 				)}
 			</div>
 		</div>

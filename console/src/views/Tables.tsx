@@ -1,19 +1,35 @@
 import { ExternalLink } from "lucide-react";
+import { EmptyState } from "@/components/blueprint/EmptyState";
+import { FigCaption } from "@/components/blueprint/FigCaption";
+import { SectionHeader } from "@/components/blueprint/SectionHeader";
+import { DurationSparkline } from "@/components/charts/DurationSparkline";
+import { RunOutcomeChart } from "@/components/charts/RunOutcomeChart";
 import { RunBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Automation, Blueprint, RunRow } from "@/lib/api";
+import { outcomeSeries } from "@/lib/charts";
 import { ago, duration } from "@/lib/format";
 
-const th = "h-auto px-4 py-2.5 text-xs font-medium text-muted-foreground";
+const th = "h-auto px-4 py-2.5 font-mono text-[11px] font-medium tracking-wider text-muted-foreground uppercase";
 const td = "px-4 py-3";
 
 export function Runs({ runs, onOpenTask }: { runs: RunRow[]; onOpenTask: (n: number) => void }) {
+	const series = outcomeSeries(runs);
 	return (
-		<div className="p-6">
-			<Card className="overflow-hidden">
+		<div className="space-y-6 p-6">
+			<section className="space-y-3">
+				<SectionHeader n={1} title="Outcomes" />
+				<Card className={series.length ? "grid grid-cols-[1fr_280px] gap-6 p-4" : "p-4"}>
+					<RunOutcomeChart series={series} fig={1} />
+					<DurationSparkline series={series} fig={2} />
+				</Card>
+			</section>
+			<section className="space-y-3">
+				<SectionHeader n={2} title="Runs">{runs.length}</SectionHeader>
+				<Card className="overflow-hidden">
 				<Table>
 					<TableHeader className="bg-sidebar">
 						<TableRow className="hover:bg-transparent">
@@ -48,8 +64,8 @@ export function Runs({ runs, onOpenTask }: { runs: RunRow[]; onOpenTask: (n: num
 									)}
 									<span className="ml-2 text-xs text-muted-foreground">{r.event}</span>
 								</TableCell>
-								<TableCell className={td}>{duration(r.durationSec)}</TableCell>
-								<TableCell className={`${td} text-muted-foreground`}>{ago(r.startedAt)}</TableCell>
+								<TableCell className={`${td} font-mono`}>{duration(r.durationSec)}</TableCell>
+								<TableCell className={`${td} font-mono text-muted-foreground`}>{ago(r.startedAt)}</TableCell>
 								<TableCell className={td}>
 									<a href={r.url} target="_blank" rel="noreferrer" aria-label="Open run">
 										<ExternalLink className="size-4 text-muted-foreground" />
@@ -59,7 +75,8 @@ export function Runs({ runs, onOpenTask }: { runs: RunRow[]; onOpenTask: (n: num
 						))}
 					</TableBody>
 				</Table>
-			</Card>
+				</Card>
+			</section>
 		</div>
 	);
 }
@@ -67,6 +84,8 @@ export function Runs({ runs, onOpenTask }: { runs: RunRow[]; onOpenTask: (n: num
 export function Automations({ automations }: { automations: Automation[] }) {
 	return (
 		<div className="space-y-3 p-6">
+			<SectionHeader n={1} title="Automations">{automations.length}</SectionHeader>
+			{automations.length === 0 && <EmptyState>No automations defined.</EmptyState>}
 			{automations.map((a) => (
 				<Card key={a.id} className="flex items-start justify-between gap-4 p-4">
 					<div className="min-w-0">
@@ -90,7 +109,18 @@ export function BlueprintView({ bp }: { bp: Blueprint }) {
 	return (
 		<div className="grid grid-cols-[1fr_320px] items-start gap-4 p-6">
 			<div className="space-y-3">
-				<h2 className="text-sm font-semibold">Stages</h2>
+				<SectionHeader n={1} title="Stages">{bp.stages.length}</SectionHeader>
+				<figure className="space-y-2">
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border bg-card px-4 py-3 font-mono text-xs">
+						{bp.stages.map((s, i) => (
+							<span key={s.name} className="flex items-center gap-2">
+								{i > 0 && <span className="text-muted-foreground">→</span>}
+								<span className="rounded-sm border px-1.5 py-0.5">{s.name}</span>
+							</span>
+						))}
+					</div>
+					<FigCaption n={1}>Stage flow, from {bp.start}</FigCaption>
+				</figure>
 				{bp.stages.map((s, i) => (
 					<Card key={s.name} className="p-4">
 						<div className="flex items-center gap-2">
@@ -120,7 +150,7 @@ export function BlueprintView({ bp }: { bp: Blueprint }) {
 				))}
 			</div>
 			<div className="space-y-3">
-				<h2 className="text-sm font-semibold">Workers</h2>
+				<SectionHeader n={2} title="Workers">{bp.workers.length}</SectionHeader>
 				{bp.workers.map((w) => (
 					<Card key={w.name} className="p-4">
 						<div className="flex items-center gap-2">

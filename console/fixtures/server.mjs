@@ -15,7 +15,7 @@ const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const run = (n) => `https://github.com/Jopgood/feanor/actions/runs/${n}`;
 
 const state = (o) => ({ outputs: {}, runs: [], thread: [], cost_usd: 1.2, waiting: null, ...o });
-const issues = [
+const issues = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 9,
 		title: "1px border gap where the tab bar meets the sidebar",
@@ -68,7 +68,7 @@ const issues = [
 	},
 ];
 
-const runs = [
+const runs = process.env.FIXTURES_EMPTY ? [] : [
 	{ id: 802, name: "factory #8 linear-comment", status: "in_progress", min: 9 },
 	{ id: 902, name: "factory #9 linear-comment", status: "completed", conclusion: "success", min: 14, secs: 148 },
 	{ id: 901, name: "factory #9 linear-issue", status: "completed", conclusion: "success", min: 22, secs: 61 },
