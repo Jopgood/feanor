@@ -32,7 +32,7 @@ To try the console without any tokens, run `pnpm fixtures` and `pnpm dev` in `co
 
 ## The factory
 
-Feanor builds itself: some issues and pull requests here are handled by the factory, whose commits show as `feanor[bot]`. Only maintainers can send work to it (the `factory` label and `@factory` comments from maintainers). Contributors don't need to do anything differently.
+Feanor builds itself: some issues and pull requests here are handled by the factory, whose commits show as `feanor[bot]`. Only maintainers can send work to it (the `factory` label and `@feanor` comments from maintainers; `@factory` also works). Contributors don't need to do anything differently.
 
 ## License
 
