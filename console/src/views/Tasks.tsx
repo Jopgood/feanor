@@ -2,7 +2,13 @@ import { ExternalLink, MoreHorizontal, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import { StatusBadge } from "@/components/status";
-import { Badge, Button, Card, Input, Textarea } from "@/components/ui";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { act, type ApiFailure, type StageStatus, type Task, type TaskAction } from "@/lib/api";
 import { ago, speaker } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -16,10 +22,10 @@ const TABS = [
 ] as const;
 
 const BAR: Record<StageStatus, string> = {
-	done: "bg-green-600",
-	waiting: "bg-amber-600",
-	running: "bg-blue-600",
-	failed: "bg-red-600",
+	done: "bg-status-green",
+	waiting: "bg-status-amber",
+	running: "bg-status-blue",
+	failed: "bg-status-red",
 	pending: "bg-border",
 };
 
@@ -59,22 +65,21 @@ export function Tasks({
 	return (
 		<div className="flex items-start gap-4 p-6">
 			<div className="w-[360px] shrink-0">
-				<div className="mb-3 flex gap-0.5 rounded-lg bg-accent p-1">
-					{TABS.map((t) => (
-						<button
-							key={t.id}
-							onClick={() => setTab(t.id)}
-							className={cn(
-								"cursor-pointer whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted",
-								tab === t.id && "bg-background text-foreground shadow-sm",
-							)}
-						>
-							{t.label} <span className="ml-0.5 opacity-70">{counts[t.id]}</span>
-						</button>
-					))}
-				</div>
+				<Tabs value={tab} onValueChange={(v) => setTab(v as (typeof TABS)[number]["id"])}>
+					<TabsList className="mb-3 h-auto w-full justify-start gap-0.5 rounded-lg p-1">
+						{TABS.map((t) => (
+							<TabsTrigger
+								key={t.id}
+								value={t.id}
+								className="h-auto flex-none cursor-pointer gap-0 px-2 py-1 text-xs data-active:shadow-sm"
+							>
+								{t.label} <span className="ml-0.5 opacity-70">{counts[t.id]}</span>
+							</TabsTrigger>
+						))}
+					</TabsList>
+				</Tabs>
 				<Card className="overflow-hidden">
-					{shown.length === 0 && <p className="p-4 text-sm text-muted">No tasks here.</p>}
+					{shown.length === 0 && <p className="p-4 text-sm text-muted-foreground">No tasks here.</p>}
 					{shown.map((t) => (
 						<button
 							key={t.issue}
@@ -84,13 +89,13 @@ export function Tasks({
 								task?.issue === t.issue && "bg-accent",
 							)}
 						>
-							<div className="mb-1.5 flex items-center gap-2 text-xs text-muted">
+							<div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
 								<span className="font-mono">#{t.issue}</span>
 								<StatusBadge status={t.status} />
 								<span className="ml-auto">{ago(t.updatedAt)}</span>
 							</div>
 							<div className="font-medium leading-snug">{t.title}</div>
-							<div className="mt-1.5 text-xs text-muted">
+							<div className="mt-1.5 text-xs text-muted-foreground">
 								{t.source} · {t.status === "done" ? "delivered" : `${t.stage} stage`}
 							</div>
 						</button>
@@ -109,7 +114,7 @@ export function Tasks({
 						onError={onError}
 					/>
 				) : (
-					<Card className="p-8 text-center text-muted">Select a task.</Card>
+					<Card className="p-8 text-center text-muted-foreground">Select a task.</Card>
 				)}
 			</div>
 		</div>
@@ -154,7 +159,7 @@ function Detail({
 				<div className="flex items-start justify-between gap-4">
 					<div className="min-w-0">
 						<h2 className="text-lg font-semibold leading-snug">{task.title}</h2>
-						<p className="mt-1 text-sm text-muted">
+						<p className="mt-1 text-sm text-muted-foreground">
 							<span className="font-mono">#{task.issue}</span> · {task.source}
 							{task.requester && <> · requested by {task.requester}</>} · {runCount}{" "}
 							{runCount === 1 ? "run" : "runs"}
@@ -179,16 +184,17 @@ function Detail({
 							<div className={cn("h-1 rounded-full", BAR[p.status])} />
 							<div className="mt-1.5 flex justify-between gap-2 text-xs">
 								<span className="font-medium">{p.stage}</span>
-								{p.status !== "pending" && <span className="text-muted">{p.status}</span>}
+								{p.status !== "pending" && <span className="text-muted-foreground">{p.status}</span>}
 							</div>
 						</div>
 					))}
 				</div>
 			</div>
 
-			<div className="flex border-t">
+			<Separator />
+			<div className="flex">
 				<div className="min-w-0 flex-1 space-y-5 p-5">
-					{task.thread.length === 0 && <p className="text-muted">No messages yet.</p>}
+					{task.thread.length === 0 && <p className="text-muted-foreground">No messages yet.</p>}
 					{task.thread.map((m, i) => {
 						const who = speaker(m.from, m.text);
 						const factory = m.from.startsWith("factory/");
@@ -197,7 +203,7 @@ function Detail({
 								<div
 									className={cn(
 										"flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-medium",
-										factory ? "bg-primary text-white" : "bg-accent text-muted",
+										factory ? "bg-primary text-primary-foreground" : "bg-accent text-muted-foreground",
 									)}
 								>
 									{factory ? "F" : who.name[0]?.toUpperCase()}
@@ -205,7 +211,7 @@ function Detail({
 								<div className="min-w-0">
 									<div className="text-xs font-semibold">
 										{who.name}
-										{m.unposted && <span className="ml-2 font-normal text-muted">not posted</span>}
+										{m.unposted && <span className="ml-2 font-normal text-muted-foreground">not posted</span>}
 									</div>
 									<div className="md mt-1 text-[15px] leading-relaxed break-words">
 										<Markdown>{who.text}</Markdown>
@@ -223,13 +229,13 @@ function Detail({
 
 				<aside className="w-[260px] shrink-0 space-y-5 border-l p-5">
 					<h3 className="text-sm font-semibold">Outputs</h3>
-					{outputs.length === 0 && <p className="text-sm text-muted">Nothing produced yet.</p>}
+					{outputs.length === 0 && <p className="text-sm text-muted-foreground">Nothing produced yet.</p>}
 					{outputs.map(([stage, o]) => (
 						<div key={stage} className="space-y-2">
-							<div className="font-mono text-[11px] uppercase tracking-wide text-muted">{stage}</div>
+							<div className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">{stage}</div>
 							{Object.entries(o).map(([k, v]) => (
 								<div key={k}>
-									<div className="font-mono text-xs text-muted">{k}</div>
+									<div className="font-mono text-xs text-muted-foreground">{k}</div>
 									<div className="line-clamp-4 text-sm break-words">
 										<Value v={v} />
 									</div>
@@ -239,7 +245,7 @@ function Detail({
 					))}
 					<div>
 						<h3 className="mb-2 text-sm font-semibold">Runs</h3>
-						{task.runs.length === 0 && <p className="text-sm text-muted">No runs yet.</p>}
+						{task.runs.length === 0 && <p className="text-sm text-muted-foreground">No runs yet.</p>}
 						{task.runs.map((r, i) => (
 							<a
 								key={i}
@@ -249,11 +255,11 @@ function Detail({
 								className="flex items-center justify-between border-b py-2 text-sm last:border-b-0 hover:underline"
 							>
 								<span>{r.stage ?? "run"}</span>
-								<ExternalLink className="size-3.5 text-muted" />
+								<ExternalLink className="size-3.5 text-muted-foreground" />
 							</a>
 						))}
 					</div>
-					<div className="space-y-1 text-xs text-muted">
+					<div className="space-y-1 text-xs text-muted-foreground">
 						<a className="block hover:underline" href={task.url} target="_blank" rel="noreferrer">
 							GitHub issue #{task.issue}
 						</a>
@@ -279,7 +285,7 @@ function Value({ v }: { v: unknown }) {
 	const s = typeof v === "string" ? v : JSON.stringify(v);
 	if (/^https?:\/\/\S+$/.test(s))
 		return (
-			<a className="text-[#0b6bcb] hover:underline" href={s} target="_blank" rel="noreferrer">
+			<a className="text-link hover:underline" href={s} target="_blank" rel="noreferrer">
 				{s.replace(/^https?:\/\/(github\.com\/)?/, "")}
 			</a>
 		);
@@ -305,7 +311,7 @@ function Gate({
 	return (
 		<div className="rounded-lg border bg-sidebar p-4">
 			<div className="mb-3 flex items-center gap-2 text-sm font-medium">
-				<span className="size-2 rounded-full bg-amber-600" />
+				<span className="size-2 rounded-full bg-status-amber" />
 				The <span className="font-mono">{task.stage}</span> stage is waiting on you
 			</div>
 			<Textarea
@@ -329,9 +335,9 @@ function Gate({
 
 function Failure({ task, busy, run }: { task: Task; busy: boolean; run: Run }) {
 	return (
-		<div className="rounded-lg border border-red-200 bg-red-50 p-4">
-			<div className="mb-2 flex items-center gap-2 text-sm font-medium text-red-700">
-				<Badge tone="red">Failed</Badge> The <span className="font-mono">{task.stage}</span> stage stopped
+		<div className="rounded-lg border border-status-red-line bg-status-red-wash p-4">
+			<div className="mb-2 flex items-center gap-2 text-sm font-medium text-status-red-foreground">
+				<Badge variant="red">Failed</Badge> The <span className="font-mono">{task.stage}</span> stage stopped
 			</div>
 			<p className="mb-3 text-sm break-words whitespace-pre-wrap">{task.error ?? "Unknown error."}</p>
 			<Button disabled={busy} onClick={() => run("retry")}>
@@ -344,7 +350,7 @@ function Failure({ task, busy, run }: { task: Task; busy: boolean; run: Run }) {
 export function Search_({ value, onChange }: { value: string; onChange: (v: string) => void }) {
 	return (
 		<div className="relative w-[220px]">
-			<Search className="absolute top-2.5 left-3 size-4 text-muted" />
+			<Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
 			<Input
 				className="pl-9"
 				placeholder="Search tasks"

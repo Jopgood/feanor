@@ -1,35 +1,128 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-@theme {
+@custom-variant dark (&:is(.dark *));
+
+/* Theme tokens, per the shadcn theming docs: values in :root, mapped to
+   Tailwind utilities in @theme inline. Values are the console's existing
+   palette, so the look is unchanged. A .dark block can be added later. */
+:root {
+	--background: #ffffff;
+	--foreground: #09090b;
+	--card: #ffffff;
+	--card-foreground: #09090b;
+	--popover: #ffffff;
+	--popover-foreground: #09090b;
+	--primary: #18181b;
+	--primary-foreground: #ffffff;
+	--secondary: #f4f4f5;
+	--secondary-foreground: #18181b;
+	--muted: #f4f4f5;
+	--muted-foreground: #6b6b74;
+	--accent: #f4f4f5;
+	--accent-foreground: #09090b;
+	--destructive: #dc2626;
+	--border: #e4e4e7;
+	--input: #e4e4e7;
+	--ring: #18181b;
+	--radius: 0.75rem;
+	--sidebar: #fafafa;
+	--sidebar-foreground: #09090b;
+	--sidebar-primary: #18181b;
+	--sidebar-primary-foreground: #ffffff;
+	--sidebar-accent: #f4f4f5;
+	--sidebar-accent-foreground: #09090b;
+	--sidebar-border: #e4e4e7;
+	--sidebar-ring: #18181b;
+	--link: #0b6bcb;
+
+	/* Feanor status colours: solid (dots, bars), fg and bg (badges). */
+	--status-amber: var(--color-amber-600);
+	--status-amber-foreground: var(--color-amber-800);
+	--status-amber-bg: var(--color-amber-100);
+	--status-blue: var(--color-blue-600);
+	--status-blue-foreground: var(--color-blue-800);
+	--status-blue-bg: var(--color-blue-100);
+	--status-green: var(--color-green-600);
+	--status-green-foreground: var(--color-green-800);
+	--status-green-bg: var(--color-green-100);
+	--status-red: var(--color-red-600);
+	--status-red-foreground: var(--color-red-700);
+	--status-red-bg: var(--color-red-100);
+	--status-red-wash: var(--color-red-50);
+	--status-red-line: var(--color-red-200);
+	--status-grey-foreground: var(--muted-foreground);
+	--status-grey-bg: var(--accent);
+}
+
+@theme inline {
 	--font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
 	--font-mono: "Geist Mono Variable", ui-monospace, monospace;
-	--color-background: #ffffff;
-	--color-sidebar: #fafafa;
-	--color-border: #e4e4e7;
-	--color-foreground: #09090b;
-	--color-muted: #6b6b74;
-	--color-accent: #f4f4f5;
-	--color-primary: #18181b;
+	--font-heading: var(--font-sans);
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar-primary: var(--sidebar-primary);
+	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-ring: var(--sidebar-ring);
+	--color-link: var(--link);
+	--color-status-amber: var(--status-amber);
+	--color-status-amber-foreground: var(--status-amber-foreground);
+	--color-status-amber-bg: var(--status-amber-bg);
+	--color-status-blue: var(--status-blue);
+	--color-status-blue-foreground: var(--status-blue-foreground);
+	--color-status-blue-bg: var(--status-blue-bg);
+	--color-status-green: var(--status-green);
+	--color-status-green-foreground: var(--status-green-foreground);
+	--color-status-green-bg: var(--status-green-bg);
+	--color-status-red: var(--status-red);
+	--color-status-red-foreground: var(--status-red-foreground);
+	--color-status-red-bg: var(--status-red-bg);
+	--color-status-red-wash: var(--status-red-wash);
+	--color-status-red-line: var(--status-red-line);
+	--color-status-grey-foreground: var(--status-grey-foreground);
+	--color-status-grey-bg: var(--status-grey-bg);
+	--radius-sm: 0.25rem;
 	--radius-md: 8px;
-	--radius-lg: 12px;
+	--radius-lg: var(--radius);
+	--radius-xl: 1rem;
 }
 
-html,
-body,
-#root {
-	height: 100%;
-}
-body {
-	background: var(--color-background);
-	color: var(--color-foreground);
-	font-family: var(--font-sans);
-	font-size: 14px;
-	-webkit-font-smoothing: antialiased;
-}
-* {
-	border-color: var(--color-border);
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+	html,
+	body,
+	#root {
+		height: 100%;
+	}
+	body {
+		@apply bg-background text-foreground font-sans text-[14px] antialiased;
+	}
 }
 
 .md p {
@@ -44,18 +137,18 @@ body {
 	list-style: revert;
 }
 .md a {
-	color: #0b6bcb;
+	color: var(--link);
 	text-decoration: underline;
 }
 .md code {
 	font-family: var(--font-mono);
 	font-size: 0.85em;
-	background: var(--color-accent);
+	background: var(--accent);
 	border-radius: 4px;
 	padding: 0.1em 0.3em;
 }
 .md pre {
-	background: var(--color-accent);
+	background: var(--accent);
 	border-radius: 8px;
 	padding: 0.5rem 0.75rem;
 	overflow-x: auto;

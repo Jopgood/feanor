@@ -1,6 +1,6 @@
 import { Clock, Factory, ListTodo, Plus, Workflow, Zap, ChevronsUpDown } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui";
+import { Button } from "@/components/ui/button";
 import type { ApiFailure, Automation, Blueprint, RunRow, Task } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
 import { cn } from "@/lib/utils";
@@ -45,16 +45,16 @@ export default function App() {
 		<div className="flex h-full">
 			<aside className="flex w-[258px] shrink-0 flex-col border-r bg-sidebar">
 				<div className="flex items-center gap-3 p-4">
-					<div className="flex size-8 items-center justify-center rounded-lg bg-primary text-white">
+					<div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
 						<Factory className="size-4" />
 					</div>
 					<div className="min-w-0 flex-1 leading-tight">
-						<div className="font-semibold text-[#0b6bcb]">Feanor</div>
-						<div className="truncate text-xs text-muted">{repo}</div>
+						<div className="font-semibold text-link">Feanor</div>
+						<div className="truncate text-xs text-muted-foreground">{repo}</div>
 					</div>
-					<ChevronsUpDown className="size-4 text-muted" aria-label="Repository switcher (not available yet)" />
+					<ChevronsUpDown className="size-4 text-muted-foreground" aria-label="Repository switcher (not available yet)" />
 				</div>
-				<div className="px-4 pt-3 pb-2 text-xs text-muted">Factory</div>
+				<div className="px-4 pt-3 pb-2 text-xs text-muted-foreground">Factory</div>
 				<nav className="space-y-1 px-2">
 					{NAV.map(({ id, label, icon: Icon }) => (
 						<button
@@ -79,7 +79,7 @@ export default function App() {
 					</div>
 					<div className="min-w-0 leading-tight">
 						<div className="truncate text-sm font-medium">{user ?? "Not signed in"}</div>
-						<div className="truncate text-xs text-muted">
+						<div className="truncate text-xs text-muted-foreground">
 							{user ? "Local console" : "Set CONSOLE_USER to act"}
 						</div>
 					</div>
@@ -89,10 +89,10 @@ export default function App() {
 			<main className="flex min-w-0 flex-1 flex-col overflow-auto">
 				<header className="flex h-14 shrink-0 items-center justify-between border-b px-6">
 					<div className="text-sm">
-						<span className="text-muted">Feanor</span> <span className="mx-1 text-muted">/</span>
+						<span className="text-muted-foreground">Feanor</span> <span className="mx-1 text-muted-foreground">/</span>
 						<span className="font-medium">{NAV.find((n) => n.id === view)?.label}</span>
 						{offline && (
-							<span className="ml-3 rounded-md bg-amber-100 px-2 py-0.5 text-xs text-amber-800">
+							<span className="ml-3 rounded-md bg-status-amber-bg px-2 py-0.5 text-xs text-status-amber-foreground">
 								offline, showing last data
 							</span>
 						)}
@@ -106,7 +106,7 @@ export default function App() {
 				</header>
 
 				{banner && (
-					<div role="alert" className="mx-6 mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+					<div role="alert" className="mx-6 mt-4 rounded-lg border border-status-red-line bg-status-red-wash px-4 py-3 text-sm text-status-red-foreground">
 						{banner.message}
 					</div>
 				)}
@@ -132,7 +132,7 @@ export default function App() {
 						}}
 					/>
 				)}
-				{!active.data && !active.error && <p className="p-6 text-muted">Loading…</p>}
+				{!active.data && !active.error && <p className="p-6 text-muted-foreground">Loading…</p>}
 			</main>
 		</div>
 	);

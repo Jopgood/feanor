@@ -1,7 +1,9 @@
+import { Badge } from "@/components/ui/badge";
 import type { RunRow, Status } from "@/lib/api";
-import { Badge } from "./ui";
 
-export const STATUS: Record<Status, { label: string; tone: "amber" | "blue" | "red" | "green" }> = {
+type Tone = "amber" | "blue" | "red" | "green" | "grey";
+
+export const STATUS: Record<Status, { label: string; tone: Tone }> = {
 	waiting: { label: "Waiting", tone: "amber" },
 	running: { label: "Running", tone: "blue" },
 	failed: { label: "Failed", tone: "red" },
@@ -9,10 +11,10 @@ export const STATUS: Record<Status, { label: string; tone: "amber" | "blue" | "r
 };
 
 export function StatusBadge({ status }: { status: Status }) {
-	return <Badge tone={STATUS[status].tone}>{STATUS[status].label}</Badge>;
+	return <Badge variant={STATUS[status].tone}>{STATUS[status].label}</Badge>;
 }
 
-const RUN: Record<RunRow["status"], { label: string; tone: "amber" | "blue" | "red" | "green" | "grey" }> = {
+const RUN: Record<RunRow["status"], { label: string; tone: Tone }> = {
 	queued: { label: "Queued", tone: "amber" },
 	running: { label: "Running", tone: "blue" },
 	success: { label: "Success", tone: "green" },
@@ -22,5 +24,5 @@ const RUN: Record<RunRow["status"], { label: string; tone: "amber" | "blue" | "r
 };
 
 export function RunBadge({ status }: { status: RunRow["status"] }) {
-	return <Badge tone={RUN[status].tone}>{RUN[status].label}</Badge>;
+	return <Badge variant={RUN[status].tone}>{RUN[status].label}</Badge>;
 }
