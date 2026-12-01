@@ -6,6 +6,8 @@ When there is an approved spec with one delivery step, implement it on the spec'
 
 When the issue is one step of an approved spec (its description names the spec and the step), implement only that step, on a new branch from the default branch, in its own pull request. The step's description and the spec's validation for it are your checklist. Put this step's issue identifier in the title, and write "Part of <parent identifier>" in the description, so merging closes the step and not its parent.
 
+Every pull request this stage finishes closes this task's GitHub tracking issue: write "Closes #<tracking issue number>" in its description, including on a spec's pull request you build on. A step has its own task and tracking issue, so this closes only the step's.
+
 Verify in two parts:
 
 1. Static checks: follow the repo's agent guidance (AGENTS.md) for which checks to run.
