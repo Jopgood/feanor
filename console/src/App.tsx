@@ -139,23 +139,28 @@ export default function App() {
 
 			<SidebarInset className="min-w-0 overflow-auto">
 				<header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-					<div className="flex items-center gap-2 text-sm">
+					<div className="flex min-w-0 items-center gap-2 text-sm">
 						<SidebarTrigger aria-label="Toggle sidebar" />
 						<span className="text-muted-foreground">Feanor</span> <span className="mx-1 text-muted-foreground">/</span>
-						<span className="font-medium">{NAV.find((n) => n.id === view)?.label}</span>
+						<span className="truncate font-medium">{NAV.find((n) => n.id === view)?.label}</span>
 						{offline && (
-							<span className="ml-3 rounded-md bg-status-amber-bg px-2 py-0.5 text-xs text-status-amber-foreground">
+							<span className="ml-3 shrink-0 rounded-md bg-status-amber-bg px-2 py-0.5 text-xs text-status-amber-foreground">
 								offline, showing last data
 							</span>
 						)}
 					</div>
-					<div className="flex items-center gap-3">
-						{view === "tasks" && <Search_ value={query} onChange={setQuery} />}
-						<Button disabled title="Not available yet">
-							<Plus className="size-4" /> New task
+					<div className="flex shrink-0 items-center gap-3">
+						{view === "tasks" && <Search_ className="hidden w-[220px] md:block" value={query} onChange={setQuery} />}
+						<Button disabled title="Not available yet" aria-label="New task">
+							<Plus className="size-4" /> <span className="hidden md:inline">New task</span>
 						</Button>
 					</div>
 				</header>
+				{view === "tasks" && (
+					<div className="border-b px-4 py-2 md:hidden">
+						<Search_ className="w-full" value={query} onChange={setQuery} />
+					</div>
+				)}
 
 				{banner && (
 					<Alert variant="destructive" className="mx-6 mt-4 w-auto border-status-red-line bg-status-red-wash text-status-red-foreground">
