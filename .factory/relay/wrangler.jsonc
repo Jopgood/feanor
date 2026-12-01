@@ -15,5 +15,11 @@
 	// GITHUB_APP_PRIVATE_KEY, which must be PKCS#8 ("BEGIN PRIVATE KEY"). GitHub downloads PKCS#1:
 	// convert with `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
 	// App webhook URL: <worker>/github, events: Installation, Installation repositories.
+	// Setup page (hosted mode): the GitHub App needs "Request user authorization (OAuth) during
+	// installation" on, with callback <worker>/install/github and setup URL <worker>/install/github.
+	// Vars/secrets: GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET. The template PR needs
+	// the App to have Contents, Pull requests and Workflows write. TEMPLATE_REPO (default Jopgood/feanor),
+	// TEMPLATE_REF (default main) and optionally TEMPLATE_TOKEN choose where the template is read from.
+	// Linear: subscribe the app's webhook to "OAuth app" events so an uninstall removes its token.
 	// Optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.
 }
