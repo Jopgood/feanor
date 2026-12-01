@@ -1,6 +1,8 @@
 import { Clock, Factory, ListTodo, Plus, Workflow, Zap, ChevronsUpDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
 import type { ApiFailure, Automation, Blueprint, RunRow, Task } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
 import { cn } from "@/lib/utils";
@@ -57,20 +59,18 @@ export default function App() {
 				<div className="px-4 pt-3 pb-2 text-xs text-muted-foreground">Factory</div>
 				<nav className="space-y-1 px-2">
 					{NAV.map(({ id, label, icon: Icon }) => (
-						<button
+						<Button
 							key={id}
+							variant="ghost"
 							onClick={() => setView(id)}
-							className={cn(
-								"flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-accent",
-								view === id && "bg-accent font-medium",
-							)}
+							className={cn("w-full justify-start gap-3 px-3", view === id && "bg-accent font-medium")}
 						>
 							<Icon className="size-4" />
 							{label}
 							{id === "tasks" && waiting > 0 && (
 								<span className="ml-auto rounded-md border bg-background px-1.5 text-xs">{waiting}</span>
 							)}
-						</button>
+						</Button>
 					))}
 				</nav>
 				<div className="mt-auto flex items-center gap-3 border-t p-4">
@@ -106,9 +106,9 @@ export default function App() {
 				</header>
 
 				{banner && (
-					<div role="alert" className="mx-6 mt-4 rounded-lg border border-status-red-line bg-status-red-wash px-4 py-3 text-sm text-status-red-foreground">
-						{banner.message}
-					</div>
+					<Alert variant="destructive" className="mx-6 mt-4 w-auto border-status-red-line bg-status-red-wash text-status-red-foreground">
+						<AlertDescription className="text-status-red-foreground">{banner.message}</AlertDescription>
+					</Alert>
 				)}
 
 				{view === "tasks" && tasks.data && (
@@ -132,7 +132,9 @@ export default function App() {
 						}}
 					/>
 				)}
-				{!active.data && !active.error && <p className="p-6 text-muted-foreground">Loading…</p>}
+				{!active.data && !active.error && <div className="flex items-center gap-2 p-6 text-muted-foreground">
+						<Spinner /> Loading…
+					</div>}
 			</main>
 		</div>
 	);

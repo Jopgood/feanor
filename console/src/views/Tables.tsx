@@ -2,6 +2,7 @@ import { ExternalLink } from "lucide-react";
 import { RunBadge } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Automation, Blueprint, RunRow } from "@/lib/api";
 import { ago, duration } from "@/lib/format";
@@ -39,9 +40,9 @@ export function Runs({ runs, onOpenTask }: { runs: RunRow[]; onOpenTask: (n: num
 								<TableCell className={td}>{r.stage ?? <span className="text-muted-foreground">-</span>}</TableCell>
 								<TableCell className={td}>
 									{r.issue ? (
-										<button className="cursor-pointer font-mono hover:underline" onClick={() => onOpenTask(r.issue!)}>
+										<Button variant="link" className="h-auto p-0 font-mono" onClick={() => onOpenTask(r.issue!)}>
 											#{r.issue}
-										</button>
+										</Button>
 									) : (
 										<span className="text-muted-foreground">-</span>
 									)}
