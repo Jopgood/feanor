@@ -1,7 +1,5 @@
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge as ToneBadge, type Tone } from "@feanor/status-badge";
 import type { RunRow, Status } from "@/lib/api";
-
-type Tone = "amber" | "blue" | "red" | "green" | "grey";
 
 export const STATUS: Record<Status, { label: string; tone: Tone }> = {
 	waiting: { label: "Waiting", tone: "amber" },
@@ -11,7 +9,7 @@ export const STATUS: Record<Status, { label: string; tone: Tone }> = {
 };
 
 export function StatusBadge({ status }: { status: Status }) {
-	return <Badge variant={STATUS[status].tone}>{STATUS[status].label}</Badge>;
+	return <ToneBadge tone={STATUS[status].tone}>{STATUS[status].label}</ToneBadge>;
 }
 
 const RUN: Record<RunRow["status"], { label: string; tone: Tone }> = {
@@ -24,5 +22,5 @@ const RUN: Record<RunRow["status"], { label: string; tone: Tone }> = {
 };
 
 export function RunBadge({ status }: { status: RunRow["status"] }) {
-	return <Badge variant={RUN[status].tone}>{RUN[status].label}</Badge>;
+	return <ToneBadge tone={RUN[status].tone}>{RUN[status].label}</ToneBadge>;
 }

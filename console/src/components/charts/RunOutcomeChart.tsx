@@ -1,5 +1,5 @@
 import { Bar, BarChart, Cell, XAxis, YAxis } from "recharts";
-import { FigCaption } from "@/components/blueprint/FigCaption";
+import { FigureCaption } from "@feanor/figure-caption";
 import { EmptyState } from "@/components/blueprint/EmptyState";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { RunRow } from "@/lib/api";
@@ -56,7 +56,7 @@ export function RunOutcomeChart({ series, fig }: { series: RunPoint[]; fig: numb
 					</div>
 				</>
 			)}
-			<FigCaption n={fig}>Run outcomes, last {series.length || 50} runs</FigCaption>
+			<FigureCaption n={fig}>Run outcomes, last {series.length || 50} runs</FigureCaption>
 		</figure>
 	);
 }

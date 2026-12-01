@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
  * A faint dotted or grid background. Use it on page headers and empty states only,
  * never behind a table or the thread.
  */
-export function GridBackdrop({
+export function BlueprintSurface({
 	variant = "dots",
 	className,
 	...props

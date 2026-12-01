@@ -37,3 +37,15 @@ Replying, approving, retrying and stopping all work against the fixtures, which 
 - `pnpm build` typechecks and builds; `pnpm test` runs the formatting tests.
 - Not yet: hosting on the Worker behind Cloudflare Access, `CONSOLE_ALLOWED_EMAILS`, toggling automations, creating tasks, websockets, mobile layouts.
 - "New task", the repo switcher and the "..." menu from the mock are shown but disabled.
+
+## Design system registry
+
+`registry.json` and `registry/feanor/` publish the console's look as a shadcn `registry:style` named `feanor` (tokens, Geist fonts, and the `status-badge`, `section-header`, `figure-caption` and `blueprint-surface` items). The console imports those same files through the `@feanor/*` alias, so there is one copy.
+
+```bash
+pnpm registry:build   # shadcn build: writes console/public/r/*.json (git-ignored)
+# in a Vite + shadcn project:
+npx shadcn@latest add /path/to/console/public/r/feanor.json
+```
+
+Build only: the registry's namespace and hosting are not decided, so nothing is hosted or published to npm. `registry/registry.test.ts` fails if `registry.json` drifts from the tokens in `src/index.css`.

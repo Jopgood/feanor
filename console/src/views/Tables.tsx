@@ -1,11 +1,11 @@
 import { ExternalLink } from "lucide-react";
 import { EmptyState } from "@/components/blueprint/EmptyState";
-import { FigCaption } from "@/components/blueprint/FigCaption";
-import { SectionHeader } from "@/components/blueprint/SectionHeader";
+import { FigureCaption } from "@feanor/figure-caption";
+import { SectionHeader } from "@feanor/section-header";
 import { DurationSparkline } from "@/components/charts/DurationSparkline";
 import { RunOutcomeChart } from "@/components/charts/RunOutcomeChart";
 import { RunBadge } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@feanor/status-badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -95,7 +95,7 @@ export function Automations({ automations }: { automations: Automation[] }) {
 							{a.provider ?? "-"} · {a.event ?? "-"}
 						</div>
 					</div>
-					<Badge variant={a.enabled ? "green" : "grey"}>{a.enabled ? "On" : "Off"}</Badge>
+					<StatusBadge tone={a.enabled ? "green" : "grey"}>{a.enabled ? "On" : "Off"}</StatusBadge>
 				</Card>
 			))}
 			<p className="text-xs text-muted-foreground">
@@ -119,14 +119,14 @@ export function BlueprintView({ bp }: { bp: Blueprint }) {
 							</span>
 						))}
 					</div>
-					<FigCaption n={1}>Stage flow, from {bp.start}</FigCaption>
+					<FigureCaption n={1}>Stage flow, from {bp.start}</FigureCaption>
 				</figure>
 				{bp.stages.map((s, i) => (
 					<Card key={s.name} className="p-4">
 						<div className="flex items-center gap-2">
 							<span className="font-mono text-xs text-muted-foreground">{i + 1}</span>
 							<span className="font-semibold">{s.name}</span>
-							<Badge variant="grey">{s.worker}</Badge>
+							<StatusBadge tone="grey">{s.worker}</StatusBadge>
 							<span className="ml-auto text-xs text-muted-foreground">
 								{s.routes.map((r) => r.stage).join(" · ") || "end"}
 							</span>
@@ -155,7 +155,7 @@ export function BlueprintView({ bp }: { bp: Blueprint }) {
 					<Card key={w.name} className="p-4">
 						<div className="flex items-center gap-2">
 							<span className="font-semibold">{w.name}</span>
-							{w.model && <Badge variant="grey">{w.model}</Badge>}
+							{w.model && <StatusBadge tone="grey">{w.model}</StatusBadge>}
 						</div>
 						{w.description && <p className="mt-1 text-sm text-muted-foreground">{w.description}</p>}
 						<pre className="mt-3 max-h-48 overflow-auto rounded-md bg-accent p-3 font-mono text-xs whitespace-pre-wrap">
