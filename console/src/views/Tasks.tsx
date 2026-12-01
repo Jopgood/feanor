@@ -347,9 +347,9 @@ function Failure({ task, busy, run }: { task: Task; busy: boolean; run: Run }) {
 	);
 }
 
-export function Search_({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function Search_({ value, onChange, className }: { value: string; onChange: (v: string) => void; className?: string }) {
 	return (
-		<div className="relative w-[220px]">
+		<div className={cn("relative min-w-0", className)}>
 			<Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
 			<Input
 				className="pl-9"
