@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stepIssueDescription } from "./linear-intake.mjs";
+import { finishedTracking, stepIssueDescription } from "./linear-intake.mjs";
 import { createSubIssues } from "./run-stage.mjs";
 
 const parent = { identifier: "JOP-37", url: "https://linear.app/x/issue/JOP-37" };
@@ -47,4 +47,17 @@ test("createSubIssues reports a Linear failure instead of throwing", async () =>
 	};
 	const r = await createSubIssues({ linear: "u" }, { steps }, undefined, failing);
 	assert.deepEqual(r, { error: "rate limited" });
+});
+
+test("finishedTracking closes this repo's tracking issues with GitHub's reason", () => {
+	const at = (url) => ({ nodes: [{ url }] });
+	const issues = [
+		{ identifier: "JOP-37", state: { type: "completed" }, attachments: at("https://github.com/o/r/issues/31") },
+		{ identifier: "JOP-40", state: { type: "canceled" }, attachments: at("https://github.com/o/r/issues/32") },
+		{ identifier: "JOP-41", state: { type: "completed" }, attachments: at("https://github.com/o/other/issues/9") },
+	];
+	assert.deepEqual(finishedTracking(issues, "o/r"), [
+		{ number: 31, identifier: "JOP-37", reason: "completed" },
+		{ number: 32, identifier: "JOP-40", reason: "not_planned" },
+	]);
 });

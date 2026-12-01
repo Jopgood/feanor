@@ -219,6 +219,38 @@ async function forwardReplies(team, project) {
 	}
 }
 
+// Linear issues finished in the last day. Closing their tracking issues here
+// covers a parent issue, whose work merges through its steps' pull requests,
+// and any pull request that left out "Closes #N".
+const FINISHED = `query($team:String!,$project:String!){
+  issues(first:50, filter:{
+    team:{key:{eq:$team}}, project:{name:{eq:$project}},
+    state:{type:{in:["completed","canceled"]}}, updatedAt:{gt:"-P1D"}
+  }){ nodes{ identifier state{ type } attachments{ nodes{ url } } } }
+}`;
+
+/** The tracking issues of finished Linear issues, with GitHub's close reason. */
+export function finishedTracking(issues, repoName) {
+	return issues.flatMap((l) => {
+		const number = trackingIssue(l.attachments.nodes, repoName);
+		if (!number) return [];
+		const reason = l.state.type === "canceled" ? "not_planned" : "completed";
+		return [{ number, identifier: l.identifier, reason }];
+	});
+}
+
+async function closeFinished(team, project) {
+	const { issues } = await linear(FINISHED, { team, project });
+	for (const t of finishedTracking(issues.nodes, repo)) {
+		const issue = `repos/${repo}/issues/${t.number}`;
+		if (JSON.parse(gh(["api", issue])).state !== "open") continue;
+		const done = t.reason === "completed" ? "done" : "canceled";
+		gh(["api", "-X", "POST", `${issue}/comments`, "-f", `body=${t.identifier} is ${done} in Linear, so Feanor closed this tracking issue.`]);
+		gh(["api", "-X", "PATCH", issue, "-f", "state=closed", "-f", `state_reason=${t.reason}`]);
+		console.log(`${t.identifier} ${done} → closed #${t.number}`);
+	}
+}
+
 export async function main() {
 	const { meta } = parseFrontmatter(
 		readFileSync(
@@ -235,6 +267,8 @@ export async function main() {
 			}
 	for (const team of teams)
 		for (const project of projects) await forwardReplies(team, project);
+	for (const team of teams)
+		for (const project of projects) await closeFinished(team, project);
 }
 
 async function pickUp(l, label) {
@@ -258,6 +292,9 @@ async function pickUp(l, label) {
 			"mutation($i:AttachmentCreateInput!){attachmentCreate(input:$i){success}}",
 			{ i: { issueId: l.id, url, title: `GitHub #${number}` } },
 		);
+	} else {
+		// A finished issue picked up again: its tracking issue may be closed.
+		gh(["api", "-X", "PATCH", `repos/${repo}/issues/${number}`, "-f", "state=open"]);
 	}
 	const ghUrl = `https://github.com/${repo}/issues/${number}`;
 	const started = l.team.states.nodes.sort(
