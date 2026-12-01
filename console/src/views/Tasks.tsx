@@ -4,7 +4,7 @@ import Markdown from "react-markdown";
 import { EmptyState } from "@/components/blueprint/EmptyState";
 import { StatusCountRow } from "@/components/charts/StatusCountRow";
 import { StatusBadge } from "@/components/status";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge as ToneBadge } from "@feanor/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -341,7 +341,7 @@ function Failure({ task, busy, run }: { task: Task; busy: boolean; run: Run }) {
 	return (
 		<div className="rounded-lg border border-status-red-line bg-status-red-wash p-4">
 			<div className="mb-2 flex items-center gap-2 text-sm font-medium text-status-red-foreground">
-				<Badge variant="red">Failed</Badge> The <span className="font-mono">{task.stage}</span> stage stopped
+				<ToneBadge tone="red">Failed</ToneBadge> The <span className="font-mono">{task.stage}</span> stage stopped
 			</div>
 			<p className="mb-3 text-sm break-words whitespace-pre-wrap">{task.error ?? "Unknown error."}</p>
 			<Button disabled={busy} onClick={() => run("retry")}>

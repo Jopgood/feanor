@@ -18,12 +18,6 @@ const badgeVariants = cva(
         ghost:
           "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
         link: "text-primary underline-offset-4 hover:underline",
-        // Feanor status colours, from the --status-* tokens in index.css.
-        amber: "bg-status-amber-bg text-status-amber-foreground",
-        blue: "bg-status-blue-bg text-status-blue-foreground",
-        green: "bg-status-green-bg text-status-green-foreground",
-        red: "bg-status-red-bg text-status-red-foreground",
-        grey: "bg-status-grey-bg text-status-grey-foreground",
       },
     },
     defaultVariants: {

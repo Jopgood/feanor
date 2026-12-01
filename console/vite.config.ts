@@ -9,6 +9,11 @@ const api = process.env.CONSOLE_API ?? "http://localhost:8787";
 
 export default defineConfig({
 	plugins: [react(), tailwindcss()],
-	resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+	resolve: {
+		alias: {
+			"@feanor": fileURLToPath(new URL("./registry/feanor", import.meta.url)),
+			"@": fileURLToPath(new URL("./src", import.meta.url)),
+		},
+	},
 	server: { port: 5173, proxy: { "/api": api } },
 });

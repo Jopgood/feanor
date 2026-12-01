@@ -1,5 +1,5 @@
 import { Line, LineChart, YAxis } from "recharts";
-import { FigCaption } from "@/components/blueprint/FigCaption";
+import { FigureCaption } from "@feanor/figure-caption";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { duration } from "@/lib/format";
 import type { RunPoint } from "@/lib/charts";
@@ -32,7 +32,7 @@ export function DurationSparkline({ series, fig }: { series: RunPoint[]; fig: nu
 					<Line dataKey="durationSec" type="monotone" stroke="var(--color-durationSec)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
 				</LineChart>
 			</ChartContainer>
-			<FigCaption n={fig}>Run duration</FigCaption>
+			<FigureCaption n={fig}>Run duration</FigureCaption>
 		</figure>
 	);
 }

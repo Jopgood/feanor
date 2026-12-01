@@ -2,3 +2,5 @@ node_modules/
 .dev.vars
 dist/
 .wrangler/
+
+console/public/r/

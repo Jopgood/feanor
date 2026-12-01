@@ -1,0 +1,223 @@
+{
+	"$schema": "https://ui.shadcn.com/schema/registry.json",
+	"name": "feanor",
+	"homepage": "https://github.com/Jopgood/feanor",
+	"items": [
+		{
+			"name": "feanor",
+			"type": "registry:style",
+			"title": "Feanor",
+			"description": "Feanor's design system: shadcn black and white with a monospace factory-blueprint feel. Theme tokens, Geist fonts, status colours and the blueprint components.",
+			"dependencies": [
+				"@fontsource-variable/geist",
+				"@fontsource-variable/geist-mono",
+				"class-variance-authority",
+				"cn",
+				"radix-ui"
+			],
+			"registryDependencies": [
+				"badge"
+			],
+			"files": [
+				{
+					"path": "registry/feanor/status-badge.tsx",
+					"type": "registry:component"
+				},
+				{
+					"path": "registry/feanor/section-header.tsx",
+					"type": "registry:component"
+				},
+				{
+					"path": "registry/feanor/figure-caption.tsx",
+					"type": "registry:component"
+				},
+				{
+					"path": "registry/feanor/blueprint-surface.tsx",
+					"type": "registry:component"
+				}
+			],
+			"cssVars": {
+				"theme": {
+					"font-sans": "\"Geist Variable\", ui-sans-serif, system-ui, sans-serif",
+					"font-mono": "\"Geist Mono Variable\", ui-monospace, monospace",
+					"font-heading": "var(--font-sans)",
+					"color-link": "var(--link)",
+					"color-status-amber": "var(--status-amber)",
+					"color-status-amber-foreground": "var(--status-amber-foreground)",
+					"color-status-amber-bg": "var(--status-amber-bg)",
+					"color-status-blue": "var(--status-blue)",
+					"color-status-blue-foreground": "var(--status-blue-foreground)",
+					"color-status-blue-bg": "var(--status-blue-bg)",
+					"color-status-green": "var(--status-green)",
+					"color-status-green-foreground": "var(--status-green-foreground)",
+					"color-status-green-bg": "var(--status-green-bg)",
+					"color-status-red": "var(--status-red)",
+					"color-status-red-foreground": "var(--status-red-foreground)",
+					"color-status-red-bg": "var(--status-red-bg)",
+					"color-status-red-wash": "var(--status-red-wash)",
+					"color-status-red-line": "var(--status-red-line)",
+					"color-status-grey-foreground": "var(--status-grey-foreground)",
+					"color-status-grey-bg": "var(--status-grey-bg)",
+					"radius-sm": "2px",
+					"radius-md": "3px",
+					"radius-lg": "var(--radius)",
+					"radius-xl": "var(--radius)",
+					"radius-2xl": "var(--radius)"
+				},
+				"light": {
+					"background": "#ffffff",
+					"foreground": "#09090b",
+					"card": "#ffffff",
+					"card-foreground": "#09090b",
+					"popover": "#ffffff",
+					"popover-foreground": "#09090b",
+					"primary": "#18181b",
+					"primary-foreground": "#ffffff",
+					"secondary": "#f4f4f5",
+					"secondary-foreground": "#18181b",
+					"muted": "#f4f4f5",
+					"muted-foreground": "#6b6b74",
+					"accent": "#f4f4f5",
+					"accent-foreground": "#09090b",
+					"destructive": "#dc2626",
+					"border": "#e4e4e7",
+					"input": "#e4e4e7",
+					"ring": "#18181b",
+					"radius": "0.25rem",
+					"sidebar": "#fafafa",
+					"sidebar-foreground": "#09090b",
+					"sidebar-primary": "#18181b",
+					"sidebar-primary-foreground": "#ffffff",
+					"sidebar-accent": "#f4f4f5",
+					"sidebar-accent-foreground": "#09090b",
+					"sidebar-border": "#e4e4e7",
+					"sidebar-ring": "#18181b",
+					"link": "#0b6bcb",
+					"status-amber": "var(--color-amber-600)",
+					"status-amber-foreground": "var(--color-amber-800)",
+					"status-amber-bg": "var(--color-amber-100)",
+					"status-blue": "var(--color-blue-600)",
+					"status-blue-foreground": "var(--color-blue-800)",
+					"status-blue-bg": "var(--color-blue-100)",
+					"status-green": "var(--color-green-600)",
+					"status-green-foreground": "var(--color-green-800)",
+					"status-green-bg": "var(--color-green-100)",
+					"status-red": "var(--color-red-600)",
+					"status-red-foreground": "var(--color-red-700)",
+					"status-red-bg": "var(--color-red-100)",
+					"status-red-wash": "var(--color-red-50)",
+					"status-red-line": "var(--color-red-200)",
+					"status-grey-foreground": "var(--muted-foreground)",
+					"status-grey-bg": "var(--accent)"
+				}
+			},
+			"css": {
+				"@import \"@fontsource-variable/geist\"": {},
+				"@import \"@fontsource-variable/geist-mono\"": {},
+				"@layer base": {
+					"body": {
+						"font-family": "var(--font-sans)",
+						"font-size": "14px"
+					}
+				},
+				".rule-ticks": {
+					"height": "5px",
+					"border-top": "1px solid var(--border)",
+					"background-image": "repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 24px)",
+					"background-size": "100% 5px",
+					"background-repeat": "no-repeat"
+				},
+				".bg-dots": {
+					"background-image": "radial-gradient(color-mix(in oklab, var(--foreground) 14%, transparent) 1px, transparent 1px)",
+					"background-size": "12px 12px"
+				},
+				".bg-grid": {
+					"background-image": "linear-gradient(to right, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px)",
+					"background-size": "16px 16px"
+				}
+			}
+		},
+		{
+			"name": "status-badge",
+			"type": "registry:component",
+			"title": "Status badge",
+			"description": "A mono status pill in amber, blue, green, red or grey, from the --status-* tokens.",
+			"dependencies": [
+				"cn"
+			],
+			"registryDependencies": [
+				"badge"
+			],
+			"files": [
+				{
+					"path": "registry/feanor/status-badge.tsx",
+					"type": "registry:component"
+				}
+			]
+		},
+		{
+			"name": "section-header",
+			"type": "registry:component",
+			"title": "Section header",
+			"description": "A numbered mono section header over a rule with tick marks.",
+			"dependencies": [
+				"cn"
+			],
+			"files": [
+				{
+					"path": "registry/feanor/section-header.tsx",
+					"type": "registry:component"
+				}
+			],
+			"css": {
+				".rule-ticks": {
+					"height": "5px",
+					"border-top": "1px solid var(--border)",
+					"background-image": "repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 24px)",
+					"background-size": "100% 5px",
+					"background-repeat": "no-repeat"
+				}
+			}
+		},
+		{
+			"name": "figure-caption",
+			"type": "registry:component",
+			"title": "Figure caption",
+			"description": "A figure caption in the drawing style: [ fig. 1 ].",
+			"dependencies": [
+				"cn"
+			],
+			"files": [
+				{
+					"path": "registry/feanor/figure-caption.tsx",
+					"type": "registry:component"
+				}
+			]
+		},
+		{
+			"name": "blueprint-surface",
+			"type": "registry:component",
+			"title": "Blueprint surface",
+			"description": "A faint dotted or grid backdrop for page headers and empty states.",
+			"dependencies": [
+				"cn"
+			],
+			"files": [
+				{
+					"path": "registry/feanor/blueprint-surface.tsx",
+					"type": "registry:component"
+				}
+			],
+			"css": {
+				".bg-dots": {
+					"background-image": "radial-gradient(color-mix(in oklab, var(--foreground) 14%, transparent) 1px, transparent 1px)",
+					"background-size": "12px 12px"
+				},
+				".bg-grid": {
+					"background-image": "linear-gradient(to right, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 6%, transparent) 1px, transparent 1px)",
+					"background-size": "16px 16px"
+				}
+			}
+		}
+	]
+}
