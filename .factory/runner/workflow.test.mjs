@@ -29,3 +29,11 @@ test("the factory workflow listens for every dispatch type the code sends", () =
 	assert.ok(sent.has("linear-agent") && sent.has("console-stop"), "the scan found the known types");
 	assert.deepEqual([...sent].filter((t) => !listened.has(t)), []);
 });
+
+test("the factory workflow takes pnpm's version from one package.json, never a pinned one", () => {
+	const wf = parse(readFileSync(join(root, ".github/workflows/factory.yml"), "utf8"));
+	const setups = Object.values(wf.jobs).flatMap((j) => j.steps.filter((s) => s.uses?.startsWith("pnpm/action-setup")));
+	assert.ok(setups.length > 0);
+	// A pinned version conflicts with a repository whose package.json names its own pnpm.
+	for (const s of setups) assert.deepEqual(s.with, { package_json_file: ".factory/runner/package.json" });
+});
