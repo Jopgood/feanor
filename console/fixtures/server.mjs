@@ -111,13 +111,24 @@ async function github(url, init = {}) {
 	return reply({ message: "not in fixtures" }, 404);
 }
 
-const env = { GITHUB_TOKEN: "fixture", GITHUB_REPO: "Jopgood/feanor", CONSOLE_USER: process.env.CONSOLE_USER ?? "James" };
+// Hosted-shaped: one linked repository (the first-linked fallback picks it), and a
+// fake installation token. No relay, D1 or GitHub App is involved.
+const linked = ["Jopgood/feanor"];
+const DB = {
+	prepare: (sql) => {
+		const find = (want) => linked.find((r) => !want || r.toLowerCase() === want);
+		const row = (want) => (find(want) ? { repo: find(want) } : null);
+		return { first: async () => row(), bind: (want) => ({ first: async () => row(want) }) };
+	},
+};
+const env = { DB, CONSOLE_USER: process.env.CONSOLE_USER ?? "James" };
+const auth = async (_env, repo) => ({ repo, token: "fixture" });
 const port = Number(process.env.PORT ?? 8787);
 createServer(async (req, res) => {
 	const chunks = [];
 	for await (const c of req) chunks.push(c);
 	const body = chunks.length ? Buffer.concat(chunks) : undefined;
-	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body }), env, github);
+	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body }), env, github, auth);
 	res.writeHead(r.status, Object.fromEntries(r.headers));
 	res.end(await r.text());
 }).listen(port, () => console.log(`Fixture API on http://localhost:${port}`));

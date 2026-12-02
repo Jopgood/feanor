@@ -8,6 +8,7 @@ import {
 	isLocal,
 	parseAutomation,
 	parseRunName,
+	resolveRepo,
 	runStatus,
 	stageProgress,
 } from "./api.js";
@@ -195,4 +196,73 @@ test("non-local requests are refused and errors never leak the token", async () 
 	assert.equal(r.status, 502);
 	assert.match(body, /Bad credentials/);
 	assert.ok(!body.includes("tok-secret"));
+});
+
+// A fake D1 holding `links` rows in insertion order.
+const fakeDb = (links) => ({
+	prepare: (sql) => ({
+		bind: (...args) => ({ first: async () => pick(sql, links, args) }),
+		first: async () => pick(sql, links, []),
+	}),
+});
+const pick = (sql, links, args) =>
+	sql.includes("lower(repo)") ? links.find((r) => r.toLowerCase() === args[0]) && { repo: links.find((r) => r.toLowerCase() === args[0]) } : links[0] ? { repo: links[0] } : null;
+
+test("resolveRepo: ?repo must be linked, else GITHUB_REPO, else the first link", async () => {
+	const DB = fakeDb(["Acme/First", "acme/second"]);
+	assert.equal(await resolveRepo({ DB }, "acme/SECOND"), "acme/second");
+	await assert.rejects(resolveRepo({ DB }, "acme/other"), { status: 404 });
+	await assert.rejects(resolveRepo({ DB }, "not a repo"), { status: 404 });
+	assert.equal(await resolveRepo({ DB, GITHUB_REPO: "dev/repo" }), "dev/repo");
+	assert.equal(await resolveRepo({ DB }), "Acme/First");
+	await assert.rejects(resolveRepo({ DB: fakeDb([]) }), { status: 404 });
+	await assert.rejects(resolveRepo({}), { status: 404 });
+});
+
+test("hosted /api: ?repo and the first-linked fallback use installation tokens", async () => {
+	const gh = fakeGitHub({ states });
+	const minted = [];
+	const auth = async (_env, repo) => (minted.push(repo), { repo, token: `inst-${repo}` });
+	const hosted = { DB: fakeDb(["o/r", "o/second"]), CONSOLE_USER: "James" };
+	const seen = [];
+	const fetchImpl = async (url, init) => (seen.push({ url, auth: init.headers.Authorization }), gh.fetchImpl(url, init));
+
+	assert.equal((await (await handleApi(req("/api/me"), hosted, fetchImpl, auth)).json()).repo, "o/r");
+	const t = await handleApi(req("/api/tasks?repo=o/second"), hosted, fetchImpl, auth);
+	assert.equal(t.status, 200);
+	assert.deepEqual(minted, ["o/r", "o/second"]);
+	assert.ok(seen.length > 0 && seen.every((s) => s.auth === "Bearer inst-o/second"));
+	assert.ok(seen.some((s) => s.url.includes("/repos/o/second/actions/")));
+
+	// Dispatches go to the resolved repository, with CONSOLE_USER as the actor.
+	await handleApi(req("/api/tasks/9/approve?repo=o/second", "POST"), hosted, fetchImpl, auth);
+	assert.ok(gh.calls.some((c) => c.path === "/repos/o/second/dispatches" && c.body.client_payload.actor === "James"));
+});
+
+test("/api returns 404 for an unlinked repo without calling GitHub", async () => {
+	const gh = fakeGitHub({ states });
+	const auth = async () => assert.fail("no token for an unlinked repo");
+	const r = await handleApi(req("/api/tasks?repo=evil/repo"), { DB: fakeDb(["o/r"]) }, gh.fetchImpl, auth);
+	assert.equal(r.status, 404);
+	assert.equal(gh.calls.length, 0);
+});
+
+test("/api uses GITHUB_REPO when set and 404s when nothing is linked", async () => {
+	const gh = fakeGitHub({ states });
+	const dev = await handleApi(req("/api/tasks"), { ...env, DB: fakeDb(["o/other"]) }, gh.fetchImpl);
+	assert.equal(dev.status, 200);
+	assert.ok(gh.calls.every((c) => !c.path.includes("o/other")));
+	const none = { DB: fakeDb([]) };
+	assert.equal((await handleApi(req("/api/tasks"), none, gh.fetchImpl)).status, 404);
+	const me = await handleApi(req("/api/me"), none, gh.fetchImpl);
+	assert.deepEqual(await me.json(), { user: null, repo: null });
+});
+
+test("a failed installation token is a 502 that names the repo, not the secret", async () => {
+	const auth = async () => {
+		throw new Error("the GitHub App is not installed on o/r");
+	};
+	const r = await handleApi(req("/api/tasks"), { ...env, GITHUB_TOKEN: undefined }, fakeGitHub().fetchImpl, auth);
+	assert.equal(r.status, 502);
+	assert.match((await r.json()).error, /o\/r/);
 });

@@ -2,8 +2,10 @@
 // console-* repository_dispatch events. The GitHub token stays in the Worker.
 //
 // Local only for now: requests must come from localhost, and CONSOLE_USER says
-// who acts. Hosting and Cloudflare Access come later.
+// who acts. Hosting and Cloudflare Access come later. Each request names one
+// repository (`?repo=owner/name`, checked against `links`); see resolveRepo.
 import { parse as parseYaml } from "../../runner/yaml.mjs";
+import { githubAuth } from "./config.js";
 import { readState, runEntries } from "../../runner/state.mjs";
 
 const WORKFLOW = "factory.yml";
@@ -12,6 +14,7 @@ const RUN_NAME = /^factory #(\d+|-) (.+)$/;
 const MAX_TEXT = 10_000;
 const TASK_TTL_MS = 8_000;
 const FILE_TTL_MS = 60_000;
+const TOKEN_TTL_MS = 30 * 60_000; // installation tokens last an hour
 
 export class ApiError extends Error {
 	constructor(status, message) {
@@ -115,12 +118,12 @@ export function parseAutomation(id, text) {
 
 // ---------- GitHub I/O ----------
 
-function client(env, fetchImpl) {
+function client(token, fetchImpl) {
 	const call = async (path, { method = "GET", body, accept } = {}) => {
 		const r = await fetchImpl(`https://api.github.com${path}`, {
 			method,
 			headers: {
-				Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+				Authorization: `Bearer ${token}`,
 				Accept: accept ?? "application/vnd.github+json",
 				"Content-Type": "application/json",
 				"User-Agent": "feanor-console",
@@ -153,14 +156,51 @@ async function cached(key, ttl, load, now = Date.now()) {
 	cache.set(key, { at: now, value });
 	return value;
 }
-export const clearCache = () => cache.clear();
+export const clearCache = () => {
+	cache.clear();
+	tokens.clear();
+};
+
+const tokens = new Map();
+/** A token for `repo`, reused for a while so the console doesn't mint one per request. */
+async function tokenFor(env, repo, auth) {
+	const hit = tokens.get(repo);
+	if (hit && Date.now() - hit.at < TOKEN_TTL_MS) return hit.token;
+	const { token } = await auth(env, repo);
+	if (!token) throw new ApiError(500, "No GitHub credentials for the Worker (GITHUB_TOKEN or the GitHub App).");
+	tokens.set(repo, { at: Date.now(), token });
+	return token;
+}
+
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+
+/**
+ * The repository this request is about. `?repo=owner/name` must be linked
+ * (404 otherwise). With none: GITHUB_REPO if set (local dev), else the first
+ * linked repository, meaning the lowest `links` rowid.
+ */
+export async function resolveRepo(env, requested) {
+	if (requested) {
+		const want = requested.toLowerCase();
+		if (REPO.test(requested)) {
+			if (env.GITHUB_REPO?.toLowerCase() === want) return env.GITHUB_REPO;
+			const row = await env.DB?.prepare("SELECT repo FROM links WHERE lower(repo) = ? LIMIT 1").bind(want).first();
+			if (row) return row.repo;
+		}
+		throw new ApiError(404, `${requested} is not a linked repository.`);
+	}
+	if (env.GITHUB_REPO) return env.GITHUB_REPO;
+	const row = await env.DB?.prepare("SELECT repo FROM links ORDER BY rowid LIMIT 1").first();
+	if (!row) throw new ApiError(404, "No repository is linked yet. Link one in /setup.");
+	return row.repo;
+}
 
 const TASKS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
 issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url updatedAt
 comments(first:30){nodes{databaseId body}}}}}}`;
 
-async function listRuns(gh, env) {
-	const d = await gh.json(`/repos/${env.GITHUB_REPO}/actions/workflows/${WORKFLOW}/runs?per_page=50`);
+async function listRuns(gh, repo) {
+	const d = await gh.json(`/repos/${repo}/actions/workflows/${WORKFLOW}/runs?per_page=50`);
 	return d.workflow_runs ?? [];
 }
 
@@ -180,10 +220,9 @@ export async function cancelRuns(gh, repo, issue) {
 
 /** Cancels runs with a bare token, for the hosted relay. */
 export const cancelRunsWith = (token, repo, issue, fetchImpl = fetch) =>
-	cancelRuns(client({ GITHUB_TOKEN: token }, fetchImpl), repo, issue);
+	cancelRuns(client(token, fetchImpl), repo, issue);
 
-async function loadBlueprint(gh, env) {
-	const repo = env.GITHUB_REPO;
+async function loadBlueprint(gh, repo) {
 	const file = (p) => gh.text(`/repos/${repo}/contents/.factory/${p}`);
 	const factory = parseYaml(await file("factory.yaml"));
 	const bp = factory.blueprint ?? {};
@@ -219,24 +258,24 @@ async function loadBlueprint(gh, env) {
 	return { name: factory.name, start: bp.start?.to, defaultWorker: bp.worker, stages, workers };
 }
 
-async function loadAutomations(gh, env) {
-	const dir = await gh.json(`/repos/${env.GITHUB_REPO}/contents/.factory/automations`);
+async function loadAutomations(gh, repo) {
+	const dir = await gh.json(`/repos/${repo}/contents/.factory/automations`);
 	return Promise.all(
 		dir.filter((d) => d.type === "dir").map(async (d) =>
 			parseAutomation(
 				d.name,
-				await gh.text(`/repos/${env.GITHUB_REPO}/contents/.factory/automations/${d.name}/automation.md`),
+				await gh.text(`/repos/${repo}/contents/.factory/automations/${d.name}/automation.md`),
 			),
 		),
 	);
 }
 
-async function loadTasks(gh, env) {
-	const [owner, name] = env.GITHUB_REPO.split("/");
+async function loadTasks(gh, repo) {
+	const [owner, name] = repo.split("/");
 	const [data, runs, blueprint] = await Promise.all([
 		gh.json("/graphql", { method: "POST", body: { query: TASKS_QUERY, variables: { owner, name } } }),
-		listRuns(gh, env),
-		cached("blueprint", FILE_TTL_MS, () => loadBlueprint(gh, env)),
+		listRuns(gh, repo),
+		cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)),
 	]);
 	if (data.errors) throw new ApiError(502, `GitHub: ${data.errors[0]?.message ?? "GraphQL error"}`);
 	const active = new Set(
@@ -257,10 +296,10 @@ async function loadTasks(gh, env) {
 	return tasks;
 }
 
-const tasksOf = (gh, env) => cached("tasks", TASK_TTL_MS, () => loadTasks(gh, env));
+const tasksOf = (gh, repo) => cached(`${repo}:tasks`, TASK_TTL_MS, () => loadTasks(gh, repo));
 
-async function listRunViews(gh, env) {
-	const [runs, tasks] = await Promise.all([listRuns(gh, env), tasksOf(gh, env)]);
+async function listRunViews(gh, repo) {
+	const [runs, tasks] = await Promise.all([listRuns(gh, repo), tasksOf(gh, repo)]);
 	const stages = new Map();
 	for (const t of tasks)
 		for (const r of t.runs) {
@@ -293,10 +332,10 @@ const ACTIONS = {
 	stop: "console-stop",
 };
 
-async function act(gh, env, issue, action, body) {
+async function act(gh, env, repo, issue, action, body) {
 	if (!env.CONSOLE_USER)
 		throw new ApiError(403, "CONSOLE_USER is not set, so the console can't act. Set it in .dev.vars.");
-	const task = (await tasksOf(gh, env)).find((t) => t.issue === issue);
+	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
 	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
 	const text = typeof body?.text === "string" ? body.text.trim() : "";
 	if (action === "reply") {
@@ -312,7 +351,7 @@ async function act(gh, env, issue, action, body) {
 	if (action === "stop" && task.status !== "running")
 		throw new ApiError(409, `#${issue} is not running.`);
 
-	await gh.send(`/repos/${env.GITHUB_REPO}/dispatches`, {
+	await gh.send(`/repos/${repo}/dispatches`, {
 		method: "POST",
 		body: {
 			event_type: ACTIONS[action],
@@ -320,8 +359,8 @@ async function act(gh, env, issue, action, body) {
 		},
 	});
 	// Halt spend now; the console-stop run marks the state so nothing restarts.
-	const cancelled = action === "stop" ? await cancelRuns(gh, env.GITHUB_REPO, issue) : 0;
-	cache.delete("tasks");
+	const cancelled = action === "stop" ? await cancelRuns(gh, repo, issue) : 0;
+	cache.delete(`${repo}:tasks`);
 	return { ok: true, cancelled };
 }
 
@@ -333,27 +372,43 @@ const json = (data, status = 200) =>
 		headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
 	});
 
-export async function handleApi(request, env, fetchImpl = fetch) {
+export async function handleApi(request, env, fetchImpl = fetch, auth = githubAuth) {
 	try {
 		if (!isLocal(request)) throw new ApiError(403, "The console only answers on localhost.");
-		if (!env.GITHUB_TOKEN) throw new ApiError(500, "GITHUB_TOKEN is not set for the Worker.");
-		const gh = client(env, fetchImpl);
-		const { pathname } = new URL(request.url);
+		const { pathname, searchParams } = new URL(request.url);
+		const requested = searchParams.get("repo");
+		let repo;
+		try {
+			repo = await resolveRepo(env, requested);
+		} catch (e) {
+			// /me still answers before any repository is linked.
+			if (!(e instanceof ApiError) || requested || !pathname.endsWith("/me")) throw e;
+			return json({ user: env.CONSOLE_USER ?? null, repo: null });
+		}
+		let token;
+		try {
+			token = await tokenFor(env, repo, auth);
+		} catch (e) {
+			if (e instanceof ApiError) throw e;
+			console.log(`api auth error: ${e.message}`);
+			throw new ApiError(502, `No GitHub access to ${repo}. Is the GitHub App installed on it?`);
+		}
+		const gh = client(token, fetchImpl);
 		const parts = pathname.split("/").filter(Boolean).slice(1); // drop "api"
 
 		if (request.method === "GET") {
-			if (parts[0] === "me") return json({ user: env.CONSOLE_USER ?? null, repo: env.GITHUB_REPO });
-			if (parts[0] === "tasks" && parts.length === 1) return json({ tasks: await tasksOf(gh, env) });
+			if (parts[0] === "me") return json({ user: env.CONSOLE_USER ?? null, repo });
+			if (parts[0] === "tasks" && parts.length === 1) return json({ tasks: await tasksOf(gh, repo) });
 			if (parts[0] === "tasks" && parts.length === 2) {
-				const t = (await tasksOf(gh, env)).find((t) => String(t.issue) === parts[1]);
+				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === parts[1]);
 				if (!t) throw new ApiError(404, "No such task.");
 				return json(t);
 			}
-			if (parts[0] === "runs") return json({ runs: await listRunViews(gh, env) });
+			if (parts[0] === "runs") return json({ runs: await listRunViews(gh, repo) });
 			if (parts[0] === "blueprint")
-				return json(await cached("blueprint", FILE_TTL_MS, () => loadBlueprint(gh, env)));
+				return json(await cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)));
 			if (parts[0] === "automations")
-				return json({ automations: await cached("automations", FILE_TTL_MS, () => loadAutomations(gh, env)) });
+				return json({ automations: await cached(`${repo}:automations`, FILE_TTL_MS, () => loadAutomations(gh, repo)) });
 		}
 
 		if (request.method === "POST" && parts[0] === "tasks" && parts.length === 3 && ACTIONS[parts[2]]) {
@@ -363,7 +418,7 @@ export async function handleApi(request, env, fetchImpl = fetch) {
 			try {
 				body = await request.json();
 			} catch {}
-			return json(await act(gh, env, issue, parts[2], body));
+			return json(await act(gh, env, repo, issue, parts[2], body));
 		}
 		throw new ApiError(404, "Not found.");
 	} catch (e) {
