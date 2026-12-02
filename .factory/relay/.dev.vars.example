@@ -1,3 +1,7 @@
 # Copy to .dev.vars for `wrangler dev` (the console's local API). Never commit .dev.vars.
+# GITHUB_TOKEN is only used outside hosted mode, which is being removed (specs/retire-single-mode.md)
 GITHUB_TOKEN=ghp_xxx   # repo + actions + issues scope; stays in the Worker, never reaches the browser
 CONSOLE_USER=James      # who the console's replies, approvals, retries and stops are attributed to
+# Real data needs hosted mode: a local D1 with links, and the GitHub App's secrets (see wrangler.jsonc).
+# FEANOR_MODE=hosted
+# GITHUB_REPO=owner/name   # optional: default repository for the console; else the first linked one
