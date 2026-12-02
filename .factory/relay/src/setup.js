@@ -176,7 +176,11 @@ async function template(env, s, form) {
 export async function openTemplatePr(env, repo) {
 	const tpl = env.TEMPLATE_REPO || "Jopgood/feanor";
 	const ref = env.TEMPLATE_REF || "main";
-	const read = { ...GH, ...(env.TEMPLATE_TOKEN ? { Authorization: `Bearer ${env.TEMPLATE_TOKEN}` } : {}) };
+	// Signed-in reads: GitHub allows 60 anonymous API calls an hour per IP, and
+	// Workers share IPs, while one template takes ~25 calls. Use TEMPLATE_TOKEN,
+	// else the App's token when it's installed on the template repo.
+	const readToken = env.TEMPLATE_TOKEN || (await githubAuth(env, tpl).then((a) => a.token, () => null));
+	const read = { ...GH, ...(readToken ? { Authorization: `Bearer ${readToken}` } : {}) };
 	const get = async (u, h) => {
 		const r = await fetch(u, { headers: h });
 		if (!r.ok) throw new Error(`${u}: ${r.status}`);

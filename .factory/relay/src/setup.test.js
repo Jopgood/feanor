@@ -114,7 +114,10 @@ test("the GitHub install callback needs GitHub to confirm the installation", asy
 test("the template pull request writes only .factory/ and the workflow", async (t) => {
 	const e = await ready(t);
 	e.DB.raw.exec("INSERT INTO links VALUES ('org1','t1','','o/r')");
+	// The App is also installed on the template repo, so reads are signed in.
+	e.DB.raw.exec("INSERT INTO installations VALUES (5, 'jopgood/feanor')");
 	const calls = [];
+	const auth = [];
 	const files = {
 		".factory/factory.yaml": "name: F\nrepositories:\n  - owner: Jopgood\n    name: feanor\nagentDefaults:\n  model: sonnet\n",
 		".factory/stages/spec.md": "spec",
@@ -129,7 +132,9 @@ test("the template pull request writes only .factory/ and the workflow", async (
 	t.mock.method(globalThis, "fetch", async (url, init = {}) => {
 		const u = String(url);
 		calls.push([init.method ?? "GET", u, init.body && JSON.parse(init.body)]);
+		if (u.includes("/repos/Jopgood/feanor/")) auth.push(init.headers?.Authorization);
 		if (u.startsWith("https://api.linear.app")) return Response.json(TEAMS);
+		if (u.includes("/app/installations/5/")) return Response.json({ token: "ghs_template" });
 		if (u.includes("/app/installations/")) return Response.json({ token: "ghs" });
 		if (u.includes("/repos/Jopgood/feanor/git/trees/"))
 			return Response.json({ tree: Object.keys(files).map((path) => ({ path, type: "blob", mode: "100644", sha: sha(path) })) });
@@ -152,6 +157,7 @@ test("the template pull request writes only .factory/ and the workflow", async (
 	assert.match(tree.tree[0].content, /- owner: o\n {4}name: r\n/);
 	const pr = calls.find(([, u]) => u.endsWith("/pulls"))[2];
 	assert.equal(pr.base, "main");
+	assert.ok(auth.length > 1 && auth.every((a) => a === "Bearer ghs_template"));
 	// Everything written goes to o/r, never anywhere else.
 	assert.ok(calls.filter(([m]) => m === "POST").every(([, u]) => /\/app\/installations\/|\/repos\/o\/r\//.test(u)));
 });
