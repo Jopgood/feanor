@@ -156,6 +156,34 @@ test("a prompted reply is forwarded with its text", async (t) => {
 	assert.equal(dispatches(calls)[0].body.client_payload.action, "prompted");
 });
 
+test("Stop cancels the issue's runs, sends console-stop and starts nothing", async (t) => {
+	const { env, calls } = await setup(t);
+	await post(env, event(), { delivery: "c1" }); // creates the session row (tracking issue 7)
+	calls.length = 0;
+	const real = globalThis.fetch;
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		if (String(url).includes("/actions/workflows/")) {
+			calls.push({ url: String(url) });
+			return Response.json({ workflow_runs: [
+				{ id: 60, status: "in_progress", name: "factory #7 linear-agent" },
+				{ id: 61, status: "in_progress", name: "factory #7 console-stop" },
+				{ id: 62, status: "in_progress", name: "factory #9 linear-agent" },
+				{ id: 63, status: "completed", name: "factory #7 linear-agent" },
+			] });
+		}
+		return real(url, init);
+	});
+	const p = event({ action: "prompted", agentActivity: { id: "a1", signal: "stop", content: { type: "prompt", body: "stop" }, user: { id: "user1", name: "Ann" } } });
+	assert.equal(await (await post(env, p, { delivery: "s1" })).text(), "stopped");
+	const sent = dispatches(calls);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].body.event_type, "console-stop");
+	assert.equal(sent[0].body.client_payload.issue, 7);
+	assert.deepEqual(calls.filter((c) => c.url.endsWith("/cancel")).map((c) => new URL(c.url).pathname), ["/repos/o/r/actions/runs/60/cancel"]);
+	assert.match(activities(calls).at(-1).body, /^Stopped/);
+	assert.ok(!activities(calls).some((a) => a.body === "Got your reply."));
+});
+
 test("guests and Feanor's own activities are ignored", async (t) => {
 	const { env, calls } = await setup(t);
 	const guest = await post(env, event({}, { creator: { id: "g", guest: true } }), { delivery: "g1" });
