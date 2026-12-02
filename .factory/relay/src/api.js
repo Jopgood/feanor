@@ -164,6 +164,24 @@ async function listRuns(gh, env) {
 	return d.workflow_runs ?? [];
 }
 
+/** Cancels the factory's active runs for `issue` in `repo`, except console-stop runs; returns how many. */
+export async function cancelRuns(gh, repo, issue) {
+	const d = await gh.json(`/repos/${repo}/actions/workflows/${WORKFLOW}/runs?per_page=50`);
+	let cancelled = 0;
+	for (const run of d.workflow_runs ?? []) {
+		const n = parseRunName(run.name);
+		if (ACTIVE.has(run.status) && n?.issue === issue && n.event !== "console-stop") {
+			await gh.send(`/repos/${repo}/actions/runs/${run.id}/cancel`, { method: "POST" });
+			cancelled++;
+		}
+	}
+	return cancelled;
+}
+
+/** Cancels runs with a bare token, for the hosted relay. */
+export const cancelRunsWith = (token, repo, issue, fetchImpl = fetch) =>
+	cancelRuns(client({ GITHUB_TOKEN: token }, fetchImpl), repo, issue);
+
 async function loadBlueprint(gh, env) {
 	const repo = env.GITHUB_REPO;
 	const file = (p) => gh.text(`/repos/${repo}/contents/.factory/${p}`);
@@ -301,17 +319,8 @@ async function act(gh, env, issue, action, body) {
 			client_payload: { issue, actor: env.CONSOLE_USER, ...(action === "reply" ? { text } : {}) },
 		},
 	});
-	let cancelled = 0;
-	if (action === "stop") {
-		// Halt spend now; the console-stop run marks the state so nothing restarts.
-		for (const run of await listRuns(gh, env)) {
-			const n = parseRunName(run.name);
-			if (ACTIVE.has(run.status) && n?.issue === issue && n.event !== "console-stop") {
-				await gh.send(`/repos/${env.GITHUB_REPO}/actions/runs/${run.id}/cancel`, { method: "POST" });
-				cancelled++;
-			}
-		}
-	}
+	// Halt spend now; the console-stop run marks the state so nothing restarts.
+	const cancelled = action === "stop" ? await cancelRuns(gh, env.GITHUB_REPO, issue) : 0;
 	cache.delete("tasks");
 	return { ok: true, cancelled };
 }

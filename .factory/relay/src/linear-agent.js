@@ -9,6 +9,7 @@ import { activityFor } from "../../runner/activity.mjs";
 import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.js";
 import { sendDispatch } from "./dispatch.js";
 import { linearWants, verifyLinear } from "./index.js";
+import { cancelRunsWith } from "./api.js";
 import { readSession, sessionCookie } from "./setup.js";
 
 const SCOPES = "read,write,app:assignable,app:mentionable";
@@ -141,6 +142,30 @@ async function remember(env, issue, repo, number, session) {
 	).bind(issue, repo.toLowerCase(), number, session).run();
 }
 
+/** Stop: halts the issue's task and its runs, starts no stage, and tells the session. */
+async function stopSession(env, cfg, s, actor) {
+	let body = "Stopped. Reply or mention Feanor to start again.";
+	try {
+		const known = await env.DB.prepare("SELECT repo, tracking_issue FROM sessions WHERE linear_issue_id = ?")
+			.bind(s.issue.id).first();
+		if (known) {
+			// console-stop marks the task stopped; cancelling the runs halts spend now.
+			const r = await sendDispatch(env, "console-stop", {
+				issue: known.tracking_issue,
+				actor: actor?.name ?? "a Linear member",
+			}, known.repo);
+			if (!r.ok) throw new Error(`dispatch ${r.status}`);
+			const { token } = await githubAuth(env, known.repo);
+			await cancelRunsWith(token, known.repo, known.tracking_issue);
+		}
+	} catch (e) {
+		console.log(`stop session ${s.id}: ${e.message}`);
+		body = "Feanor could not confirm the stop. Check the relay's logs, or stop the run in the console.";
+	}
+	await postActivity(cfg.appToken, s.id, { type: "response", body }).catch(() => {});
+	return text("stopped");
+}
+
 export async function handleAgent(request, env, body) {
 	const secret = env.LINEAR_AGENT_WEBHOOK_SECRET || env.LINEAR_WEBHOOK_SECRET;
 	if (!verifyLinear(secret, request.headers.get("linear-signature"), body))
@@ -175,6 +200,9 @@ export async function handleAgent(request, env, body) {
 	if (actor?.guest) return text("ignored: guest");
 	if (actorId && actorId === (cfg.appUserId ?? p.appUserId)) return text("ignored: own");
 	if (p.action !== "created" && p.action !== "prompted") return text("ignored");
+
+	// Linear's Stop button arrives as a prompted event carrying a stop signal.
+	if (p.action === "prompted" && activity?.signal === "stop") return stopSession(env, cfg, s, actor);
 
 	// Linear shows an agent as unresponsive after ~10 s: answer first.
 	await postActivity(cfg.appToken, s.id, {
