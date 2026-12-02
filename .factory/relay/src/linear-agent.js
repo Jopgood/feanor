@@ -96,12 +96,22 @@ async function firstDelivery(env, id) {
 
 const GITHUB_URL = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/;
 
-/** The tracking issue for a Linear issue: from D1, then its attachments, else a new one. */
-async function trackingIssue(env, cfg, issue) {
-	const row = await env.DB.prepare("SELECT tracking_issue FROM sessions WHERE linear_issue_id = ?")
-		.bind(issue.id).first();
-	if (row?.tracking_issue) return row.tracking_issue;
-	const { repo, token } = await githubAuth(env);
+/**
+ * The repository a Linear issue's work goes to: the link for its team and
+ * project, else the link for its whole team. Null when neither is linked.
+ */
+export async function repoFor(env, cfg, org, issueId) {
+	const { issue } = await gql(cfg.appToken, "query($id:String!){issue(id:$id){team{id} project{id}}}", { id: issueId });
+	const row = await env.DB.prepare(
+		`SELECT repo FROM links WHERE linear_org_id = ? AND linear_team_id = ? AND linear_project_id IN (?, '')
+		 ORDER BY linear_project_id DESC LIMIT 1`,
+	).bind(org, issue.team.id, issue.project?.id ?? "").first();
+	return row?.repo ?? null;
+}
+
+/** The tracking issue for a Linear issue in `repo`: from its attachments, else a new one. */
+async function trackingIssue(env, cfg, issue, repo) {
+	const { token } = await githubAuth(env, repo);
 	const { issue: l } = await gql(cfg.appToken, "query($id:String!){issue(id:$id){attachments{nodes{url}}}}", { id: issue.id });
 	for (const a of l.attachments.nodes) {
 		const m = GITHUB_URL.exec(a.url);
@@ -173,8 +183,18 @@ export async function handleAgent(request, env, body) {
 	}).catch((e) => console.log(`first activity: ${e.message}`));
 
 	try {
-		const number = await trackingIssue(env, cfg, s.issue);
-		const { repo } = await githubAuth(env);
+		// A task stays in the repository it started in, even if its links change later.
+		const known = await env.DB.prepare("SELECT repo, tracking_issue FROM sessions WHERE linear_issue_id = ?")
+			.bind(s.issue.id).first();
+		const repo = known?.repo ?? (await repoFor(env, cfg, p.organizationId, s.issue.id));
+		if (!repo) {
+			await postActivity(cfg.appToken, s.id, {
+				type: "response",
+				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it on ${new URL(request.url).origin}/setup, then mention Feanor again.`,
+			}).catch(() => {});
+			return text("not linked");
+		}
+		const number = known?.tracking_issue ?? (await trackingIssue(env, cfg, s.issue, repo));
 		await remember(env, s.issue.id, repo, number, s.id);
 		const reply =
 			p.action === "prompted" ? (activity?.content?.body ?? activity?.body ?? "") : (s.comment?.body ?? "");
@@ -192,7 +212,7 @@ export async function handleAgent(request, env, body) {
 				description: (s.issue.description ?? "").slice(0, 50000),
 				creator: s.creator?.name ?? "unknown",
 			},
-		});
+		}, repo);
 		if (r.ok) return text("dispatched", 202);
 		throw new Error(`dispatch ${r.status}`);
 	} catch (e) {

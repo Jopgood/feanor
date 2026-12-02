@@ -41,15 +41,20 @@ async function setup(t) {
 	const env = baseEnv();
 	env.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok", refresh_token: "r" });
+	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 'team1', '', 'o/r')");
 	const calls = [];
+	// The issue's team and project, as Linear reports them; a test can change them.
+	t.issue = { team: { id: "team1" }, project: null };
 	t.mock.method(globalThis, "fetch", async (url, init) => {
 		const body = init?.body ? JSON.parse(init.body) : undefined;
 		calls.push({ url: String(url), body });
 		if (String(url).endsWith("/graphql")) {
 			const q = body.query;
+			if (q.includes("team{id}")) return Response.json({ data: { issue: t.issue } });
 			if (q.includes("attachments")) return Response.json({ data: { issue: { attachments: { nodes: [{ url: "https://github.com/o/r/issues/7" }] } } } });
 			return Response.json({ data: { agentActivityCreate: { success: true } } });
 		}
+		if (String(url).endsWith("/issues")) return Response.json({ number: 8, html_url: "https://github.com/o/proj/issues/8" }, { status: 201 });
 		if (String(url).includes("/access_tokens")) return Response.json({ token: "ghs_inst" }, { status: 201 });
 		return new Response(null, { status: 204 });
 	});
@@ -111,9 +116,36 @@ test("a created event posts the first activity and dispatches once", async (t) =
 
 test("the session is stored under the lowercase repository name the runner looks up", async (t) => {
 	const { env } = await setup(t);
-	env.GITHUB_REPO = "O/R";
+	env.DB.raw.exec("UPDATE links SET repo = 'O/R'");
 	assert.equal((await post(env, event())).status, 202);
 	assert.equal(env.DB.raw.prepare("select repo from sessions").get().repo, "o/r");
+});
+
+test("a session goes to its team's linked repository, not GITHUB_REPO", async (t) => {
+	const { env, calls } = await setup(t);
+	env.GITHUB_REPO = "other/repo";
+	env.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/proj')");
+	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 'team1', 'proj1', 'o/proj')");
+	// A project link wins over the team's.
+	t.issue = { team: { id: "team1" }, project: { id: "proj1" } };
+	assert.equal((await post(env, event())).status, 202);
+	assert.match(dispatches(calls)[0].url, /repos\/o\/proj\/dispatches/);
+	assert.equal(dispatches(calls)[0].body.client_payload.issue, 8);
+	// Another project in the team falls back to the team's link.
+	t.issue = { team: { id: "team1" }, project: { id: "proj2" } };
+	assert.equal((await post(env, event({}, { id: "sess2", issue: { id: "iss2", identifier: "JOP-2", title: "T", url: "u" } }), { delivery: "d2" })).status, 202);
+	assert.match(dispatches(calls)[1].url, /repos\/o\/r\/dispatches/);
+});
+
+test("an unlinked team gets an answer, and nothing is dispatched or created", async (t) => {
+	const { env, calls } = await setup(t);
+	t.issue = { team: { id: "team2" }, project: null };
+	const r = await post(env, event());
+	assert.equal(await r.text(), "not linked");
+	assert.equal(dispatches(calls).length, 0);
+	assert.ok(!calls.some((c) => c.url.endsWith("/issues")));
+	assert.match(activities(calls).at(-1).body, /isn't linked to a repository.*\/setup/);
+	assert.equal(env.DB.raw.prepare("select count(*) n from sessions").get().n, 0);
 });
 
 test("a prompted reply is forwarded with its text", async (t) => {
