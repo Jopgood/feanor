@@ -80,7 +80,7 @@ jobs:
         with:
           node-version: 22
       - run: |
-          pnpm install --dir .factory/runner --no-lockfile --silent
+          pnpm install --dir .factory/runner --ignore-workspace --no-lockfile --silent
           node .factory/runner/linear-intake.mjs
 
   # Writes `stopped` into the task state; the console cancels the Actions run itself.
@@ -115,7 +115,7 @@ jobs:
         with:
           node-version: 22
       - run: |
-          pnpm install --dir .factory/runner --no-lockfile --silent
+          pnpm install --dir .factory/runner --ignore-workspace --no-lockfile --silent
           node .factory/runner/run-stage.mjs
 
   run:
@@ -173,7 +173,7 @@ jobs:
         run: |
           # The project's own dependencies, so workers can build and test.
           if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; fi
-          pnpm install --dir .factory/runner --no-lockfile --silent
+          pnpm install --dir .factory/runner --ignore-workspace --no-lockfile --silent
           npm install -g @anthropic-ai/claude-code
           # GitHub credits commits by email. This is the Actions bot's own
           # address; feanor@users.noreply.github.com would credit a real
