@@ -37,3 +37,12 @@ test("the factory workflow takes pnpm's version from one package.json, never a p
 	// A pinned version conflicts with a repository whose package.json names its own pnpm.
 	for (const s of setups) assert.deepEqual(s.with, { package_json_file: ".factory/runner/package.json" });
 });
+
+test("the factory workflow installs the runner outside any pnpm workspace", () => {
+	const wf = readFileSync(join(root, ".github/workflows/factory.yml"), "utf8");
+	// In a repository with pnpm-workspace.yaml, pnpm 11 installs nothing for a
+	// folder that isn't one of the workspace's packages, so yaml goes missing.
+	const installs = wf.match(/pnpm install --dir \.factory\/runner[^\n]*/g) ?? [];
+	assert.ok(installs.length > 0);
+	for (const line of installs) assert.match(line, /--ignore-workspace/);
+});
