@@ -29,7 +29,6 @@ function appEnv() {
 const SECRET = "whsec";
 const sign = (body) => createHmac("sha256", SECRET).update(body).digest("hex");
 const baseEnv = () => ({
-	FEANOR_MODE: "hosted",
 	DB: d1(),
 	TOKEN_ENCRYPTION_KEY: "k",
 	LINEAR_AGENT_WEBHOOK_SECRET: SECRET,
@@ -207,19 +206,17 @@ test("a failed dispatch posts an error activity and lets the retry through", asy
 	assert.equal(env.DB.raw.prepare("select count(*) n from events").get().n, 0);
 });
 
-test("unknown workspaces are ignored; single mode has no /linear-agent", async (t) => {
+test("unknown workspaces are ignored", async (t) => {
 	const { env } = await setup(t);
 	assert.equal((await post(env, event({ organizationId: "other" }))).status, 202);
-	const single = { ...env, FEANOR_MODE: "single" };
-	assert.equal((await post(single, event())).status, 404);
 });
 
-test("comments that mention the app are left to the session; label events poke the poller", async (t) => {
+test("comment and issue events no longer dispatch anything", async (t) => {
 	const { env, calls } = await setup(t);
 	await post(env, { type: "Comment", action: "create", organizationId: "org1", webhookTimestamp: Date.now(), data: { body: "@feanor hi" } }, { delivery: "c1" });
 	assert.equal(dispatches(calls).length, 0);
 	await post(env, { type: "Issue", action: "update", organizationId: "org1", webhookTimestamp: Date.now(), data: { labels: [{ name: "factory" }] } }, { delivery: "i1" });
-	assert.equal(dispatches(calls)[0].body.event_type, "linear-poll");
+	assert.equal(dispatches(calls).length, 0);
 });
 
 test("tokens are stored encrypted", async (t) => {

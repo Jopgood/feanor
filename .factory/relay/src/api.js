@@ -167,7 +167,7 @@ async function tokenFor(env, repo, auth) {
 	const hit = tokens.get(repo);
 	if (hit && Date.now() - hit.at < TOKEN_TTL_MS) return hit.token;
 	const { token } = await auth(env, repo);
-	if (!token) throw new ApiError(500, "No GitHub credentials for the Worker (GITHUB_TOKEN or the GitHub App).");
+	if (!token) throw new ApiError(500, "No GitHub credentials for the Worker (the GitHub App).");
 	tokens.set(repo, { at: Date.now(), token });
 	return token;
 }

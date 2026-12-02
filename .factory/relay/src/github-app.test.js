@@ -21,7 +21,6 @@ function d1() {
 
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = () => ({
-	FEANOR_MODE: "hosted",
 	DB: d1(),
 	GITHUB_REPO: "o/r",
 	GITHUB_WEBHOOK_SECRET: "hook",
@@ -78,7 +77,7 @@ test("hosted dispatch uses an installation token, not a personal one", async (t)
 		calls.push({ url: String(url), auth: init.headers.Authorization, body: JSON.parse(init.body) });
 		return String(url).includes("/access_tokens") ? Response.json({ token: "ghs_inst" }, { status: 201 }) : new Response(null, { status: 204 });
 	});
-	assert.equal((await sendDispatch(e, "linear-poll")).status, 204);
+	assert.equal((await sendDispatch(e, "console-stop")).status, 204);
 	assert.equal(calls[0].url, "https://api.github.com/app/installations/9/access_tokens");
 	assert.match(calls[0].auth, /^Bearer ey/);
 	assert.deepEqual(calls[0].body, { repositories: ["r"] });
@@ -90,10 +89,4 @@ test("hosted dispatch uses an installation token, not a personal one", async (t)
 
 test("hosted githubAuth fails when the App is not installed on the repo", async () => {
 	await assert.rejects(githubAuth(env(), "o/none"), /not installed/);
-});
-
-test("single mode ignores /github and keeps the personal token", async () => {
-	const res = await post({ GITHUB_WEBHOOK_SECRET: "hook" }, "installation", {});
-	assert.equal(res.status, 404);
-	assert.deepEqual(await githubAuth({ GITHUB_REPO: "o/r", GITHUB_TOKEN: "t" }), { repo: "o/r", token: "t" });
 });

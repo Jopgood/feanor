@@ -11,20 +11,11 @@ on:
   repository_dispatch:
     types:
       - error-monitor
-      - linear-issue
-      - linear-comment
       - linear-agent
-      - linear-poll
       - console-reply
       - console-approve
       - console-retry
       - console-stop
-  # Linear intake: the relay (.factory/relay) sends linear-poll on each Linear
-  # webhook; the cron is a backstop for dropped webhooks. Off :00 and :30,
-  # where GitHub delays or drops scheduled runs under load.
-  schedule:
-    - cron: "7,37 * * * *"
-  workflow_dispatch:
 
 # Shows in the console's Runs table; the stage is only known to the runner.
 run-name: factory #${{ github.event.issue.number || github.event.client_payload.issue || '-' }} ${{ github.event.action || github.event_name }}
@@ -45,44 +36,6 @@ permissions:
   pull-requests: write
 
 jobs:
-  linear-intake:
-    if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'repository_dispatch' && github.event.action == 'linear-poll')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    concurrency: factory-linear-intake
-    env:
-      GH_TOKEN: ${{ github.token }}
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .factory
-      # Use the repository's own pnpm when its package.json names one, so
-      # pnpm/action-setup never sees two versions. Otherwise the runner's.
-      - name: Choose pnpm
-        run: |
-          node -e '
-            const fs = require("fs");
-            let pm;
-            try { pm = JSON.parse(fs.readFileSync("package.json", "utf8")).packageManager; } catch {}
-            if (!pm?.startsWith("pnpm@")) process.exit(0);
-            const f = ".factory/runner/package.json";
-            const j = JSON.parse(fs.readFileSync(f, "utf8"));
-            j.packageManager = pm;
-            fs.writeFileSync(f, JSON.stringify(j, null, "\t") + "\n");
-          '
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: .factory/runner/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: |
-          pnpm install --dir .factory/runner --ignore-workspace --no-lockfile --silent
-          node .factory/runner/linear-intake.mjs
-
   # Writes `stopped` into the task state; the console cancels the Actions run itself.
   stop:
     if: github.event_name == 'repository_dispatch' && github.event.action == 'console-stop'
@@ -126,7 +79,7 @@ jobs:
         github.event.comment.user.type != 'Bot' &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
       (github.event_name == 'repository_dispatch' &&
-        github.event.action != 'linear-poll' && github.event.action != 'console-stop')
+        github.event.action != 'console-stop')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -136,10 +89,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-      # Self-hosted agent: posts stage messages to the agent session as activities.
+      # Only for creating a spec's sub-issues; messages and attachments go through the relay.
       LINEAR_APP_TOKEN: ${{ secrets.LINEAR_APP_TOKEN }}
-      # Hosted mode: set this repository variable to the control plane's URL.
+      # The control plane's URL (a repository variable). The runner posts to Linear only through it.
       FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL }}
       FACTORY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:

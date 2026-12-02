@@ -32,7 +32,7 @@ function token(over = {}, key = privateKey) {
 }
 
 async function setup(t) {
-	const env = { FEANOR_MODE: "hosted", DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
+	const env = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear = [];
@@ -85,11 +85,10 @@ test("a valid token posts to the right agent session", async (t) => {
 	assert.deepEqual(linear[2].variables.i, { issueId: "lin-issue", body: "hello", parentId: "c1" });
 });
 
-test("/runner validates the payload and is off in single mode", async (t) => {
+test("/runner validates the payload", async (t) => {
 	const { env } = await setup(t);
 	assert.equal((await post(env, "activity", { issue: 7, type: "bogus", body: "x" }, token())).status, 400);
 	assert.equal((await post(env, "nope", { issue: 7 }, token())).status, 404);
-	assert.equal((await post({ ...env, FEANOR_MODE: "single" }, "activity", { issue: 7, type: "thought", body: "x" }, token())).status, 404);
 });
 
 test("verifyOidc rejects a token that is not yet valid", async (t) => {

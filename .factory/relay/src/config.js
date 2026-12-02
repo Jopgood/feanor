@@ -1,25 +1,11 @@
-// The only place the relay reads credentials. `single` mode (the default) reads
-// env vars exactly as before. `hosted` mode reads D1 and mints GitHub App
-// installation tokens (specs/feanor-app.md).
+// The only place the relay reads credentials: Linear tokens from D1, and GitHub
+// App installation tokens (specs/feanor-app.md).
 import { decrypt, encrypt } from "./crypto.js";
 
 export const AGENT_NAMES = ["feanor", "factory"];
 
-export const mode = (env) => (env.FEANOR_MODE === "hosted" ? "hosted" : "single");
-
-/** Linear agent config for a workspace. */
-export async function agentConfig(env, workspace) {
-	if (mode(env) === "hosted") return hostedAgentConfig(env, workspace);
-	return {
-		name: env.AGENT_NAME || AGENT_NAMES[0],
-		names: AGENT_NAMES,
-		appUserId: env.LINEAR_APP_USER_ID || undefined,
-		appToken: env.LINEAR_APP_TOKEN || undefined,
-		webhookSecret: env.LINEAR_AGENT_WEBHOOK_SECRET || env.LINEAR_WEBHOOK_SECRET,
-	};
-}
-
-async function hostedAgentConfig(env, org) {
+/** Linear agent config for a workspace, or null when it hasn't installed the app. */
+export async function agentConfig(env, org) {
 	const row = await env.DB.prepare("SELECT * FROM workspaces WHERE linear_org_id = ?").bind(org).first();
 	if (!row) return null;
 	let token = await decrypt(env.TOKEN_ENCRYPTION_KEY, row.app_token_enc);
@@ -34,7 +20,7 @@ async function hostedAgentConfig(env, org) {
 		names: AGENT_NAMES,
 		appUserId: row.app_user_id || undefined,
 		appToken: token,
-		webhookSecret: env.LINEAR_AGENT_WEBHOOK_SECRET || env.LINEAR_WEBHOOK_SECRET,
+		webhookSecret: env.LINEAR_AGENT_WEBHOOK_SECRET,
 	};
 }
 
@@ -72,7 +58,6 @@ export async function saveWorkspace(env, org, appUserId, t) {
 
 /** The repo to dispatch to and a token for it. */
 export async function githubAuth(env, repo = env.GITHUB_REPO) {
-	if (mode(env) !== "hosted") return { repo, token: env.GITHUB_TOKEN };
 	return { repo, token: await installationToken(env, repo) };
 }
 

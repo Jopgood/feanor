@@ -4,18 +4,15 @@
 	"compatibility_date": "2026-11-01",
 	"compatibility_flags": ["nodejs_compat"],
 	"vars": { "GITHUB_REPO": "Jopgood/feanor" },
-	"observability": { "enabled": true },
-	// Polls Linear through the factory as a backstop for missed webhooks.
-	"triggers": { "crons": ["*/10 * * * *"] }
-	// Console (local): .dev.vars sets GITHUB_TOKEN and CONSOLE_USER, see .dev.vars.example.
-	// Secrets (wrangler secret put): GITHUB_TOKEN, LINEAR_WEBHOOK_SECRET,
-	// Hosted mode (FEANOR_MODE=hosted, a D1 binding named DB, migrations/): LINEAR_CLIENT_ID,
+	"observability": { "enabled": true }
+	// Console (local): .dev.vars sets CONSOLE_USER, see .dev.vars.example.
+	// Secrets (wrangler secret put), with a D1 binding named DB and migrations/ applied: LINEAR_CLIENT_ID,
 	// LINEAR_CLIENT_SECRET, LINEAR_AGENT_WEBHOOK_SECRET, TOKEN_ENCRYPTION_KEY.
-	// GitHub App (hosted mode, replaces GITHUB_TOKEN): GITHUB_APP_ID, GITHUB_WEBHOOK_SECRET and
+	// GitHub App: GITHUB_APP_ID, GITHUB_WEBHOOK_SECRET and
 	// GITHUB_APP_PRIVATE_KEY, which must be PKCS#8 ("BEGIN PRIVATE KEY"). GitHub downloads PKCS#1:
 	// convert with `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
 	// App webhook URL: <worker>/github, events: Installation, Installation repositories.
-	// Setup page (hosted mode): the GitHub App needs "Request user authorization (OAuth) during
+	// Setup page: the GitHub App needs "Request user authorization (OAuth) during
 	// installation" on, with callback <worker>/install/github and setup URL <worker>/install/github.
 	// Vars/secrets: GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET. The template PR needs
 	// the App to have Contents, Pull requests and Workflows write. TEMPLATE_REPO (default Jopgood/feanor),

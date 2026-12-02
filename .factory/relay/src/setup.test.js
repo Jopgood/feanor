@@ -22,7 +22,6 @@ function d1() {
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = () => ({
-	FEANOR_MODE: "hosted",
 	DB: d1(),
 	TOKEN_ENCRYPTION_KEY: "k",
 	LINEAR_AGENT_WEBHOOK_SECRET: "whsec",
