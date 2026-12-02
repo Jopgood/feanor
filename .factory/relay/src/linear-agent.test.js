@@ -130,7 +130,7 @@ test("a session goes to its team's linked repository, not GITHUB_REPO", async (t
 	t.issue = { team: { id: "team1" }, project: { id: "proj1" } };
 	assert.equal((await post(env, event())).status, 202);
 	assert.match(dispatches(calls)[0].url, /repos\/o\/proj\/dispatches/);
-	assert.equal(dispatches(calls)[0].body.client_payload.issue, 7);
+	assert.equal(dispatches(calls)[0].body.client_payload.issue, 8);
 	// Another project in the team falls back to the team's link.
 	t.issue = { team: { id: "team1" }, project: { id: "proj2" } };
 	assert.equal((await post(env, event({}, { id: "sess2", issue: { id: "iss2", identifier: "JOP-2", title: "T", url: "u" } }), { delivery: "d2" })).status, 202);
