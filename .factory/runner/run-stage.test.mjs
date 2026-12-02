@@ -183,3 +183,41 @@ test("extractResult keeps code fences inside the message", () => {
 	const text = `Done.\n\n\`\`\`json\n${JSON.stringify({ next: "handoff", message }, null, 2)}\n\`\`\``;
 	assert.deepEqual(extractResult(text), { next: "handoff", message });
 });
+
+test("fetchLinearUploads downloads through the relay, and falls back to LINEAR_API_KEY", async () => {
+	const { fetchLinearUploads } = await import("./run-stage.mjs");
+	const { mkdtempSync, readFileSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const url = "https://uploads.linear.app/x/y.png";
+	const state = { linear: "L", request: `see ${url}`, thread: [] };
+	const base = { RUNNER_TEMP: mkdtempSync(join(tmpdir(), "up-")), ACTIONS_ID_TOKEN_REQUEST_URL: "https://tok.example/", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "r" };
+	const calls = [];
+	const fetchFn = async (u, init) => {
+		calls.push({ u: String(u), init });
+		if (String(u).startsWith("https://tok.example")) return Response.json({ value: "jwt" });
+		if (String(u).startsWith("https://r.example/runner/attachment"))
+			return new Response("relay-bytes", { headers: { "content-type": "image/png" } });
+		return new Response("key-bytes", { headers: { "content-type": "image/png" } });
+	};
+	// Relay only, no API key.
+	const env = { ...base, FEANOR_RELAY_URL: "https://r.example" };
+	const files = await fetchLinearUploads(state, { env, fetchFn, dry: false });
+	assert.equal(files.length, 1);
+	assert.equal(readFileSync(files[0].path, "utf8"), "relay-bytes");
+	const rc = calls.find((c) => c.u.startsWith("https://r.example/runner/attachment"));
+	assert.equal(rc.u, `https://r.example/runner/attachment?url=${encodeURIComponent(url)}`);
+	assert.equal(rc.init.headers.Authorization, "Bearer jwt");
+	assert.ok(!calls.some((c) => c.u === url));
+	// Relay refuses, API key set: falls back.
+	calls.length = 0;
+	const refuse = async (u, init) =>
+		String(u).startsWith("https://r.example/runner/attachment") ? new Response("no", { status: 403 }) : fetchFn(u, init);
+	const f2 = await fetchLinearUploads(state, { env: { ...env, LINEAR_API_KEY: "k" }, fetchFn: refuse, dry: false });
+	assert.equal(readFileSync(f2[0].path, "utf8"), "key-bytes");
+	// Relay refuses, no key: a warning, not a throw.
+	const f3 = await fetchLinearUploads(state, { env, fetchFn: refuse, dry: false });
+	assert.deepEqual(f3, []);
+	// Neither: nothing to do.
+	assert.deepEqual(await fetchLinearUploads(state, { env: base, fetchFn, dry: false }), []);
+});

@@ -98,3 +98,59 @@ test("verifyOidc rejects a token that is not yet valid", async (t) => {
 	assert.equal(await verifyOidc(token({ nbf }), ORIGIN), null);
 	assert.equal((await verifyOidc(token(), ORIGIN)).repository, "o/r");
 });
+
+const get = (env, url, tok) =>
+	relay.fetch(
+		new Request(`${ORIGIN}/runner/attachment?url=${encodeURIComponent(url)}`, {
+			headers: tok === undefined ? {} : { authorization: `Bearer ${tok}` },
+		}),
+		env,
+	);
+const UP = "https://uploads.linear.app/a/b.png";
+
+async function attachSetup(t, upstream) {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/r', 'org1', 'team1')");
+	const seen = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		if (String(url).includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		seen.push({ url: String(url), init });
+		return upstream();
+	});
+	return { env, seen };
+}
+
+test("/runner/attachment rejects a missing or invalid OIDC token", async (t) => {
+	const { env, seen } = await attachSetup(t, () => new Response("x"));
+	assert.equal((await get(env, UP)).status, 401);
+	assert.equal((await get(env, UP, "junk")).status, 401);
+	assert.equal((await get(env, UP, token({ aud: "https://other" }))).status, 401);
+	assert.equal(seen.filter((s) => s.url.includes("uploads")).length, 0);
+});
+
+test("/runner/attachment returns 400 for a URL outside uploads.linear.app", async (t) => {
+	const { env, seen } = await attachSetup(t, () => new Response("x"));
+	for (const u of ["https://evil.example/a.png", "http://uploads.linear.app/a", "https://uploads.linear.app.evil.example/a", "https://uploads.linear.app@evil.example/a", "nope", ""])
+		assert.equal((await get(env, u, token())).status, 400, u);
+	assert.equal(seen.filter((s) => !s.url.includes("jwks")).length, 0);
+});
+
+test("/runner/attachment returns 403 when the repository is not linked", async (t) => {
+	const { env } = await attachSetup(t, () => new Response("x"));
+	assert.equal((await get(env, UP, token({ repository: "o/unlinked" }))).status, 403);
+});
+
+test("/runner/attachment returns 413 over 25 MB", async (t) => {
+	const { env } = await attachSetup(t, () => new Response("x", { headers: { "content-length": String(25 * 1024 * 1024 + 1) } }));
+	assert.equal((await get(env, UP, token())).status, 413);
+});
+
+test("/runner/attachment streams the bytes with the upstream content type", async (t) => {
+	const { env, seen } = await attachSetup(t, () => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }));
+	const r = await get(env, UP, token());
+	assert.equal(r.status, 200);
+	assert.equal(r.headers.get("content-type"), "image/png");
+	assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [1, 2, 3]);
+	const up = seen.find((s) => s.url === UP);
+	assert.equal(up.init.headers.Authorization, "Bearer lin_tok");
+});

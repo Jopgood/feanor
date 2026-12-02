@@ -24,7 +24,7 @@ import { createStepIssues, linearActivity, linearComment } from "./linear-intake
 import { activityFor } from "./activity.mjs";
 import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
-import { relayUrl, report } from "./report.mjs";
+import { oidcToken, relayUrl, report } from "./report.mjs";
 
 export { isMention, readState, writeState };
 
@@ -285,18 +285,36 @@ export function resolveTask(event, name, def) {
 
 // ---------- running a stage ----------
 
-// Linear uploads need the API key, so workers can't open them from a link.
-// Download them once per run and tell workers where they are.
-async function fetchLinearUploads(state) {
-	const key = process.env.LINEAR_API_KEY;
-	if (!state.linear || !key || DRY) return [];
+// Linear uploads need credentials, so workers can't open them from a link.
+// Download them once per run and tell workers where they are. With a relay the
+// bytes come through it (it holds the app token); LINEAR_API_KEY is the fallback.
+export async function fetchLinearUploads(state, { env = process.env, fetchFn = fetch, dry = DRY } = {}) {
+	const key = env.LINEAR_API_KEY;
+	const via = relayUrl(env);
+	if (!state.linear || (!key && !via) || dry) return [];
 	const urls = linearUploads(JSON.stringify([state.request, state.thread]));
-	const dir = join(process.env.RUNNER_TEMP ?? tmpdir(), "linear-uploads");
+	const dir = join(env.RUNNER_TEMP ?? tmpdir(), "linear-uploads");
 	const files = [];
+	const download = async (url) => {
+		if (via) {
+			try {
+				const token = await oidcToken(via, env, fetchFn);
+				const r = await fetchFn(`${via}/runner/attachment?url=${encodeURIComponent(url)}`, {
+					headers: { Authorization: `Bearer ${token}` },
+				});
+				if (r.ok) return r;
+				if (!key) throw new Error(`relay HTTP ${r.status}`);
+			} catch (e) {
+				if (!key) throw e;
+			}
+		}
+		const r = await fetchFn(url, { headers: { Authorization: key } });
+		if (!r.ok) throw new Error(`HTTP ${r.status}`);
+		return r;
+	};
 	for (const [i, url] of urls.entries()) {
 		try {
-			const r = await fetch(url, { headers: { Authorization: key } });
-			if (!r.ok) throw new Error(`HTTP ${r.status}`);
+			const r = await download(url);
 			const type = r.headers.get("content-type") ?? "";
 			const ext = type.split(";")[0].split("/")[1]?.replace("jpeg", "jpg");
 			const path = join(dir, `upload-${i + 1}${ext ? `.${ext}` : ""}`);
