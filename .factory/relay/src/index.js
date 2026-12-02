@@ -84,6 +84,8 @@ export default {
 			return handleInstall(request, env);
 		if (mode(env) === "hosted" && pathname === "/install/github") return handleGithubInstall(request, env);
 		if (mode(env) === "hosted" && pathname.startsWith("/setup")) return handleSetup(request, env);
+		if (pathname === "/runner/attachment" && mode(env) === "hosted")
+			return handleRunner(request, env, "");
 		if (request.method !== "POST") return new Response("ok");
 		const body = await request.text();
 

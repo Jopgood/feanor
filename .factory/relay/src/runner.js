@@ -6,6 +6,7 @@
 //   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
 //   /runner/activity  {issue, type, body}      an activity in the task's agent session
 //   /runner/state     {issue, stage, status}   a progress thought in the session
+//   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
 import { agentConfig } from "./config.js";
 import { gql, postActivity } from "./linear-agent.js";
 
@@ -60,8 +61,58 @@ async function workspaceFor(env, repo) {
 	return all?.results?.length === 1 ? all.results[0].linear_org_id : null;
 }
 
+const UPLOADS = "https://uploads.linear.app/";
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+async function handleAttachment(request, env, repo) {
+	const url = new URL(request.url).searchParams.get("url") ?? "";
+	let u;
+	try {
+		u = new URL(url);
+	} catch {
+		return text("bad request", 400);
+	}
+	if (!url.startsWith(UPLOADS) || u.origin !== "https://uploads.linear.app" || u.username || u.password)
+		return text("only Linear upload URLs are fetched", 400);
+	const link = await env.DB.prepare("SELECT linear_org_id FROM links WHERE repo = ?").bind(repo).first();
+	const cfg = link && (await agentConfig(env, link.linear_org_id));
+	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 403);
+	let r;
+	try {
+		r = await fetch(u, { headers: { Authorization: `Bearer ${cfg.appToken}` } });
+	} catch (e) {
+		console.log(`runner attachment ${repo}: ${e.message}`);
+		return text("linear fetch failed", 502);
+	}
+	if (!r.ok) return text(`linear returned ${r.status}`, r.status === 404 ? 404 : 502);
+	const declared = Number(r.headers.get("content-length"));
+	if (declared > MAX_ATTACHMENT_BYTES) {
+		await r.body?.cancel();
+		return text("attachment too large", 413);
+	}
+	// Without a declared length, stop the stream once it passes the cap.
+	let seen = 0;
+	const cap = new TransformStream({
+		transform(chunk, ctl) {
+			seen += chunk.byteLength;
+			if (seen > MAX_ATTACHMENT_BYTES) ctl.error(new Error("attachment too large"));
+			else ctl.enqueue(chunk);
+		},
+	});
+	return new Response(r.body.pipeThrough(cap), {
+		headers: { "content-type": r.headers.get("content-type") ?? "application/octet-stream" },
+	});
+}
+
 export async function handleRunner(request, env, body) {
 	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
+	if (route === "attachment") {
+		if (request.method !== "GET") return text("method not allowed", 405);
+		const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+		const claims = bearer && (await verifyOidc(bearer, new URL(request.url).origin));
+		if (!claims) return text("unauthorized", 401);
+		return handleAttachment(request, env, claims.repository.toLowerCase());
+	}
 	if (!["message", "activity", "state"].includes(route)) return text("not found", 404);
 	const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
 	const claims = bearer && (await verifyOidc(bearer, new URL(request.url).origin));
