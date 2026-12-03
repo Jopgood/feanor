@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { createStepIssues } from "./linear-intake.mjs";
+import { createStepIssues } from "./sub-issues.mjs";
 import { activityFor } from "./activity.mjs";
 import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
@@ -466,6 +466,10 @@ export async function main() {
 	const uploads = await fetchLinearUploads(state);
 	// Linear output goes through the control plane; with FEANOR_RELAY_URL unset the runner doesn't post.
 	const viaRelay = Boolean(relayUrl()) && !DRY;
+	if (state.linear && !relayUrl() && !DRY)
+		console.log(
+			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Set the FEANOR_RELAY_URL repository variable to the relay's URL.",
+		);
 	const warnRelay = (e) => console.log(`::warning::Relay report failed: ${e.message}`);
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
 		// A stop from the console lands in state while this job runs.

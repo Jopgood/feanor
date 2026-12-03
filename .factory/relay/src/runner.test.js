@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { saveWorkspace } from "./config.js";
 import relay from "./index.js";
 import { verifyOidc } from "./runner.js";
+import { stepIssueDescription } from "./sub-issues.js";
 
 function d1() {
 	const db = new DatabaseSync(":memory:");
@@ -152,4 +153,84 @@ test("/runner/attachment streams the bytes with the upstream content type", asyn
 	assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [1, 2, 3]);
 	const up = seen.find((s) => s.url === UP);
 	assert.equal(up.init.headers.Authorization, "Bearer lin_tok");
+});
+
+// ---------- /runner/sub-issues ----------
+
+const parent = { id: "p-uuid", identifier: "JOP-37", url: "https://linear.app/x/issue/JOP-37", team: { id: "team1" }, project: { id: "proj1" } };
+const STEPS = [
+	{ title: "Add the seams", description: "Ships isMention." },
+	{ title: "Add the Linear app", description: "Ships agent sessions." },
+];
+
+async function subSetup(t, { parentIssue = parent } = {}) {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/r', 'org1', 'team1')");
+	const calls = [];
+	let n = 0;
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		if (String(url).includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		const { query, variables } = JSON.parse(init.body);
+		calls.push({ query, variables, auth: init.headers.Authorization });
+		if (query.includes("issue(id")) return Response.json({ data: { issue: parentIssue } });
+		if (query.includes("issueCreate")) {
+			n++;
+			return Response.json({ data: { issueCreate: { issue: { id: `c${n}`, identifier: `JOP-${40 + n}`, url: `https://linear.app/x/issue/JOP-${40 + n}` } } } });
+		}
+		return Response.json({ data: { issueRelationCreate: { success: true } } });
+	});
+	return { env, calls };
+}
+
+test("/runner/sub-issues creates ordered sub-issues blocked by the one before", async (t) => {
+	const { env, calls } = await subSetup(t);
+	const r = await post(env, "sub-issues", { issue: "p-uuid", spec: "specs/x.md", steps: STEPS }, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(await r.json(), [
+		{ step: 1, title: "Add the seams", identifier: "JOP-41", url: "https://linear.app/x/issue/JOP-41" },
+		{ step: 2, title: "Add the Linear app", identifier: "JOP-42", url: "https://linear.app/x/issue/JOP-42" },
+	]);
+	assert.ok(calls.every((c) => c.auth === "Bearer lin_tok"));
+	const creates = calls.filter((c) => c.query.includes("issueCreate")).map((c) => c.variables.i);
+	assert.deepEqual(creates[0], { teamId: "team1", projectId: "proj1", parentId: "p-uuid", title: "Add the seams", description: stepIssueDescription(parent, STEPS[0], 0, 2, "specs/x.md") });
+	assert.equal(creates[1].title, "Add the Linear app");
+	assert.ok(creates.every((i) => !("labelIds" in i)));
+	const rels = calls.filter((c) => c.query.includes("issueRelationCreate"));
+	assert.equal(rels.length, 1);
+	assert.deepEqual(rels[0].variables.i, { issueId: "c1", relatedIssueId: "c2", type: "blocks" });
+});
+
+test("/runner/sub-issues omits the project when the parent has none", async (t) => {
+	const { env, calls } = await subSetup(t, { parentIssue: { ...parent, project: null } });
+	assert.equal((await post(env, "sub-issues", { issue: "p-uuid", steps: STEPS }, token())).status, 200);
+	assert.ok(!("projectId" in calls.find((c) => c.query.includes("issueCreate")).variables.i));
+});
+
+test("/runner/sub-issues refuses without a valid OIDC token", async (t) => {
+	const { env, calls } = await subSetup(t);
+	const body = { issue: "p-uuid", steps: STEPS };
+	assert.equal((await post(env, "sub-issues", body)).status, 401);
+	assert.equal((await post(env, "sub-issues", body, "junk")).status, 401);
+	assert.equal((await post(env, "sub-issues", body, token({ aud: "https://other" }))).status, 401);
+	assert.equal(calls.length, 0);
+});
+
+test("/runner/sub-issues refuses an unlinked repository, an unlinked workspace and a foreign parent", async (t) => {
+	const { env, calls } = await subSetup(t);
+	const body = { issue: "p-uuid", steps: STEPS };
+	assert.equal((await post(env, "sub-issues", body, token({ repository: "o/unlinked" }))).status, 403);
+	// A link whose workspace was removed has no app token.
+	env.DB.raw.exec("PRAGMA foreign_keys = OFF; INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/ghost', 'no-such-org', 't')");
+	assert.equal((await post(env, "sub-issues", body, token({ repository: "o/ghost" }))).status, 403);
+	assert.equal(calls.length, 0);
+
+	const other = await subSetup(t, { parentIssue: null });
+	assert.equal((await post(other.env, "sub-issues", body, token())).status, 403);
+	assert.equal(other.calls.some((c) => c.query.includes("issueCreate")), false);
+});
+
+test("/runner/sub-issues validates the payload", async (t) => {
+	const { env } = await subSetup(t);
+	for (const b of [{}, { issue: "p" }, { issue: "p", steps: [] }, { issue: "p", steps: [{ title: " " }] }, { issue: 5, steps: STEPS }])
+		assert.equal((await post(env, "sub-issues", b, token())).status, 400);
 });
