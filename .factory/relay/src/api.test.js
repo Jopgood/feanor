@@ -104,7 +104,8 @@ function fakeGitHub({ runs = [], states = {} } = {}) {
 	return { fetchImpl, calls };
 }
 
-const env = { GITHUB_TOKEN: "tok-secret", GITHUB_REPO: "o/r", CONSOLE_USER: "James" };
+const devAuth = async (_env, repo) => ({ repo, token: "tok-secret" });
+const env = { GITHUB_REPO: "o/r", CONSOLE_USER: "James" };
 const req = (path, method = "GET", body) =>
 	new Request(`http://localhost:8787${path}`, { method, body: body && JSON.stringify(body) });
 const states = {
@@ -116,7 +117,7 @@ const run = (id, name, status = "in_progress") => ({ id, name, status, html_url:
 
 test("GET /api/tasks derives status from state and runs", async () => {
 	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment")] });
-	const r = await handleApi(req("/api/tasks"), env, gh.fetchImpl);
+	const r = await handleApi(req("/api/tasks"), env, gh.fetchImpl, devAuth);
 	const { tasks } = await r.json();
 	const by = Object.fromEntries(tasks.map((t) => [t.issue, t]));
 	assert.equal(by[9].status, "waiting");
@@ -130,7 +131,7 @@ test("GET /api/tasks derives status from state and runs", async () => {
 
 test("GET /api/runs joins stage from task state", async () => {
 	const gh = fakeGitHub({ states, runs: [run(55, "factory #9 linear-issue", "completed"), run(56, "ci")] });
-	const { runs } = await (await handleApi(req("/api/runs"), env, gh.fetchImpl)).json();
+	const { runs } = await (await handleApi(req("/api/runs"), env, gh.fetchImpl, devAuth)).json();
 	assert.equal(runs[0].issue, 9);
 	assert.equal(runs[0].status, "success");
 	assert.equal(runs[0].durationSec, 90);
@@ -139,17 +140,17 @@ test("GET /api/runs joins stage from task state", async () => {
 
 test("GET /api/blueprint and /api/automations read .factory", async () => {
 	const gh = fakeGitHub();
-	const bp = await (await handleApi(req("/api/blueprint"), env, gh.fetchImpl)).json();
+	const bp = await (await handleApi(req("/api/blueprint"), env, gh.fetchImpl, devAuth)).json();
 	assert.deepEqual(bp.stages.map((s) => s.name), ["triage", "spec"]);
 	assert.equal(bp.stages[1].instructions, "hello");
 	assert.equal(bp.workers[0].model, "sonnet");
-	const { automations } = await (await handleApi(req("/api/automations"), env, gh.fetchImpl)).json();
+	const { automations } = await (await handleApi(req("/api/automations"), env, gh.fetchImpl, devAuth)).json();
 	assert.equal(automations[0].enabled, false);
 });
 
 test("reply, approve and retry dispatch console events with the actor", async () => {
 	const gh = fakeGitHub({ states: { ...states, 6: { issue: 6, next: "x", waiting: "x", failed: { stage: "x", error: "e" }, thread: [], outputs: {}, runs: [] } } });
-	const post = (p, b) => handleApi(req(p, "POST", b), env, gh.fetchImpl);
+	const post = (p, b) => handleApi(req(p, "POST", b), env, gh.fetchImpl, devAuth);
 	assert.equal((await post("/api/tasks/9/reply", { text: " hi " })).status, 200);
 	assert.equal((await post("/api/tasks/9/approve")).status, 200);
 	assert.equal((await post("/api/tasks/6/retry")).status, 200);
@@ -163,7 +164,7 @@ test("reply, approve and retry dispatch console events with the actor", async ()
 
 test("actions are validated", async () => {
 	const gh = fakeGitHub({ states });
-	const post = (p, b, e = env) => handleApi(req(p, "POST", b), e, gh.fetchImpl);
+	const post = (p, b, e = env) => handleApi(req(p, "POST", b), e, gh.fetchImpl, devAuth);
 	assert.equal((await post("/api/tasks/9/reply", { text: "  " })).status, 400);
 	assert.equal((await post("/api/tasks/99/reply", { text: "x" })).status, 404);
 	assert.equal((await post("/api/tasks/9/retry")).status, 409);
@@ -178,7 +179,7 @@ test("actions are validated", async () => {
 
 test("stop dispatches console-stop and cancels the in-flight run", async () => {
 	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment"), run(61, "factory #8 console-stop"), run(62, "factory #9 x")] });
-	const r = await handleApi(req("/api/tasks/8/stop", "POST", {}), env, gh.fetchImpl);
+	const r = await handleApi(req("/api/tasks/8/stop", "POST", {}), env, gh.fetchImpl, devAuth);
 	assert.deepEqual(await r.json(), { ok: true, cancelled: 1 });
 	assert.deepEqual(gh.calls.filter((c) => c.path.endsWith("/cancel")).map((c) => c.path), ["/repos/o/r/actions/runs/60/cancel"]);
 	assert.equal(gh.calls.find((c) => c.path.endsWith("/dispatches")).body.event_type, "console-stop");
@@ -187,11 +188,11 @@ test("stop dispatches console-stop and cancels the in-flight run", async () => {
 test("non-local requests are refused and errors never leak the token", async () => {
 	const gh = fakeGitHub();
 	const remote = new Request("https://console.example.com/api/tasks");
-	assert.equal((await handleApi(remote, env, gh.fetchImpl)).status, 403);
+	assert.equal((await handleApi(remote, env, gh.fetchImpl, devAuth)).status, 403);
 	assert.equal(gh.calls.length, 0);
 	const bad = fakeGitHub();
 	bad.fetchImpl = async () => ({ ok: false, status: 401, text: async () => '{"message":"Bad credentials"}' });
-	const r = await handleApi(req("/api/tasks"), env, bad.fetchImpl);
+	const r = await handleApi(req("/api/tasks"), env, bad.fetchImpl, devAuth);
 	const body = await r.text();
 	assert.equal(r.status, 502);
 	assert.match(body, /Bad credentials/);
@@ -249,12 +250,12 @@ test("/api returns 404 for an unlinked repo without calling GitHub", async () =>
 
 test("/api uses GITHUB_REPO when set and 404s when nothing is linked", async () => {
 	const gh = fakeGitHub({ states });
-	const dev = await handleApi(req("/api/tasks"), { ...env, DB: fakeDb(["o/other"]) }, gh.fetchImpl);
+	const dev = await handleApi(req("/api/tasks"), { ...env, DB: fakeDb(["o/other"]) }, gh.fetchImpl, devAuth);
 	assert.equal(dev.status, 200);
 	assert.ok(gh.calls.every((c) => !c.path.includes("o/other")));
 	const none = { DB: fakeDb([]) };
-	assert.equal((await handleApi(req("/api/tasks"), none, gh.fetchImpl)).status, 404);
-	const me = await handleApi(req("/api/me"), none, gh.fetchImpl);
+	assert.equal((await handleApi(req("/api/tasks"), none, gh.fetchImpl, devAuth)).status, 404);
+	const me = await handleApi(req("/api/me"), none, gh.fetchImpl, devAuth);
 	assert.deepEqual(await me.json(), { user: null, repo: null });
 });
 
@@ -262,7 +263,7 @@ test("a failed installation token is a 502 that names the repo, not the secret",
 	const auth = async () => {
 		throw new Error("the GitHub App is not installed on o/r");
 	};
-	const r = await handleApi(req("/api/tasks"), { ...env, GITHUB_TOKEN: undefined }, fakeGitHub().fetchImpl, auth);
+	const r = await handleApi(req("/api/tasks"), env, fakeGitHub().fetchImpl, auth);
 	assert.equal(r.status, 502);
 	assert.match((await r.json()).error, /o\/r/);
 });

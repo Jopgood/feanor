@@ -6,9 +6,11 @@
 //   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
 //   /runner/activity  {issue, type, body}      an activity in the task's agent session
 //   /runner/state     {issue, stage, status}   a progress thought in the session
+//   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
 //   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
 import { agentConfig } from "./config.js";
 import { gql, postActivity } from "./linear-agent.js";
+import { handleSubIssues } from "./sub-issues.js";
 
 const ISSUER = "https://token.actions.githubusercontent.com";
 const JWKS_URL = `${ISSUER}/.well-known/jwks`;
@@ -112,6 +114,13 @@ export async function handleRunner(request, env, body) {
 		const claims = bearer && (await verifyOidc(bearer, new URL(request.url).origin));
 		if (!claims) return text("unauthorized", 401);
 		return handleAttachment(request, env, claims.repository.toLowerCase());
+	}
+	if (route === "sub-issues") {
+		if (request.method !== "POST") return text("method not allowed", 405);
+		const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+		const claims = bearer && (await verifyOidc(bearer, new URL(request.url).origin));
+		if (!claims) return text("unauthorized", 401);
+		return handleSubIssues(env, claims.repository.toLowerCase(), body);
 	}
 	if (!["message", "activity", "state"].includes(route)) return text("not found", 404);
 	const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];

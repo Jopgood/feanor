@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { createStepIssues, linearActivity, linearComment } from "./linear-intake.mjs";
+import { createStepIssues } from "./sub-issues.mjs";
 import { activityFor } from "./activity.mjs";
 import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
@@ -211,30 +211,6 @@ export function resolveTask(event, name, def) {
 		};
 	}
 
-	if (name === "repository_dispatch" && event.action === "linear-issue") {
-		// Sent by linear-intake.mjs, which already applied the automation filter.
-		const { meta, body } = def.automation("linear-issues");
-		if (!isEnabled(meta)) return null;
-		const { issue, linear: l } = event.client_payload;
-		return {
-			issue,
-			linear: l.id,
-			request: `${body}\n\nauthor: ${l.creator}\nURL: ${l.url}\nGitHub tracking issue: https://github.com/${repo}/issues/${issue}\ntitle: ${l.identifier} ${l.title}\ndescription:\n${l.description}`,
-		};
-	}
-
-	if (name === "repository_dispatch" && event.action === "linear-comment") {
-		// A Linear reply, forwarded by linear-intake.mjs from a workspace member.
-		const { issue, author, body, thread } = event.client_payload;
-		return {
-			issue,
-			linearThread: thread,
-			reply: `${author} (in Linear): ${body}`,
-			mention: isMention(body, mentionConfig()),
-			request: `Requested by ${author} in a Linear comment:\n\n${body}`,
-		};
-	}
-
 	if (name === "repository_dispatch" && event.action === "linear-agent") {
 		// An agent session from the relay's /linear-agent route (hosted mode).
 		const { issue, session, author, reply, linear: l } = event.client_payload;
@@ -287,29 +263,19 @@ export function resolveTask(event, name, def) {
 
 // Linear uploads need credentials, so workers can't open them from a link.
 // Download them once per run and tell workers where they are. With a relay the
-// bytes come through it (it holds the app token); LINEAR_API_KEY is the fallback.
+// bytes come through it (it holds the app token). Without a relay there is nothing to fetch with.
 export async function fetchLinearUploads(state, { env = process.env, fetchFn = fetch, dry = DRY } = {}) {
-	const key = env.LINEAR_API_KEY;
 	const via = relayUrl(env);
-	if (!state.linear || (!key && !via) || dry) return [];
+	if (!state.linear || !via || dry) return [];
 	const urls = linearUploads(JSON.stringify([state.request, state.thread]));
 	const dir = join(env.RUNNER_TEMP ?? tmpdir(), "linear-uploads");
 	const files = [];
 	const download = async (url) => {
-		if (via) {
-			try {
-				const token = await oidcToken(via, env, fetchFn);
-				const r = await fetchFn(`${via}/runner/attachment?url=${encodeURIComponent(url)}`, {
-					headers: { Authorization: `Bearer ${token}` },
-				});
-				if (r.ok) return r;
-				if (!key) throw new Error(`relay HTTP ${r.status}`);
-			} catch (e) {
-				if (!key) throw e;
-			}
-		}
-		const r = await fetchFn(url, { headers: { Authorization: key } });
-		if (!r.ok) throw new Error(`HTTP ${r.status}`);
+		const token = await oidcToken(via, env, fetchFn);
+		const r = await fetchFn(`${via}/runner/attachment?url=${encodeURIComponent(url)}`, {
+			headers: { Authorization: `Bearer ${token}` },
+		});
+		if (!r.ok) throw new Error(`relay HTTP ${r.status}`);
 		return r;
 	};
 	for (const [i, url] of urls.entries()) {
@@ -498,8 +464,12 @@ export async function main() {
 
 	const { blueprint } = def.factory;
 	const uploads = await fetchLinearUploads(state);
-	// With FEANOR_RELAY_URL set, Linear output goes through the control plane.
+	// Linear output goes through the control plane; with FEANOR_RELAY_URL unset the runner doesn't post.
 	const viaRelay = Boolean(relayUrl()) && !DRY;
+	if (state.linear && !relayUrl() && !DRY)
+		console.log(
+			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Set the FEANOR_RELAY_URL repository variable to the relay's URL.",
+		);
 	const warnRelay = (e) => console.log(`::warning::Relay report failed: ${e.message}`);
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
 		// A stop from the console lands in state while this job runs.
@@ -548,16 +518,6 @@ export async function main() {
 					? report("activity", { issue: task.issue, ...act })
 					: report("message", { issue: task.issue, text, thread: state.linearThread })
 				).catch(warnRelay);
-			}
-			else if (state.agentSession && process.env.LINEAR_APP_TOKEN && !DRY) {
-				await linearActivity(
-					state.agentSession,
-					activityFor({ failed: run.failed, next, message, outputs: state.outputs[name] }),
-				).catch((e) => console.log(`::warning::Linear activity failed: ${e.message}`));
-			} else if (posted && !DRY) {
-				await linearComment(state.linear, text, state.linearThread).catch((e) =>
-					console.log(`::warning::Linear comment failed: ${e.message}`),
-				);
 			}
 			state.thread.push({
 				from: `factory/${name}`,

@@ -9,12 +9,12 @@ A web console for watching and steering the factory: tasks, their threads and ga
 
 ## Run it against real data
 
-The console reads the relay's hosted-mode data: a local D1 with your `links` and `installations`, and GitHub App secrets that mint installation tokens. There is no token-only shortcut.
+The console reads the relay's data: a local D1 with your `links` and `installations`, and GitHub App secrets that mint installation tokens. There is no token-only shortcut.
 
 ```bash
 pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runner's yaml
 cd .factory/relay
-cp .dev.vars.example .dev.vars   # FEANOR_MODE=hosted, App secrets, TOKEN_ENCRYPTION_KEY, CONSOLE_USER
+cp .dev.vars.example .dev.vars   # App secrets, TOKEN_ENCRYPTION_KEY, CONSOLE_USER
 npx wrangler d1 migrations apply feanor --local   # then link a repo through /setup on `wrangler dev`
 npx wrangler dev                 # API on http://localhost:8787
 

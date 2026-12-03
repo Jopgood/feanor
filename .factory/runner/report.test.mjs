@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { relayUrl, report } from "./report.mjs";
 
-test("relayUrl is empty when unset (single mode)", () => {
+test("relayUrl is empty when unset", () => {
 	assert.equal(relayUrl({}), "");
 	assert.equal(relayUrl({ FEANOR_RELAY_URL: "https://r.example/" }), "https://r.example");
 });

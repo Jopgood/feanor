@@ -1,20 +1,38 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { finishedTracking, stepIssueDescription } from "./linear-intake.mjs";
+import { createStepIssues } from "./sub-issues.mjs";
 import { createSubIssues } from "./run-stage.mjs";
 
-const parent = { identifier: "JOP-37", url: "https://linear.app/x/issue/JOP-37" };
 const steps = [
 	{ title: "Add the seams", description: "Ships isMention." },
 	{ title: "Add the Linear app", description: "Ships agent sessions." },
 ];
 
-test("stepIssueDescription names the parent, the step and the approved spec", () => {
-	const d = stepIssueDescription(parent, steps[1], 1, 2, "specs/feanor-app.md");
-	assert.match(d, /^Step 2 of 2 of JOP-37 \(https:\/\/linear\.app\/x\/issue\/JOP-37\)\./);
-	assert.match(d, /The spec is approved: `specs\/feanor-app\.md`\./);
-	assert.match(d, /needs no new spec/);
-	assert.match(d, /Ships agent sessions\.$/);
+test("createStepIssues posts the steps to the relay with an OIDC token", async () => {
+	const env = {
+		FEANOR_RELAY_URL: "https://r.example/",
+		ACTIONS_ID_TOKEN_REQUEST_URL: "https://actions.example/t",
+		ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req",
+	};
+	const seen = [];
+	const fetchFn = async (url, init) => {
+		seen.push({ url, init });
+		if (url.startsWith("https://actions.example")) return Response.json({ value: "oidc" });
+		return Response.json([{ step: 1, title: "Add the seams", identifier: "JOP-40", url: "u" }]);
+	};
+	const r = await createStepIssues("uuid-37", steps, "specs/x.md", { env, fetchFn });
+	assert.deepEqual(r, [{ step: 1, title: "Add the seams", identifier: "JOP-40", url: "u" }]);
+	assert.equal(seen[0].url, "https://actions.example/t?audience=https%3A%2F%2Fr.example");
+	assert.equal(seen[1].url, "https://r.example/runner/sub-issues");
+	assert.equal(seen[1].init.headers.Authorization, "Bearer oidc");
+	assert.deepEqual(JSON.parse(seen[1].init.body), { issue: "uuid-37", spec: "specs/x.md", steps });
+});
+
+test("createStepIssues throws on a relay refusal or without a relay", async () => {
+	const env = { FEANOR_RELAY_URL: "https://r.example", ACTIONS_ID_TOKEN_REQUEST_URL: "https://a.example/t", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "x" };
+	const fetchFn = async (url) => (url.startsWith("https://a.example") ? Response.json({ value: "t" }) : new Response("nope", { status: 403 }));
+	await assert.rejects(createStepIssues("u", steps, undefined, { env, fetchFn }), /403/);
+	await assert.rejects(createStepIssues("u", steps, undefined, { env: {} }), /FEANOR_RELAY_URL/);
 });
 
 test("createSubIssues files steps once, for Linear tasks with several steps", async () => {
@@ -47,17 +65,4 @@ test("createSubIssues reports a Linear failure instead of throwing", async () =>
 	};
 	const r = await createSubIssues({ linear: "u" }, { steps }, undefined, failing);
 	assert.deepEqual(r, { error: "rate limited" });
-});
-
-test("finishedTracking closes this repo's tracking issues with GitHub's reason", () => {
-	const at = (url) => ({ nodes: [{ url }] });
-	const issues = [
-		{ identifier: "JOP-37", state: { type: "completed" }, attachments: at("https://github.com/o/r/issues/31") },
-		{ identifier: "JOP-40", state: { type: "canceled" }, attachments: at("https://github.com/o/r/issues/32") },
-		{ identifier: "JOP-41", state: { type: "completed" }, attachments: at("https://github.com/o/other/issues/9") },
-	];
-	assert.deepEqual(finishedTracking(issues, "o/r"), [
-		{ number: 31, identifier: "JOP-37", reason: "completed" },
-		{ number: 32, identifier: "JOP-40", reason: "not_planned" },
-	]);
 });

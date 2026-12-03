@@ -78,45 +78,6 @@ test("parseFrontmatter splits meta and body", () => {
 	assert.equal(body, "# Foreman");
 });
 
-test("trackingIssue finds the GitHub issue a Linear issue links to", async () => {
-	const { trackingIssue } = await import("./linear-intake.mjs");
-	const a = [
-		{ url: "https://example.com" },
-		{ url: "https://github.com/acme/app/issues/7" },
-	];
-	assert.equal(trackingIssue(a, "acme/app"), 7);
-	assert.equal(trackingIssue(a, "other/repo"), null);
-});
-
-test("newReplies forwards member comments after the pickup, once", async () => {
-	const { newReplies } = await import("./linear-intake.mjs");
-	const c = (id, at, body, extra = {}) => ({
-		id,
-		createdAt: `2026-11-27T21:${at}:00Z`,
-		body,
-		user: { name: "Ada", guest: false },
-		reactions: [],
-		...extra,
-	});
-	const comments = [
-		c("old", "10", "before pickup"),
-		c("p", "20", "Feanor picked this up."),
-		c("chat", "20", "nice, thanks"),
-		c("f", "21", "**Feanor · spec**\n\nQuestions"),
-		c("r1", "22", "Put it in both menus"),
-		c("ping", "22", "@factory also check the tests"),
-		c("seen", "23", "already sent", { reactions: [{ emoji: "👀" }] }),
-		c("named", "23", "seen by name", { reactions: [{ emoji: "eyes" }] }),
-		c("guest", "24", "hi", { user: { name: "G", guest: true } }),
-		c("bot", "25", "hi", { user: null }),
-	];
-	const ids = (waiting) => newReplies(comments, waiting).map((x) => x.id);
-	// Waiting: answers after the factory's question, never chat from before it.
-	assert.deepEqual(ids(true), ["r1", "ping"]);
-	// Done or running: only an @factory mention reaches it (and gets a 👀).
-	assert.deepEqual(ids(false), ["ping"]);
-});
-
 test("linearUploads finds Linear upload links once each", () => {
 	const a = "https://uploads.linear.app/abc/def/mock.png";
 	const text = `See ![mock](${a}) and [file](${a}), not https://linear.app/x.`;
@@ -159,7 +120,7 @@ test("resolveTask routes console events and honours enabled: false", () => {
 	const def = {
 		automation: (n) => ({
 			meta: {
-				enabled: n !== "linear-issues",
+				enabled: true,
 				triggers: [{ filter: { labels: ["factory"], webhook_ids: ["error-monitor"] } }],
 			},
 			body: "body",
@@ -170,8 +131,6 @@ test("resolveTask routes console events and honours enabled: false", () => {
 		resolveTask(dispatch("console-stop", { issue: 4, actor: "J" }), "repository_dispatch", def).stop,
 		true,
 	);
-	const linear = { issue: 4, linear: { id: "l", creator: "c", url: "u", identifier: "JOP-1", title: "t", description: "d" } };
-	assert.equal(resolveTask(dispatch("linear-issue", linear), "repository_dispatch", def), null);
 	const labeled = { action: "labeled", label: { name: "factory" }, issue: { number: 2, user: { login: "a" }, html_url: "u", title: "t" } };
 	assert.equal(resolveTask(labeled, "issues", def).issue, 2);
 	assert.equal(isEnabled({}), true);
@@ -184,14 +143,14 @@ test("extractResult keeps code fences inside the message", () => {
 	assert.deepEqual(extractResult(text), { next: "handoff", message });
 });
 
-test("fetchLinearUploads downloads through the relay, and falls back to LINEAR_API_KEY", async () => {
+test("fetchLinearUploads downloads through the relay and never reads LINEAR_API_KEY", async () => {
 	const { fetchLinearUploads } = await import("./run-stage.mjs");
 	const { mkdtempSync, readFileSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
 	const { join } = await import("node:path");
 	const url = "https://uploads.linear.app/x/y.png";
 	const state = { linear: "L", request: `see ${url}`, thread: [] };
-	const base = { RUNNER_TEMP: mkdtempSync(join(tmpdir(), "up-")), ACTIONS_ID_TOKEN_REQUEST_URL: "https://tok.example/", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "r" };
+	const base = { RUNNER_TEMP: mkdtempSync(join(tmpdir(), "up-")), ACTIONS_ID_TOKEN_REQUEST_URL: "https://tok.example/", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "r", LINEAR_API_KEY: "k" };
 	const calls = [];
 	const fetchFn = async (u, init) => {
 		calls.push({ u: String(u), init });
@@ -200,7 +159,6 @@ test("fetchLinearUploads downloads through the relay, and falls back to LINEAR_A
 			return new Response("relay-bytes", { headers: { "content-type": "image/png" } });
 		return new Response("key-bytes", { headers: { "content-type": "image/png" } });
 	};
-	// Relay only, no API key.
 	const env = { ...base, FEANOR_RELAY_URL: "https://r.example" };
 	const files = await fetchLinearUploads(state, { env, fetchFn, dry: false });
 	assert.equal(files.length, 1);
@@ -209,15 +167,12 @@ test("fetchLinearUploads downloads through the relay, and falls back to LINEAR_A
 	assert.equal(rc.u, `https://r.example/runner/attachment?url=${encodeURIComponent(url)}`);
 	assert.equal(rc.init.headers.Authorization, "Bearer jwt");
 	assert.ok(!calls.some((c) => c.u === url));
-	// Relay refuses, API key set: falls back.
+	// Relay refuses: a warning, not a throw, and no fallback to the key.
 	calls.length = 0;
 	const refuse = async (u, init) =>
 		String(u).startsWith("https://r.example/runner/attachment") ? new Response("no", { status: 403 }) : fetchFn(u, init);
-	const f2 = await fetchLinearUploads(state, { env: { ...env, LINEAR_API_KEY: "k" }, fetchFn: refuse, dry: false });
-	assert.equal(readFileSync(f2[0].path, "utf8"), "key-bytes");
-	// Relay refuses, no key: a warning, not a throw.
-	const f3 = await fetchLinearUploads(state, { env, fetchFn: refuse, dry: false });
-	assert.deepEqual(f3, []);
-	// Neither: nothing to do.
+	assert.deepEqual(await fetchLinearUploads(state, { env, fetchFn: refuse, dry: false }), []);
+	assert.ok(!calls.some((c) => c.u === url));
+	// No relay: nothing to do.
 	assert.deepEqual(await fetchLinearUploads(state, { env: base, fetchFn, dry: false }), []);
 });

@@ -8,7 +8,7 @@ import { isMention } from "../../runner/mention.mjs";
 import { activityFor } from "../../runner/activity.mjs";
 import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.js";
 import { sendDispatch } from "./dispatch.js";
-import { linearWants, verifyLinear } from "./index.js";
+import { verifyLinear } from "./index.js";
 import { cancelRunsWith } from "./api.js";
 import { readSession, sessionCookie } from "./setup.js";
 
@@ -167,7 +167,7 @@ async function stopSession(env, cfg, s, actor) {
 }
 
 export async function handleAgent(request, env, body) {
-	const secret = env.LINEAR_AGENT_WEBHOOK_SECRET || env.LINEAR_WEBHOOK_SECRET;
+	const secret = env.LINEAR_AGENT_WEBHOOK_SECRET;
 	if (!verifyLinear(secret, request.headers.get("linear-signature"), body))
 		return text("bad signature", 401);
 	const p = JSON.parse(body);
@@ -185,14 +185,6 @@ export async function handleAgent(request, env, body) {
 	if (!cfg) return text("unknown workspace", 202);
 	if (!(await firstDelivery(env, delivery))) return text("duplicate");
 
-	// Label and comment events behave as on /linear: poke the poller.
-	if (p.type === "Comment" || p.type === "Issue") {
-		// A mention of the app also opens a session; that event handles it.
-		if (p.type === "Comment" && isMention(p.data?.body, cfg)) return text("ignored");
-		if (!linearWants(p)) return text("ignored");
-		const r = await sendDispatch(env, "linear-poll");
-		return text(r.ok ? "dispatched" : "dispatch failed", r.ok ? 202 : 502);
-	}
 	if (p.type !== "AgentSessionEvent" || !s?.issue) return text("ignored");
 
 	const actor = p.action === "prompted" ? (activity?.user ?? s.creator) : s.creator;

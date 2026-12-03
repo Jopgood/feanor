@@ -1,6 +1,6 @@
 // Reports stage output to the control plane (hosted mode), authenticated with
 // the job's GitHub Actions OIDC token, so the repository holds no Linear key.
-// Active when FEANOR_RELAY_URL is set; unset, the runner posts to Linear itself.
+// With FEANOR_RELAY_URL unset, the runner does not post to Linear.
 
 export const relayUrl = (env = process.env) => env.FEANOR_RELAY_URL?.trim().replace(/\/+$/, "") || "";
 

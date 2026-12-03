@@ -20,11 +20,11 @@ A web console for watching and steering the factory, so tasks no longer have to 
 ## Technical design
 - **`console/`**: Vite + React + TypeScript + shadcn/ui, Geist and Geist Mono, Tailwind tokens from the mock (background white, sidebar #FAFAFA, border #E4E4E7, text #09090B, muted #6B6B74, primary #18181B, 8 to 12px corners). A lockfile (`pnpm-lock.yaml`) is committed. Views: Tasks, Blueprint, Automations, Runs. Dev server proxies `/api` to the Worker.
 - **`.factory/runner/state.mjs`** (new, side-effect free): `STATE_MARKER`, `readState`, `writeState`. `run-stage.mjs` imports and re-exports them, so its behavior and tests are unchanged. The Worker imports `readState` from here.
-- **Relay Worker (`.factory/relay/src/`)**: new `api.js` routes under `/api`, kept apart from the signed webhooks `/linear` and `/error-monitor`:
+- **Relay Worker (`.factory/relay/src/`)**: new `api.js` routes under `/api`, kept apart from the signed webhooks `/linear-agent`, `/github` and `/error-monitor`:
   - `GET /api/tasks`, `GET /api/tasks/:issue`: list issues, read state comments with `readState`, derive status (behavior 2), join with runs.
   - `GET /api/runs`, `GET /api/blueprint`, `GET /api/automations`: from the Actions API and the repo contents API (`.factory/` at the default branch).
   - `POST /api/tasks/:issue/reply | approve | retry | stop`: validate, then send `repository_dispatch` (`console-*`); `stop` also calls `POST /actions/runs/:id/cancel` on the in-flight run for that issue.
-  - Requests are accepted only from localhost (`Host`/`Origin` check) and need `CONSOLE_USER`. Secrets stay in the Worker: `GITHUB_TOKEN` from `.dev.vars` under `wrangler dev`.
+  - Requests are accepted only from localhost (`Host`/`Origin` check) and need `CONSOLE_USER`. Secrets stay in the Worker: GitHub calls use installation tokens minted from the GitHub App's secrets in `.dev.vars` under `wrangler dev`, for the repository named by `?repo=`, `GITHUB_REPO` or the first linked one (`specs/retire-single-mode.md`).
 - **`.github/workflows/factory.yml`**: add `console-reply`, `console-approve`, `console-retry`, `console-stop` to the `repository_dispatch` types. Add `run-name: factory #${{ github.event.client_payload.issue || github.event.issue.number }} ${{ ... }}` (stage unknown at start, so the runner updates the displayed stage in state; see assumption). The `console-stop` event must not queue behind the running job: it runs in a separate light job outside the `factory-<issue>` concurrency group that only writes `stopped`.
 - **`run-stage.mjs`**:
   - `resolveTask`: handle `console-reply`, `console-approve` (reply `approved`), `console-retry` (re-run `state.failed.stage`), `console-stop` (set `stopped`, exit). Replies from the console count as addressed to the factory (no `@factory` mention needed).
@@ -37,7 +37,7 @@ A web console for watching and steering the factory, so tasks no longer have to 
 - **Local first vs hosted now.** Local first, because the requester said so and "runs locally against this repo" is the done criterion. The Worker is already the API, so hosting later only adds the static asset binding and Access JWT verification.
 - **Stop: cancel the run and mark state vs mark only.** Both. Cancelling halts spend now, and the flag keeps the next stage from starting.
 - **Approve: own event vs comment text.** Own event (`console-approve`), mapped to the reply `approved`, so it takes the same runner path as typed approval but is distinguishable in the log.
-- **Event family vs reusing `linear-comment`.** New `console-*` events, because `linear-comment` assumes a Linear thread.
+- **Event family vs reusing `linear-comment`.** New `console-*` events, because a Linear comment event assumes a Linear thread.
 - **Automation on/off: file exists, `enabled:` field, or console commits.** `enabled:` frontmatter (default true), read-only in the console.
 - **Runs: run-name convention vs parsing state.** Run-name convention `factory #<issue> <stage>` per the requester, so the table needs no state lookups.
 - **Shared `readState`.** Moved to `state.mjs`, so the Worker avoids the runner's side effects.
