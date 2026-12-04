@@ -52,7 +52,7 @@ const redirect = (to, ...cookies) => {
 // ---------- sign in with GitHub, and the GitHub App install callback ----------
 
 /** A same-origin path to return to after signing in; anything else becomes /setup. */
-const safeNext = (n) => (typeof n === "string" && /^\/(?![/\\])/.test(n) ? n : "/setup");
+export const safeNext = (n) => (typeof n === "string" && /^\/(?![/\\])/.test(n) ? n : "/setup");
 
 /**
  * Starts "Sign in with GitHub": the App's own user authorization, with no settings page.

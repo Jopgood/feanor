@@ -4,7 +4,7 @@ A web console for watching and steering the factory: tasks, their threads and ga
 
 - **Data:** task state comes from the hidden state comment on each tracking issue (read with `readState` from `.factory/runner/state.mjs`); runs from the GitHub Actions API. No database.
 - **Actions:** reply, approve, retry and stop send `console-reply`, `console-approve`, `console-retry` and `console-stop` `repository_dispatch` events, which `.github/workflows/factory.yml` and `run-stage.mjs` handle. Stop also cancels the in-flight Actions run.
-- **API:** the relay Worker's `/api` routes. The Worker holds the GitHub credentials; the browser never sees them. It only answers on localhost. Each request is about one repository: `?repo=owner/name`, which must be linked in `links` (404 otherwise). With no `repo` it uses `GITHUB_REPO` if set, else the first linked repository (lowest `links` rowid). The multi-repository picker is a follow-up (JOP-51).
+- **API:** the relay Worker's `/api` routes. The Worker holds the GitHub credentials; the browser never sees them. Every request needs a console session from "Sign in with GitHub" (`/console/auth/start`). A repository is visible when it is linked, has the App installed and your GitHub account can read it (cached 60 s); routes are `/api/repos`, `/api/repos/:owner/:repo/...` and `/api/tasks?scope=all`, and a hidden repository is a 404. Actions are attributed to your GitHub login. The console UI still calls the old routes until the console UI step of JOP-51 lands.
 - **Polling:** every 10 seconds, paused while the tab is hidden. Websockets are a planned follow-up.
 
 ## Run it against real data
@@ -14,7 +14,7 @@ The console reads the relay's data: a local D1 with your `links` and `installati
 ```bash
 pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runner's yaml
 cd .factory/relay
-cp .dev.vars.example .dev.vars   # App secrets, TOKEN_ENCRYPTION_KEY, CONSOLE_USER
+cp .dev.vars.example .dev.vars   # App secrets, TOKEN_ENCRYPTION_KEY
 npx wrangler d1 migrations apply feanor --local   # then link a repo through /setup on `wrangler dev`
 npx wrangler dev                 # API on http://localhost:8787
 
@@ -23,7 +23,7 @@ pnpm install --frozen-lockfile
 pnpm dev                      # http://localhost:5173, proxies /api to the Worker
 ```
 
-`CONSOLE_USER` is who replies, approvals, retries and stops are attributed to; without it actions are refused. Set `GITHUB_REPO` in `.dev.vars` to pin the default repository; otherwise the first linked one is used. Add `?repo=owner/name` to an `/api` request to pick another linked repository.
+Actions are attributed to the signed-in GitHub login. `pnpm fixtures` signs a fake session for `james` (set `FIXTURE_USER` to change it) in its own script, with no GitHub.
 
 ## Run it with fixtures
 

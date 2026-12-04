@@ -127,7 +127,7 @@ export default function App() {
 								<div className="grid flex-1 text-left leading-tight">
 									<span className="truncate text-sm font-medium">{user ?? "Not signed in"}</span>
 									<span className="truncate text-xs text-muted-foreground">
-										{user ? "Local console" : "Set CONSOLE_USER to act"}
+										{user ? "Signed in" : "Sign in to act"}
 									</span>
 								</div>
 							</SidebarMenuButton>
