@@ -6,6 +6,7 @@ import { StatusCountRow } from "@/components/charts/StatusCountRow";
 import { StatusBadge } from "@/components/status";
 import { StatusBadge as ToneBadge } from "@feanor/status-badge";
 import { Button } from "@/components/ui/button";
+import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
@@ -194,6 +195,8 @@ function Detail({
 					))}
 				</div>
 			</div>
+
+			<PullRequestPanel issue={task.issue} onError={onError} refreshTask={refresh} />
 
 			<Separator />
 			<div className="flex">
