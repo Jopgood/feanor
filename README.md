@@ -41,7 +41,7 @@ The hosted control plane needs no token from you except the Claude secret.
 
 1. **Add to Linear.** Install the `feanor` app in your Linear workspace from the control plane's `/install/linear` page. It then shows up in the `@` picker, and you can mention it or assign issues to it.
 2. **Install the GitHub App.** Install it on the repositories you want from `/install/github`. It uses short-lived installation tokens, so there is no personal token to create. The App must subscribe to the Installation, Installation repositories and Pull request review events (Pull requests permission); on an existing install, tick Pull request review in the App's settings, or reviews do nothing.
-3. **Link a team to a repository.** On the setup page (`/setup`), link a Linear team or project to a repository, then choose "Open a pull request". That adds `.factory/` and `.github/workflows/factory.yml` to the repository from the template. Merge it.
+3. **Link a team to a repository.** On the setup page (`/setup`), link a Linear team or project to a repository, then choose "Open a pull request". That adds two files: the caller `.github/workflows/factory.yml` and a starter `.factory/factory.yaml` (name, alias and the repository). It skips any file the repository already has and never overwrites; if both exist it opens no pull request. Merge it.
 4. **Add the Claude secret.** This is the one secret you own:
 
 ```sh
@@ -90,6 +90,17 @@ Feanor's machinery lives in this repository, under version tags. A repository th
 - **Concurrency.** Set per job in the reusable workflow: one task per issue, queued rather than cancelled, and `console-stop` in its own group.
 - **Versions.** `v1` is a floating tag that callers pin to. Moving it upgrades every repository on it at once. A breaking change gets `v2`, with release notes saying what to change in callers.
 - **Upgrading.** Nothing to do for a move within `v1`. For a new major, change `@v1` in your caller.
+- **Overrides.** Add a file under your `.factory/` at the same path as a default (for example `.factory/stages/implement.md`) to replace it, or set a top-level key such as `blueprint` in your `factory.yaml`.
+
+### Moving a repository that carries a copy
+
+A repository set up before the reusable workflow holds a full copy of `.factory/`. Check it out, then from a checkout of Feanor:
+
+```bash
+node .factory/migrate.mjs <path to the repository> v1
+```
+
+The script clones Feanor at the tag (or use `--feanor-dir <checkout>`), deletes the `.factory/` files that are byte-identical to Feanor's, and keeps `factory.yaml`, files you changed and files Feanor doesn't have. It prints a warning for each kept file that differs from a default (it is an override from now on), replaces `.github/workflows/factory.yml` with the short caller, and opens a draft pull request. Use `--no-pr` to only change the working tree. Merge the pull request after the tag exists.
 
 ### Releasing
 

@@ -1,0 +1,9 @@
+# Your Feanor factory. Feanor's blueprint, stages, workers and skills come from the
+# version your caller workflow pins; set a top-level key here to replace the default
+# (a key you set wins whole). See Feanor's README, "Layout, versions and releasing".
+schemaVersion: v1alpha2
+name: Feanor
+alias: feanor
+repositories:
+  - owner: Jopgood
+    name: feanor
