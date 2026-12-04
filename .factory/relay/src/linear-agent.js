@@ -142,6 +142,61 @@ async function remember(env, issue, repo, number, session) {
 	).bind(issue, repo.toLowerCase(), number, session).run();
 }
 
+const ghHeaders = (token) => ({
+	Authorization: `Bearer ${token}`,
+	Accept: "application/vnd.github+json",
+	"User-Agent": "feanor-relay",
+});
+
+/** The tracking issue of a Linear issue Feanor already worked on: its session, else its attachment. */
+async function existingTracking(env, cfg, org, issueId) {
+	const known = await env.DB.prepare("SELECT repo, tracking_issue FROM sessions WHERE linear_issue_id = ?")
+		.bind(issueId).first();
+	if (known) return { repo: known.repo, number: known.tracking_issue };
+	const repo = await repoFor(env, cfg, org, issueId);
+	if (!repo) return null;
+	const { issue } = await gql(cfg.appToken, "query($id:String!){issue(id:$id){attachments{nodes{url}}}}", { id: issueId });
+	for (const a of issue.attachments.nodes) {
+		const m = GITHUB_URL.exec(a.url);
+		if (m && m[1].toLowerCase() === repo.toLowerCase()) return { repo, number: Number(m[2]) };
+	}
+	return null;
+}
+
+/**
+ * A linked Linear issue became Done or Canceled: close its tracking issue as
+ * completed or not planned. A tracking issue that is already closed is left alone.
+ */
+async function closeFinished(env, cfg, p) {
+	const issue = p.data;
+	const done = issue.state.type === "completed";
+	const found = await existingTracking(env, cfg, p.organizationId, issue.id);
+	if (!found) return text("ignored: no tracking issue");
+	const { token } = await githubAuth(env, found.repo);
+	const url = `https://api.github.com/repos/${found.repo}/issues/${found.number}`;
+	const current = await fetch(url, { headers: ghHeaders(token) });
+	if (!current.ok) throw new Error(`get tracking issue: ${current.status}`);
+	if ((await current.json()).state === "closed") return text("ignored: already closed");
+	const label = issue.identifier ?? "The Linear issue";
+	const comment = await fetch(`${url}/comments`, {
+		method: "POST",
+		headers: ghHeaders(token),
+		body: JSON.stringify({
+			body: done
+				? `${label} is done in Linear, so Feanor closed this tracking issue.`
+				: `${label} was canceled in Linear, so Feanor closed this tracking issue as not planned.`,
+		}),
+	});
+	if (!comment.ok) throw new Error(`comment on tracking issue: ${comment.status}`);
+	const r = await fetch(url, {
+		method: "PATCH",
+		headers: ghHeaders(token),
+		body: JSON.stringify({ state: "closed", state_reason: done ? "completed" : "not_planned" }),
+	});
+	if (!r.ok) throw new Error(`close tracking issue: ${r.status}`);
+	return text("closed");
+}
+
 /** Stop: halts the issue's task and its runs, starts no stage, and tells the session. */
 async function stopSession(env, cfg, s, actor) {
 	let body = "Stopped. Reply or mention Feanor to start again.";
@@ -185,6 +240,20 @@ export async function handleAgent(request, env, body) {
 	if (!cfg) return text("unknown workspace", 202);
 	if (!(await firstDelivery(env, delivery))) return text("duplicate");
 
+	// Done and Canceled close the tracking issue; every other issue event is ignored.
+	if (
+		p.type === "Issue" && p.action === "update" && p.data?.id &&
+		["completed", "canceled"].includes(p.data.state?.type) && p.updatedFrom && "stateId" in p.updatedFrom
+	) {
+		try {
+			return await closeFinished(env, cfg, p);
+		} catch (e) {
+			console.log(`close tracking issue for ${p.data.id}: ${e.message}`);
+			await env.DB.prepare("DELETE FROM events WHERE delivery_id = ?").bind(delivery).run().catch(() => {});
+			return text("close failed", 502);
+		}
+	}
+
 	if (p.type !== "AgentSessionEvent" || !s?.issue) return text("ignored");
 
 	const actor = p.action === "prompted" ? (activity?.user ?? s.creator) : s.creator;
@@ -216,6 +285,13 @@ export async function handleAgent(request, env, body) {
 		}
 		const number = known?.tracking_issue ?? (await trackingIssue(env, cfg, s.issue, repo));
 		await remember(env, s.issue.id, repo, number, s.id);
+		// Picked up again after being finished: a closed tracking issue reopens.
+		await githubAuth(env, repo).then(({ token }) =>
+			fetch(`https://api.github.com/repos/${repo}/issues/${number}`, {
+				method: "PATCH",
+				headers: ghHeaders(token),
+				body: JSON.stringify({ state: "open" }),
+			})).catch((e) => console.log(`reopen tracking issue: ${e.message}`));
 		const reply =
 			p.action === "prompted" ? (activity?.content?.body ?? activity?.body ?? "") : (s.comment?.body ?? "");
 		const r = await sendDispatch(env, "linear-agent", {

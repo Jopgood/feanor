@@ -219,6 +219,100 @@ test("comment and issue events no longer dispatch anything", async (t) => {
 	assert.equal(dispatches(calls).length, 0);
 });
 
+const finished = (type, over = {}) => ({
+	type: "Issue",
+	action: "update",
+	organizationId: "org1",
+	webhookTimestamp: Date.now(),
+	data: { id: "iss1", identifier: "JOP-1", state: { type } },
+	updatedFrom: { stateId: "old" },
+	...over,
+});
+
+// Mocks GitHub's tracking issue 7 on top of setup's fetch; returns the writes made to it.
+function trackingMock(t, state = "open") {
+	const inner = globalThis.fetch;
+	const writes = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		if (String(url).endsWith("/repos/o/r/issues/7")) {
+			if (init?.method === "PATCH") writes.push({ patch: JSON.parse(init.body) });
+			return Response.json({ state });
+		}
+		if (String(url).endsWith("/repos/o/r/issues/7/comments")) {
+			writes.push({ comment: JSON.parse(init.body).body });
+			return Response.json({}, { status: 201 });
+		}
+		return inner(url, init);
+	});
+	return writes;
+}
+
+test("Done closes the tracking issue as completed with a comment", async (t) => {
+	const { env, calls } = await setup(t);
+	const writes = trackingMock(t);
+	assert.equal(await (await post(env, finished("completed"))).text(), "closed");
+	assert.match(writes[0].comment, /JOP-1 is done in Linear/);
+	assert.deepEqual(writes[1].patch, { state: "closed", state_reason: "completed" });
+	assert.equal(dispatches(calls).length, 0);
+});
+
+test("Canceled closes the tracking issue as not planned", async (t) => {
+	const { env } = await setup(t);
+	const writes = trackingMock(t);
+	await post(env, finished("canceled"));
+	assert.deepEqual(writes.at(-1).patch, { state: "closed", state_reason: "not_planned" });
+});
+
+test("the session's repository and tracking issue are used first", async (t) => {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO sessions (linear_issue_id, repo, tracking_issue, agent_session_id) VALUES ('iss1','o/r',7,'s')");
+	const writes = trackingMock(t);
+	await post(env, finished("completed"));
+	assert.equal(writes.length, 2);
+});
+
+test("an already-closed tracking issue is left alone", async (t) => {
+	const { env } = await setup(t);
+	const writes = trackingMock(t, "closed");
+	assert.equal(await (await post(env, finished("completed"))).text(), "ignored: already closed");
+	assert.equal(writes.length, 0);
+});
+
+test("a Linear issue with no tracking issue is ignored", async (t) => {
+	const { env } = await setup(t);
+	const inner = globalThis.fetch;
+	t.mock.method(globalThis, "fetch", async (url, init) =>
+		String(url).endsWith("/graphql") && JSON.parse(init.body).query.includes("attachments")
+			? Response.json({ data: { issue: { attachments: { nodes: [] } } } })
+			: inner(url, init));
+	assert.equal(await (await post(env, finished("completed"))).text(), "ignored: no tracking issue");
+});
+
+test("a Linear issue in an unlinked team is ignored", async (t) => {
+	const { env } = await setup(t);
+	t.issue = { team: { id: "other" }, project: null };
+	const writes = trackingMock(t);
+	assert.equal(await (await post(env, finished("completed"))).text(), "ignored: no tracking issue");
+	assert.equal(writes.length, 0);
+});
+
+test("issue updates that don't change to a finished state are ignored", async (t) => {
+	const { env } = await setup(t);
+	const writes = trackingMock(t);
+	await post(env, finished("started"), { delivery: "a" });
+	await post(env, finished("completed", { updatedFrom: { title: "x" } }), { delivery: "b" });
+	assert.equal(writes.length, 0);
+});
+
+test("a failed close lets Linear's retry through", async (t) => {
+	const { env } = await setup(t);
+	const inner = globalThis.fetch;
+	t.mock.method(globalThis, "fetch", async (url, init) =>
+		String(url).endsWith("/repos/o/r/issues/7") ? new Response(null, { status: 500 }) : inner(url, init));
+	assert.equal((await post(env, finished("completed"))).status, 502);
+	assert.equal(env.DB.raw.prepare("select count(*) n from events").get().n, 0);
+});
+
 test("tokens are stored encrypted", async (t) => {
 	const { env } = await setup(t);
 	const row = env.DB.raw.prepare("select * from workspaces").get();
