@@ -44,12 +44,19 @@ async function setup(t) {
 	const calls = [];
 	// The issue's team and project, as Linear reports them; a test can change them.
 	t.issue = { team: { id: "team1" }, project: null };
+	// The issue's workflow state and its team's started states.
+	t.start = startState("backlog");
 	t.mock.method(globalThis, "fetch", async (url, init) => {
 		const body = init?.body ? JSON.parse(init.body) : undefined;
 		calls.push({ url: String(url), body });
 		if (String(url).endsWith("/graphql")) {
 			const q = body.query;
 			if (q.includes("team{id}")) return Response.json({ data: { issue: t.issue } });
+			if (q.includes("team{states")) return Response.json({ data: { issue: t.start } });
+			if (q.includes("issueUpdate")) {
+				if (t.updateFails) return Response.json({ errors: [{ message: "boom" }] });
+				return Response.json({ data: { issueUpdate: { success: true } } });
+			}
 			if (q.includes("attachments")) return Response.json({ data: { issue: { attachments: { nodes: [{ url: "https://github.com/o/r/issues/7" }] } } } });
 			return Response.json({ data: { agentActivityCreate: { success: true } } });
 		}
@@ -59,6 +66,12 @@ async function setup(t) {
 	});
 	return { env, calls };
 }
+
+const startState = (type) => ({
+	state: { type },
+	team: { states: { nodes: [{ id: "st-review", position: 3 }, { id: "st-progress", position: 2 }] } },
+});
+const updates = (calls) => calls.filter((c) => c.body?.query?.includes("issueUpdate")).map((c) => c.body.variables);
 
 const event = (over = {}, session = {}) => ({
 	type: "AgentSessionEvent",
@@ -325,4 +338,42 @@ test("install redirects to Linear with actor=app", async () => {
 	const u = new URL(r.headers.get("location"));
 	assert.equal(u.searchParams.get("actor"), "app");
 	assert.match(u.searchParams.get("scope"), /app:mentionable/);
+});
+
+test("a Backlog issue moves to the team's first started state before the dispatch", async (t) => {
+	const { env, calls } = await setup(t);
+	assert.equal((await post(env, event())).status, 202);
+	assert.deepEqual(updates(calls), [{ id: "iss1", s: "st-progress" }]);
+	assert.ok(calls.findIndex((c) => c.body?.query?.includes("issueUpdate")) < calls.findIndex((c) => c.url.includes("/dispatches")));
+});
+
+test("an Unstarted issue moves too", async (t) => {
+	const { env, calls } = await setup(t);
+	t.start = startState("unstarted");
+	await post(env, event());
+	assert.equal(updates(calls).length, 1);
+});
+
+for (const type of ["started", "completed", "canceled"]) {
+	test(`a ${type} issue is not moved`, async (t) => {
+		const { env, calls } = await setup(t);
+		t.start = startState(type);
+		assert.equal((await post(env, event())).status, 202);
+		assert.equal(updates(calls).length, 0);
+		assert.equal(dispatches(calls).length, 1);
+	});
+}
+
+test("an issue from an unlinked team is not moved", async (t) => {
+	const { env, calls } = await setup(t);
+	t.issue = { team: { id: "team2" }, project: null };
+	await post(env, event());
+	assert.equal(updates(calls).length, 0);
+});
+
+test("a failed move is logged and the run still dispatches", async (t) => {
+	const { env, calls } = await setup(t);
+	t.updateFails = true;
+	assert.equal((await post(env, event())).status, 202);
+	assert.equal(dispatches(calls).length, 1);
 });
