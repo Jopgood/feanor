@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
 	chooseNext,
 	consoleTask,
 	isEnabled,
+	loadFactory,
+	makeResolver,
+	mergeFactory,
 	resolveTask,
 	extractResult,
 	linearUploads,
@@ -175,4 +181,65 @@ test("fetchLinearUploads downloads through the relay and never reads LINEAR_API_
 	assert.ok(!calls.some((c) => c.u === url));
 	// No relay: nothing to do.
 	assert.deepEqual(await fetchLinearUploads(state, { env: base, fetchFn, dry: false }), []);
+});
+
+function tree(files) {
+	const dir = mkdtempSync(join(tmpdir(), "factory-"));
+	for (const [path, text] of Object.entries(files)) {
+		mkdirSync(join(dir, path, ".."), { recursive: true });
+		writeFileSync(join(dir, path), text);
+	}
+	return dir;
+}
+
+test("resolve: the repository's file wins over the default", () => {
+	const repo = tree({ "stages/a.md": "mine" });
+	const defaults = tree({ "stages/a.md": "theirs" });
+	assert.equal(makeResolver(repo, defaults)("stages/a.md"), join(repo, "stages/a.md"));
+});
+
+test("resolve: falls back to the default", () => {
+	const repo = tree({});
+	const defaults = tree({ "stages/a.md": "theirs" });
+	assert.equal(makeResolver(repo, defaults)("stages/a.md"), join(defaults, "stages/a.md"));
+});
+
+test("resolve: both roots the same directory", () => {
+	const dir = tree({ "stages/a.md": "same" });
+	assert.equal(makeResolver(dir, dir)("stages/a.md"), join(dir, "stages/a.md"));
+});
+
+const yaml = (name, blueprint) =>
+	`name: ${name}\n${blueprint ? `blueprint:\n  start:\n    to: ${blueprint}\n` : ""}`;
+
+test("blueprint merge: repo name kept, default blueprint when repo has none", () => {
+	const defaults = tree({ "factory.yaml": yaml("feanor", "triage") });
+	const repo = tree({ "factory.yaml": yaml("mine") });
+	const { factory } = loadFactory(repo, defaults);
+	assert.equal(factory.name, "mine");
+	assert.equal(factory.blueprint.start.to, "triage");
+});
+
+test("blueprint merge: a repo blueprint replaces the default", () => {
+	const defaults = tree({ "factory.yaml": yaml("feanor", "triage") });
+	const repo = tree({ "factory.yaml": yaml("mine", "custom") });
+	assert.equal(loadFactory(repo, defaults).factory.blueprint.start.to, "custom");
+	assert.deepEqual(mergeFactory({ a: 1, b: { x: 1 } }, { b: { y: 2 } }), { a: 1, b: { y: 2 } });
+});
+
+test("loadFactory reads workers and prompt.file through both roots", () => {
+	const defaults = tree({
+		"factory.yaml": "name: f\nblueprint:\n  s:\n    prompt:\n      file: stages/s.md\n",
+		"stages/s.md": "default stage",
+		"workers/w/worker.md": "---\nmodel: x\n---\ndefault worker",
+	});
+	const repo = tree({ "factory.yaml": "name: mine\n", "workers/w/worker.md": "---\nmodel: y\n---\nmine" });
+	const def = loadFactory(repo, defaults);
+	assert.equal(def.prompt(def.factory.blueprint.s), "default stage");
+	assert.equal(def.worker("w").body, "mine");
+});
+
+test("loadFactory fails clearly when the repository has no factory.yaml", () => {
+	const defaults = tree({ "factory.yaml": yaml("feanor", "triage") });
+	assert.throws(() => loadFactory(tree({}), defaults), /No factory\.yaml/);
 });

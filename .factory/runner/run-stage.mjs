@@ -28,7 +28,10 @@ import { oidcToken, relayUrl, report } from "./report.mjs";
 
 export { isMention, readState, writeState };
 
-const FACTORY_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Definition files come from two roots: the repository's `.factory/` and
+// Feanor's defaults (the runner's parent directory, at the same version).
+const repoDir = join(process.env.GITHUB_WORKSPACE ?? process.cwd(), ".factory");
+const defaultsDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MAX_STAGES_PER_RUN = 8;
 const DRY = process.env.FACTORY_DRY_RUN === "1";
@@ -142,17 +145,35 @@ const comment = (issue, text) =>
 
 // ---------- factory definition ----------
 
-function loadFactory() {
-	const factory = parseYaml(
-		readFileSync(join(FACTORY_DIR, "factory.yaml"), "utf8"),
+/** Finds a definition file: the repository's wins, then Feanor's default. */
+export function makeResolver(repo, defaults) {
+	return (path) => {
+		const mine = join(repo, path);
+		return existsSync(mine) ? mine : join(defaults, path);
+	};
+}
+
+/** Repository `factory.yaml` over the default, per top-level key; the repository's key wins whole. */
+export function mergeFactory(defaults, mine) {
+	return { ...defaults, ...mine };
+}
+
+export function loadFactory(repo = repoDir, defaults = defaultsDir) {
+	const resolve = makeResolver(repo, defaults);
+	if (!existsSync(join(repo, "factory.yaml")))
+		throw new Error(
+			`No factory.yaml in ${repo}: every repository needs one (name, repositories).`,
+		);
+	const factory = mergeFactory(
+		parseYaml(readFileSync(join(defaults, "factory.yaml"), "utf8")) ?? {},
+		parseYaml(readFileSync(join(repo, "factory.yaml"), "utf8")) ?? {},
 	);
-	const read = (p) =>
-		parseFrontmatter(readFileSync(join(FACTORY_DIR, p), "utf8"));
+	const read = (p) => parseFrontmatter(readFileSync(resolve(p), "utf8"));
 	const automation = (name) => read(`automations/${name}/automation.md`);
 	const worker = (name) => read(`workers/${name}/worker.md`);
 	const prompt = (stage) =>
 		stage.prompt?.file
-			? readFileSync(join(FACTORY_DIR, stage.prompt.file), "utf8")
+			? readFileSync(resolve(stage.prompt.file), "utf8")
 			: (stage.prompt ?? "");
 	return { factory, automation, worker, prompt };
 }
@@ -300,7 +321,7 @@ function buildPrompt(def, stageName, stage, state, uploads = []) {
 		.join("\n");
 	return `You are running stage \`${stageName}\` of the Feanor blueprint, on a GitHub Actions runner for ${repo}.
 
-Factory definition files live in \`.factory/\` at the repo root: resolve paths like \`skills/merge-risk/SKILL.md\` or \`stages/spec.md\` there. \`gh\` is authenticated for this repository. The tracking issue is #${state.issue}: this task is already about that issue, so never offer to pick it up.${state.linear ? " The requester follows this task in Linear: your `message` is posted there, so don't mention threads or where it appears. Never comment on the GitHub issue yourself; put findings in `message` or the pull request." : ""}
+Factory definition files live in two roots: the repository's \`${repoDir}\` and Feanor's defaults in \`${defaultsDir}\`. Resolve paths like \`skills/merge-risk/SKILL.md\` or \`stages/spec.md\` in the repository's root first; the repository's file wins, and the defaults are the fallback. \`gh\` is authenticated for this repository. The tracking issue is #${state.issue}: this task is already about that issue, so never offer to pick it up.${state.linear ? " The requester follows this task in Linear: your `message` is posted there, so don't mention threads or where it appears. Never comment on the GitHub issue yourself; put findings in `message` or the pull request." : ""}
 
 Humans cannot chat with you while you run. When you need the requester (clarifying questions, spec approval), put everything for them in \`message\`, set \`next\` to \`"wait"\`, and stop; their reply on the issue resumes this stage with the conversation below. The foreman posts \`message\` on the issue for you.
 
