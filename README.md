@@ -27,7 +27,7 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
 
 | Piece        | Where                                                                    |
 | ------------ | ------------------------------------------------------------------------ |
-| Trigger      | `.github/workflows/factory.yml`                                          |
+| Trigger      | `.github/workflows/factory.yml`, a reusable workflow; each repository calls it |
 | Runner       | `.factory/runner/run-stage.mjs`                                          |
 | Definition   | `.factory/`: `factory.yaml`, workers, stages, skills, automations         |
 | Task state   | One hidden comment on the tracking issue                                 |
@@ -55,6 +55,8 @@ Then mention `@feanor` on a Linear issue (or assign it to Feanor) to start a run
 
 ## Self-hosting
 
+**Forking the factory?** Nothing to edit. The workflow checks out the repository it lives in, at the commit it was called at (`job.workflow_repository` and `job.workflow_sha`), so calling `<you>/feanor/.github/workflows/factory.yml@v1` runs your fork's runner and defaults. When that repository is the calling one, as in Feanor's own `factory-self.yml`, the second checkout is skipped.
+
 Feanor has one mode: hosted. Run your own control plane when you want your own Linear app and GitHub App, or your own data. It is a Cloudflare Worker with a D1 database, and it serves any number of Linear workspaces and repositories. Comments at the end of `.factory/relay/wrangler.jsonc` list every variable and secret.
 
 **Moving from single mode?** Single mode is gone: personal tokens (`GITHUB_TOKEN`, `LINEAR_API_KEY`), the Linear label poll, the `/linear` webhook and the workflow's schedule no longer exist. Follow these steps instead, then remove the old secrets.
@@ -76,7 +78,30 @@ npx wrangler d1 migrations apply feanor --remote
 
 The factory pushes and opens pull requests as the Feanor GitHub App, not with the workflow's own token, so no repository setting needs changing: neither "Read and write permissions" nor "Allow GitHub Actions to create and approve pull requests". The runner gets a short-lived installation token for its own repository from the relay (`POST /runner/token`, authenticated by the job's OIDC token) and renews it during long runs. GitHub starts no workflows for work done with a workflow's own token, so this is what makes CI start on factory pull requests without approval. The App needs Contents, Pull requests, Issues and Workflows write. Pull requests and comments show as the App's bot; commits are authored as `feanor[bot]`. If the relay can't be reached, the run falls back to the workflow token and warns.
 
-Work starts only when someone mentions or assigns Feanor in Linear. Workers follow your repository's `AGENTS.md` for which checks to run; add your project's own setup to the Install step in `factory.yml` if it needs more than `pnpm install`.
+Work starts only when someone mentions or assigns Feanor in Linear. Workers follow your repository's `AGENTS.md` for which checks to run; the Install step runs `pnpm install --frozen-lockfile` when the repository has a `pnpm-lock.yaml`, and workers can run any other setup themselves.
+
+## Layout, versions and releasing
+
+Feanor's machinery lives in this repository, under version tags. A repository that uses it holds only a short caller, its own `.factory/factory.yaml` and any overrides.
+
+- **Caller.** `.github/workflows/factory.yml` in your repository is [`.factory/templates/factory-caller.yml`](.factory/templates/factory-caller.yml): the triggers, `run-name` and `permissions` (a called workflow can't set them), and one job, `uses: Jopgood/feanor/.github/workflows/factory.yml@v1` with `secrets: inherit`. `repository_dispatch` has no `types:` list, so a new dispatch type needs no edit in your repository.
+- **Two roots.** The reusable workflow checks out your repository at the workspace root, and Feanor at the called version into `.feanor/` (excluded through `.git/info/exclude`, so workers never commit it). The runner runs from `.feanor/.factory/runner/`. Stages, workers, skills, automations and any `file:` path resolve from your `.factory/` first, then Feanor's `.factory/` at the same version. A file in your repository replaces the default of the same path entirely. Your `factory.yaml` is merged over Feanor's per top-level key; a key you set wins whole, and a missing `blueprint` comes from Feanor.
+- **Feanor on itself.** [`factory-self.yml`](.github/workflows/factory-self.yml) calls `./.github/workflows/factory.yml`, so a change is tested before it is tagged. Both roots are the same directory and the second checkout is skipped.
+- **Concurrency.** Set per job in the reusable workflow: one task per issue, queued rather than cancelled, and `console-stop` in its own group.
+- **Versions.** `v1` is a floating tag that callers pin to. Moving it upgrades every repository on it at once. A breaking change gets `v2`, with release notes saying what to change in callers.
+- **Upgrading.** Nothing to do for a move within `v1`. For a new major, change `@v1` in your caller.
+
+### Releasing
+
+Every release has a fixed tag and release notes. `v1` is moved by hand; there is no release workflow yet.
+
+```bash
+# On main, after CI passes and a run of factory-self.yml has completed a task:
+gh release create v1.2.0 --target main --generate-notes
+git tag -f v1 v1.2.0 && git push -f origin v1
+```
+
+Roll back by moving `v1` to the previous fixed tag: `git tag -f v1 v1.1.0 && git push -f origin v1`.
 
 ## Develop
 

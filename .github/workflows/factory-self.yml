@@ -1,0 +1,32 @@
+# Feanor's own caller: runs the factory on this repository from the local
+# workflow, so a change is tested before it is tagged. Both roots are the same
+# directory, so the second checkout is skipped. Other repositories use
+# .factory/templates/factory-caller.yml.
+# Triggers, run-name and permissions stay here: a called workflow can't set them.
+name: factory
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+  # No types list: a new dispatch type needs no edit here. The runner filters on the action.
+  repository_dispatch:
+  workflow_dispatch:
+
+# Shows in the console's Runs table; the stage is only known to the runner.
+run-name: factory #${{ github.event.issue.number || github.event.client_payload.issue || '-' }} ${{ github.event.action || github.event_name }}
+
+permissions:
+  # actions: write lets workers start CI on their branches (gh workflow run).
+  actions: write
+  contents: write
+  # id-token: write lets the runner report to the Feanor control plane with an OIDC token.
+  id-token: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  factory:
+    uses: ./.github/workflows/factory.yml
+    secrets: inherit

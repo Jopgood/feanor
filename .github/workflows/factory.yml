@@ -1,41 +1,14 @@
-# Feanor: the always-on trigger layer.
-# Each event runs .factory/runner/run-stage.mjs, which walks the blueprint in
-# .factory/factory.yaml with headless Claude Code workers.
+# Feanor: the always-on trigger layer, as a reusable workflow.
+# A repository's own factory.yml calls this at a version tag
+# (<owner>/feanor/.github/workflows/factory.yml@v1). Triggers, run-name and
+# permissions live in the caller: a called workflow can't set them.
+# Each event runs run-stage.mjs, which walks the blueprint in factory.yaml with
+# headless Claude Code workers. The calling repository is the workspace root;
+# Feanor's own files are checked out at the called version into .feanor/.
 name: factory
 
 on:
-  issues:
-    types: [labeled]
-  issue_comment:
-    types: [created]
-  repository_dispatch:
-    types:
-      - error-monitor
-      - linear-agent
-      - github-review
-      - console-reply
-      - console-approve
-      - console-retry
-      - console-stop
-      - github-review
-
-# Shows in the console's Runs table; the stage is only known to the runner.
-run-name: factory #${{ github.event.issue.number || github.event.client_payload.issue || '-' }} ${{ github.event.action || github.event_name }}
-
-# One task per issue at a time; queued events run after the current one.
-# console-stop gets its own group so it doesn't queue behind the run it stops.
-concurrency:
-  group: ${{ github.event.action == 'console-stop' && format('factory-stop-{0}', github.run_id) || format('factory-{0}', github.event.issue.number || github.event.client_payload.issue || github.run_id) }}
-  cancel-in-progress: false
-
-permissions:
-  # actions: write lets workers start CI on their branches (gh workflow run).
-  actions: write
-  contents: write
-  # id-token: write lets the runner report to the Feanor control plane with an OIDC token.
-  id-token: write
-  issues: write
-  pull-requests: write
+  workflow_call:
 
 jobs:
   # Writes `stopped` into the task state; the console cancels the Actions run itself.
@@ -43,12 +16,45 @@ jobs:
     if: github.event_name == 'repository_dispatch' && github.event.action == 'console-stop'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # console-stop gets its own group so it doesn't queue behind the run it stops.
+    concurrency:
+      group: factory-stop-${{ github.run_id }}
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Which repository holds this workflow, and at which commit: taken from the
+      # workflow's own identity, so a fork's runner is used when a fork is called.
+      - name: Locate Feanor
+        env:
+          WF_REPO: ${{ job.workflow_repository }}
+          WF_REF: ${{ github.job_workflow_ref }}
+          WF_SHA: ${{ job.workflow_sha || github.job_workflow_sha }}
+        run: |
+          repo="${WF_REPO:-${WF_REF%%/.github/workflows/*}}"
+          echo "Feanor: $repo at $WF_SHA"
+          echo "FEANOR_REPO=$repo" >> "$GITHUB_ENV"
+          echo "FEANOR_SHA=$WF_SHA" >> "$GITHUB_ENV"
+          # Feanor running on itself: both roots are the workspace.
+          if [ "$repo" = "$GITHUB_REPOSITORY" ]; then echo "FEANOR_DIR=." >> "$GITHUB_ENV"; else echo "FEANOR_DIR=.feanor" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@v7
         with:
           sparse-checkout: .factory
+      # Feanor's runner and default definitions, at the version being run.
+      # Skipped when Feanor runs on itself: both roots are then the workspace.
+      - name: Check out Feanor
+        if: env.FEANOR_DIR != '.'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.FEANOR_REPO }}
+          ref: ${{ env.FEANOR_SHA }}
+          path: .feanor
+          sparse-checkout: |
+            .factory
+            !.factory/relay
+          persist-credentials: false
+      - name: Keep Feanor's files out of commits
+        run: echo ".feanor/" >> .git/info/exclude
       # Use the repository's own pnpm when its package.json names one, so
       # pnpm/action-setup never sees two versions. Otherwise the runner's.
       - name: Choose pnpm
@@ -58,20 +64,20 @@ jobs:
             let pm;
             try { pm = JSON.parse(fs.readFileSync("package.json", "utf8")).packageManager; } catch {}
             if (!pm?.startsWith("pnpm@")) process.exit(0);
-            const f = ".factory/runner/package.json";
+            const f = process.env.FEANOR_DIR + "/.factory/runner/package.json";
             const j = JSON.parse(fs.readFileSync(f, "utf8"));
             j.packageManager = pm;
             fs.writeFileSync(f, JSON.stringify(j, null, "\t") + "\n");
           '
       - uses: pnpm/action-setup@v6
         with:
-          package_json_file: .factory/runner/package.json
+          package_json_file: ${{ env.FEANOR_DIR }}/.factory/runner/package.json
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: |
-          pnpm install --dir .factory/runner --ignore-workspace --no-lockfile --silent
-          node .factory/runner/run-stage.mjs
+          pnpm install --dir "$FEANOR_DIR/.factory/runner" --ignore-workspace --no-lockfile --silent
+          node "$FEANOR_DIR/.factory/runner/run-stage.mjs"
 
   run:
     # Cheap pre-filter; the runner re-checks everything.
@@ -84,6 +90,10 @@ jobs:
         github.event.action != 'console-stop')
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # One task per issue at a time; queued events run after the current one.
+    concurrency:
+      group: factory-${{ github.event.issue.number || github.event.client_payload.issue || github.run_id }}
+      cancel-in-progress: false
     env:
       # The runner swaps this for the Feanor GitHub App's installation token
       # (see .factory/runner/app-token.mjs): pushes and pull requests made with
@@ -95,11 +105,40 @@ jobs:
       FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL }}
       FACTORY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      # Which repository holds this workflow, and at which commit: taken from the
+      # workflow's own identity, so a fork's runner is used when a fork is called.
+      - name: Locate Feanor
+        env:
+          WF_REPO: ${{ job.workflow_repository }}
+          WF_REF: ${{ github.job_workflow_ref }}
+          WF_SHA: ${{ job.workflow_sha || github.job_workflow_sha }}
+        run: |
+          repo="${WF_REPO:-${WF_REF%%/.github/workflows/*}}"
+          echo "Feanor: $repo at $WF_SHA"
+          echo "FEANOR_REPO=$repo" >> "$GITHUB_ENV"
+          echo "FEANOR_SHA=$WF_SHA" >> "$GITHUB_ENV"
+          # Feanor running on itself: both roots are the workspace.
+          if [ "$repo" = "$GITHUB_REPOSITORY" ]; then echo "FEANOR_DIR=." >> "$GITHUB_ENV"; else echo "FEANOR_DIR=.feanor" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           # The runner sets git's credentials itself, to the App's token.
           persist-credentials: false
+      # Feanor's runner and default definitions, at the version being run.
+      # Skipped when Feanor runs on itself: both roots are then the workspace.
+      - name: Check out Feanor
+        if: env.FEANOR_DIR != '.'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.FEANOR_REPO }}
+          ref: ${{ env.FEANOR_SHA }}
+          path: .feanor
+          sparse-checkout: |
+            .factory
+            !.factory/relay
+          persist-credentials: false
+      - name: Keep Feanor's files out of commits
+        run: echo ".feanor/" >> .git/info/exclude
 
       # Use the repository's own pnpm when its package.json names one, so
       # pnpm/action-setup never sees two versions. Otherwise the runner's.
@@ -110,14 +149,14 @@ jobs:
             let pm;
             try { pm = JSON.parse(fs.readFileSync("package.json", "utf8")).packageManager; } catch {}
             if (!pm?.startsWith("pnpm@")) process.exit(0);
-            const f = ".factory/runner/package.json";
+            const f = process.env.FEANOR_DIR + "/.factory/runner/package.json";
             const j = JSON.parse(fs.readFileSync(f, "utf8"));
             j.packageManager = pm;
             fs.writeFileSync(f, JSON.stringify(j, null, "\t") + "\n");
           '
       - uses: pnpm/action-setup@v6
         with:
-          package_json_file: .factory/runner/package.json
+          package_json_file: ${{ env.FEANOR_DIR }}/.factory/runner/package.json
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -126,7 +165,7 @@ jobs:
         run: |
           # The project's own dependencies, so workers can build and test.
           if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; fi
-          pnpm install --dir .factory/runner --ignore-workspace --no-lockfile --silent
+          pnpm install --dir "$FEANOR_DIR/.factory/runner" --ignore-workspace --no-lockfile --silent
           npm install -g @anthropic-ai/claude-code
           # GitHub credits commits by email. This is the Actions bot's own
           # address; feanor@users.noreply.github.com would credit a real
@@ -139,7 +178,7 @@ jobs:
       - name: Run factory
         env:
           FACTORY_ARTIFACTS: ${{ runner.temp }}/factory-artifacts
-        run: node .factory/runner/run-stage.mjs
+        run: node "$FEANOR_DIR/.factory/runner/run-stage.mjs"
 
       - name: Upload run artifacts
         if: always()
