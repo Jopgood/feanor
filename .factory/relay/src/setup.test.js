@@ -199,3 +199,88 @@ test("uninstalling the Linear app deletes the token and the links", async (t) =>
 	assert.deepEqual(e.DB.raw.prepare("select linear_org_id o from workspaces").all().map((x) => x.o), ["org2"]);
 	assert.deepEqual(e.DB.raw.prepare("select linear_org_id o from links").all().map((x) => x.o), ["org2"]);
 });
+
+// ---------- Sign in with GitHub ----------
+
+const get = (e, path, c) => relay.fetch(new Request(`https://x${path}`, c ? { headers: { cookie: c } } : {}), e);
+
+test("/signin/github redirects to the App's user authorization with a state cookie", async () => {
+	const r = await get(env(), "/signin/github?next=/console");
+	const loc = new URL(r.headers.get("location"));
+	assert.equal(loc.origin + loc.pathname, "https://github.com/login/oauth/authorize");
+	assert.equal(loc.searchParams.get("client_id"), "cid");
+	assert.equal(loc.searchParams.get("redirect_uri"), "https://x/install/github");
+	const cookie = r.headers.get("set-cookie");
+	assert.ok(cookie.includes(`feanor_signin=${loc.searchParams.get("state")}:%2Fconsole`));
+	// An off-site return path falls back to /setup.
+	const evil = await get(env(), "/signin/github?next=//evil.example");
+	assert.match(evil.headers.get("set-cookie"), /:%2Fsetup;/);
+});
+
+test("the sign-in callback keeps the installations the user can see and returns to /setup", async (t) => {
+	const e = env();
+	e.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r'), (10, 'o/other')");
+	t.mock.method(globalThis, "fetch", async (url) =>
+		String(url).includes("oauth/access_token") ? Response.json({ access_token: "u" })
+			: Response.json({ installations: [{ id: 9 }, { id: 77 }] }));
+	const ok = await get(e, "/install/github?code=c&state=abc", "feanor_signin=abc:%2Fsetup");
+	assert.equal(ok.status, 302);
+	assert.equal(ok.headers.get("location"), "/setup");
+	const session = ok.headers.getSetCookie().find((c) => c.startsWith("feanor_session="));
+	const back = await get(e, "/setup", session.split(";")[0]);
+	assert.equal(back.status, 200);
+	// Only installation 9 is both the user's and Feanor's.
+	const { readSession } = await import("./setup.js");
+	assert.deepEqual(readSession(e, new Request("https://x", { headers: { cookie: session.split(";")[0] } })).inst, [9]);
+});
+
+test("the sign-in callback rejects a missing or wrong state", async (t) => {
+	const e = env();
+	t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call GitHub"); });
+	assert.equal((await get(e, "/install/github?code=c&state=abc")).status, 400);
+	assert.equal((await get(e, "/install/github?code=c&state=abc", "feanor_signin=zzz:%2Fsetup")).status, 400);
+});
+
+test("signing in without access to any installation does not write a session", async (t) => {
+	const e = env();
+	e.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
+	t.mock.method(globalThis, "fetch", async (url) =>
+		String(url).includes("oauth/access_token") ? Response.json({ access_token: "u" })
+			: Response.json({ installations: [{ id: 55 }] }));
+	const r = await get(e, "/install/github?code=c&state=abc", "feanor_signin=abc:%2Fsetup");
+	assert.equal(r.status, 403);
+	assert.equal(r.headers.get("set-cookie"), null);
+	assert.match(await r.text(), /No access/);
+});
+
+test("signing in keeps the Linear part of the session", async (t) => {
+	const e = env();
+	e.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
+	t.mock.method(globalThis, "fetch", async (url) =>
+		String(url).includes("oauth/access_token") ? Response.json({ access_token: "u" })
+			: Response.json({ installations: [{ id: 9 }] }));
+	const r = await get(e, "/install/github?code=c&state=abc", `feanor_signin=abc:%2Fsetup; ${cookie(e, { org: "org1", inst: [] })}`);
+	const { readSession } = await import("./setup.js");
+	const s = r.headers.getSetCookie().find((c) => c.startsWith("feanor_session=")).split(";")[0];
+	assert.deepEqual(readSession(e, new Request("https://x", { headers: { cookie: s } })), { org: "org1", inst: [9], exp: readSession(e, new Request("https://x", { headers: { cookie: s } })).exp });
+});
+
+test("an expired session asks to sign in, not to install, once the App is installed", async () => {
+	const e = env();
+	e.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
+	const old = sessionCookie(e, { org: "org1", inst: [9] }, Date.now() - 9 * 24 * 3600 * 1000).split(";")[0];
+	const body = await (await get(e, "/setup", old)).text();
+	assert.match(body, /session has expired/);
+	assert.match(body, /\/signin\/github/);
+	assert.doesNotMatch(body, /Install the GitHub App/);
+	// With no installation anywhere, the install link stays.
+	const none = env();
+	assert.match(await (await get(none, "/setup")).text(), /Install the GitHub App/);
+});
+
+test("a session with only the Linear part asks to sign in to make changes", async (t) => {
+	const e = await ready(t);
+	const body = await (await get(e, "/setup", cookie(e, { org: "org1", inst: [] }))).text();
+	assert.match(body, /Sign in with GitHub<\/a> to make changes/);
+	assert.doesNotMatch(body, /Install the GitHub App/);
+});
