@@ -1,6 +1,6 @@
 # Feanor: the always-on trigger layer, as a reusable workflow.
 # A repository's own factory.yml calls this at a version tag
-# (Jopgood/feanor/.github/workflows/factory.yml@v1). Triggers, run-name and
+# (<owner>/feanor/.github/workflows/factory.yml@v1). Triggers, run-name and
 # permissions live in the caller: a called workflow can't set them.
 # Each event runs run-stage.mjs, which walks the blueprint in factory.yaml with
 # headless Claude Code workers. The calling repository is the workspace root;
@@ -22,20 +22,32 @@ jobs:
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
-      FEANOR_DIR: ${{ github.repository == 'Jopgood/feanor' && '.' || '.feanor' }}
     steps:
+      # Which repository holds this workflow, and at which commit: taken from the
+      # workflow's own identity, so a fork's runner is used when a fork is called.
+      - name: Locate Feanor
+        env:
+          WF_REPO: ${{ job.workflow_repository }}
+          WF_REF: ${{ github.job_workflow_ref }}
+          WF_SHA: ${{ job.workflow_sha || github.job_workflow_sha }}
+        run: |
+          repo="${WF_REPO:-${WF_REF%%/.github/workflows/*}}"
+          echo "Feanor: $repo at $WF_SHA"
+          echo "FEANOR_REPO=$repo" >> "$GITHUB_ENV"
+          echo "FEANOR_SHA=$WF_SHA" >> "$GITHUB_ENV"
+          # Feanor running on itself: both roots are the workspace.
+          if [ "$repo" = "$GITHUB_REPOSITORY" ]; then echo "FEANOR_DIR=." >> "$GITHUB_ENV"; else echo "FEANOR_DIR=.feanor" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@v7
         with:
           sparse-checkout: .factory
       # Feanor's runner and default definitions, at the version being run.
       # Skipped when Feanor runs on itself: both roots are then the workspace.
       - name: Check out Feanor
-        if: github.repository != 'Jopgood/feanor'
+        if: env.FEANOR_DIR != '.'
         uses: actions/checkout@v7
         with:
-          repository: Jopgood/feanor
-          # job.workflow_sha is this workflow's own commit; github.job_workflow_sha is the fallback.
-          ref: ${{ job.workflow_sha || github.job_workflow_sha }}
+          repository: ${{ env.FEANOR_REPO }}
+          ref: ${{ env.FEANOR_SHA }}
           path: .feanor
           sparse-checkout: |
             .factory
@@ -83,7 +95,6 @@ jobs:
       group: factory-${{ github.event.issue.number || github.event.client_payload.issue || github.run_id }}
       cancel-in-progress: false
     env:
-      FEANOR_DIR: ${{ github.repository == 'Jopgood/feanor' && '.' || '.feanor' }}
       # The runner swaps this for the Feanor GitHub App's installation token
       # (see .factory/runner/app-token.mjs): pushes and pull requests made with
       # github.token start no CI. This stays the fallback if minting fails.
@@ -94,6 +105,20 @@ jobs:
       FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL }}
       FACTORY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      # Which repository holds this workflow, and at which commit: taken from the
+      # workflow's own identity, so a fork's runner is used when a fork is called.
+      - name: Locate Feanor
+        env:
+          WF_REPO: ${{ job.workflow_repository }}
+          WF_REF: ${{ github.job_workflow_ref }}
+          WF_SHA: ${{ job.workflow_sha || github.job_workflow_sha }}
+        run: |
+          repo="${WF_REPO:-${WF_REF%%/.github/workflows/*}}"
+          echo "Feanor: $repo at $WF_SHA"
+          echo "FEANOR_REPO=$repo" >> "$GITHUB_ENV"
+          echo "FEANOR_SHA=$WF_SHA" >> "$GITHUB_ENV"
+          # Feanor running on itself: both roots are the workspace.
+          if [ "$repo" = "$GITHUB_REPOSITORY" ]; then echo "FEANOR_DIR=." >> "$GITHUB_ENV"; else echo "FEANOR_DIR=.feanor" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -102,12 +127,11 @@ jobs:
       # Feanor's runner and default definitions, at the version being run.
       # Skipped when Feanor runs on itself: both roots are then the workspace.
       - name: Check out Feanor
-        if: github.repository != 'Jopgood/feanor'
+        if: env.FEANOR_DIR != '.'
         uses: actions/checkout@v7
         with:
-          repository: Jopgood/feanor
-          # job.workflow_sha is this workflow's own commit; github.job_workflow_sha is the fallback.
-          ref: ${{ job.workflow_sha || github.job_workflow_sha }}
+          repository: ${{ env.FEANOR_REPO }}
+          ref: ${{ env.FEANOR_SHA }}
           path: .feanor
           sparse-checkout: |
             .factory

@@ -19,19 +19,31 @@ test("the factory workflow is reusable and sets no triggers of its own", () => {
 	assert.equal(wf.permissions, undefined);
 });
 
-test("both jobs check out Feanor at the called version into .feanor, unless it is the caller", () => {
+test("both jobs check out Feanor from the workflow's own repository and commit, unless it is the caller", () => {
 	const wf = load(".github/workflows/factory.yml");
 	for (const [name, job] of Object.entries(wf.jobs)) {
-		const co = job.steps.find((s) => s.uses?.startsWith("actions/checkout") && s.with?.repository === "Jopgood/feanor");
+		const locate = job.steps.find((s) => s.name === "Locate Feanor");
+		assert.ok(locate, `${name} locates Feanor`);
+		assert.match(locate.env.WF_REPO, /job\.workflow_repository/);
+		assert.match(locate.env.WF_REF, /github\.job_workflow_ref/);
+		assert.match(locate.env.WF_SHA, /job\.workflow_sha/);
+		assert.match(locate.env.WF_SHA, /github\.job_workflow_sha/);
+		assert.match(locate.run, /= "\$GITHUB_REPOSITORY"/);
+		const co = job.steps.find((s) => s.uses?.startsWith("actions/checkout") && s.with?.path === ".feanor");
 		assert.ok(co, `${name} has the second checkout`);
-		assert.equal(co.with.path, ".feanor");
-		assert.match(co.with.ref, /job\.workflow_sha/);
-		assert.match(co.with.ref, /github\.job_workflow_sha/);
+		assert.equal(co.with.repository, "${{ env.FEANOR_REPO }}");
+		assert.equal(co.with.ref, "${{ env.FEANOR_SHA }}");
 		assert.match(co.with["sparse-checkout"], /!\.factory\/relay/);
-		assert.match(co.if, /github\.repository != 'Jopgood\/feanor'/);
+		assert.equal(co.if, "env.FEANOR_DIR != '.'");
+		assert.ok(job.steps.indexOf(locate) < job.steps.indexOf(co));
 		assert.ok(job.steps.some((s) => /\.feanor\/.*info\/exclude/.test(s.run ?? "")), `${name} excludes .feanor/`);
-		assert.equal(job.env.FEANOR_DIR, "${{ github.repository == 'Jopgood/feanor' && '.' || '.feanor' }}");
+		assert.equal(job.env?.FEANOR_DIR, undefined);
 	}
+});
+
+test("factory.yml names no repository, so a fork runs its own code", () => {
+	const src = readFileSync(join(root, ".github/workflows/factory.yml"), "utf8");
+	assert.doesNotMatch(src, /Jopgood\/feanor/);
 });
 
 test("the runner runs from the checked-out Feanor, not the repository", () => {

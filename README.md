@@ -55,7 +55,7 @@ Then mention `@feanor` on a Linear issue (or assign it to Feanor) to start a run
 
 ## Self-hosting
 
-**Forking the factory?** Two lines in `.github/workflows/factory.yml` name this repository: the self-run check (`github.repository == 'Jopgood/feanor'`) and the second checkout's `repository: Jopgood/feanor`. Without a change, a fork would still check out this repository's runner. Change both to your fork's name; nothing else is tied to it.
+**Forking the factory?** Nothing to edit. The workflow checks out the repository it lives in, at the commit it was called at (`job.workflow_repository` and `job.workflow_sha`), so calling `<you>/feanor/.github/workflows/factory.yml@v1` runs your fork's runner and defaults. When that repository is the calling one, as in Feanor's own `factory-self.yml`, the second checkout is skipped.
 
 Feanor has one mode: hosted. Run your own control plane when you want your own Linear app and GitHub App, or your own data. It is a Cloudflare Worker with a D1 database, and it serves any number of Linear workspaces and repositories. Comments at the end of `.factory/relay/wrangler.jsonc` list every variable and secret.
 
