@@ -93,7 +93,7 @@ function fakeGitHub({ runs = [], states = {} } = {}) {
 		const path = url.replace("https://api.github.com", "");
 		calls.push({ path, method: init.method ?? "GET", body: init.body && JSON.parse(init.body) });
 		if (path === "/graphql") return reply({ data: { repository: { issues: { nodes: issues } } } });
-		if (path.includes("/actions/workflows/")) return reply({ workflow_runs: runs });
+		if (/^\/repos\/[^/]+\/[^/]+\/actions\/runs\?per_page/.test(path)) return reply({ workflow_runs: runs });
 		if (path.endsWith("/factory.yaml"))
 			return reply("name: F\nblueprint:\n  worker: foreman\n  stages:\n    triage: { worker: builder, to: spec }\n    spec: { worker: builder, to: end, prompt: hello }\n");
 		if (path.endsWith("/contents/.factory/workers")) return reply([{ type: "dir", name: "builder" }]);
@@ -132,12 +132,13 @@ test("GET /api/tasks derives status from state and runs", async () => {
 });
 
 test("GET /api/runs joins stage from task state", async () => {
-	const gh = fakeGitHub({ states, runs: [run(55, "factory #9 linear-issue", "completed"), run(56, "ci")] });
+	const gh = fakeGitHub({ states, runs: [run(55, "factory #9 linear-issue", "completed"), run(56, "factory")] });
 	const { runs } = await (await handleApi(req("/api/runs"), env, gh.fetchImpl, devAuth)).json();
 	assert.equal(runs[0].issue, 9);
 	assert.equal(runs[0].status, "success");
 	assert.equal(runs[0].durationSec, 90);
 	assert.equal(runs[1].issue, null);
+	assert.equal(runs.length, 2);
 });
 
 test("GET /api/blueprint and /api/automations read .factory", async () => {
@@ -186,6 +187,28 @@ test("stop dispatches console-stop and cancels the in-flight run", async () => {
 	assert.deepEqual(gh.calls.filter((c) => c.path.endsWith("/cancel")).map((c) => c.path), ["/repos/o/r/actions/runs/60/cancel"]);
 	assert.equal(gh.calls.find((c) => c.path.endsWith("/dispatches")).body.event_type, "console-stop");
 });
+
+// Which workflow file calls the factory doesn't matter: runs are found by name.
+for (const caller of ["factory.yml", "factory-self.yml"]) {
+	const callerRuns = () => [
+		{ ...run(60, "factory #8 linear-comment"), path: `.github/workflows/${caller}` },
+		{ ...run(61, "factory #8 console-stop"), path: `.github/workflows/${caller}` },
+		{ ...run(63, "ci"), path: ".github/workflows/ci.yml" },
+	];
+
+	test(`runs are listed when the caller is ${caller}`, async () => {
+		const gh = fakeGitHub({ states, runs: callerRuns() });
+		const { runs } = await (await handleApi(req("/api/runs"), env, gh.fetchImpl, devAuth)).json();
+		assert.deepEqual(runs.map((r) => r.id), [60, 61]);
+	});
+
+	test(`stop cancels the in-flight run when the caller is ${caller}`, async () => {
+		const gh = fakeGitHub({ states, runs: callerRuns() });
+		const r = await handleApi(req("/api/tasks/8/stop", "POST", {}), env, gh.fetchImpl, devAuth);
+		assert.deepEqual(await r.json(), { ok: true, cancelled: 1 });
+		assert.deepEqual(gh.calls.filter((c) => c.path.endsWith("/cancel")).map((c) => c.path), ["/repos/o/r/actions/runs/60/cancel"]);
+	});
+}
 
 test("non-local requests are refused and errors never leak the token", async () => {
 	const gh = fakeGitHub();

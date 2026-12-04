@@ -174,7 +174,7 @@ test("Stop cancels the issue's runs, sends console-stop and starts nothing", asy
 	calls.length = 0;
 	const real = globalThis.fetch;
 	t.mock.method(globalThis, "fetch", async (url, init) => {
-		if (String(url).includes("/actions/workflows/")) {
+		if (String(url).includes("/actions/runs?")) {
 			calls.push({ url: String(url) });
 			return Response.json({ workflow_runs: [
 				{ id: 60, status: "in_progress", name: "factory #7 linear-agent" },

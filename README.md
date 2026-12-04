@@ -55,6 +55,8 @@ Then mention `@feanor` on a Linear issue (or assign it to Feanor) to start a run
 
 ## Self-hosting
 
+**Forking the factory?** Two lines in `.github/workflows/factory.yml` name this repository: the self-run check (`github.repository == 'Jopgood/feanor'`) and the second checkout's `repository: Jopgood/feanor`. Without a change, a fork would still check out this repository's runner. Change both to your fork's name; nothing else is tied to it.
+
 Feanor has one mode: hosted. Run your own control plane when you want your own Linear app and GitHub App, or your own data. It is a Cloudflare Worker with a D1 database, and it serves any number of Linear workspaces and repositories. Comments at the end of `.factory/relay/wrangler.jsonc` list every variable and secret.
 
 **Moving from single mode?** Single mode is gone: personal tokens (`GITHUB_TOKEN`, `LINEAR_API_KEY`), the Linear label poll, the `/linear` webhook and the workflow's schedule no longer exist. Follow these steps instead, then remove the old secrets.

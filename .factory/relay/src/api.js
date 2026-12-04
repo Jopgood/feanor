@@ -8,7 +8,7 @@ import { parse as parseYaml } from "../../runner/yaml.mjs";
 import { githubAuth } from "./config.js";
 import { readState, runEntries } from "../../runner/state.mjs";
 
-const WORKFLOW = "factory.yml";
+const WORKFLOW_NAME = "factory";
 const ACTIVE = new Set(["queued", "in_progress", "waiting", "pending", "requested"]);
 const RUN_NAME = /^factory #(\d+|-) (.+)$/;
 const MAX_TEXT = 10_000;
@@ -199,16 +199,20 @@ const TASKS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner
 issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url updatedAt
 comments(first:30){nodes{databaseId body}}}}}}`;
 
+/**
+ * The factory's runs, found by workflow name rather than file: a called workflow has no runs of
+ * its own, so they belong to the caller (`factory.yml` in other repositories, `factory-self.yml`
+ * in Feanor's), and both are named `factory`. A caller's `run-name` replaces the name on each run.
+ */
 async function listRuns(gh, repo) {
-	const d = await gh.json(`/repos/${repo}/actions/workflows/${WORKFLOW}/runs?per_page=50`);
-	return d.workflow_runs ?? [];
+	const d = await gh.json(`/repos/${repo}/actions/runs?per_page=100`);
+	return (d.workflow_runs ?? []).filter((r) => r.name === WORKFLOW_NAME || parseRunName(r.name));
 }
 
 /** Cancels the factory's active runs for `issue` in `repo`, except console-stop runs; returns how many. */
 export async function cancelRuns(gh, repo, issue) {
-	const d = await gh.json(`/repos/${repo}/actions/workflows/${WORKFLOW}/runs?per_page=50`);
 	let cancelled = 0;
-	for (const run of d.workflow_runs ?? []) {
+	for (const run of await listRuns(gh, repo)) {
 		const n = parseRunName(run.name);
 		if (ACTIVE.has(run.status) && n?.issue === issue && n.event !== "console-stop") {
 			await gh.send(`/repos/${repo}/actions/runs/${run.id}/cancel`, { method: "POST" });
