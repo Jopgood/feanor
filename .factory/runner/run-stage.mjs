@@ -465,6 +465,14 @@ export async function createSubIssues(state, outputs, earlier, create = createSt
 
 // ---------- main ----------
 
+/**
+ * The Linear agent session this run reports to. A run started from a session
+ * (mention, delegation or reply) brings its own. Any other run (a GitHub
+ * review, a console action) keeps the task's session, so its messages stay in
+ * that session instead of becoming plain comments on the issue.
+ */
+export const agentSessionFor = (task, saved) => task.agentSession ?? saved?.state?.agentSession ?? null;
+
 export async function main() {
 	const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
 	await ensureAppToken();
@@ -523,7 +531,7 @@ export async function main() {
 	// Answer in the Linear thread that woke us; a new issue posts top-level.
 	state.linearThread = task.linearThread ?? null;
 	// An agent session gets activities instead of comments.
-	state.agentSession = task.agentSession ?? null;
+	state.agentSession = agentSessionFor(task, saved);
 
 	const { blueprint } = def.factory;
 	const uploads = await fetchLinearUploads(state);
