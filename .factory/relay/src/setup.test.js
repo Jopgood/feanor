@@ -110,7 +110,8 @@ test("the GitHub install callback needs GitHub to confirm the installation", asy
 	assert.equal((await relay.fetch(new Request("https://x/install/github?installation_id=9"), e)).status, 400);
 });
 
-test("the template pull request writes only .factory/ and the workflow", async (t) => {
+/** Mocks GitHub for o/r: `existing` lists paths already on its default branch. Returns the recorded calls. */
+async function mockTemplate(t, existing = []) {
 	const e = await ready(t);
 	e.DB.raw.exec("INSERT INTO links VALUES ('org1','t1','','o/r')");
 	// The App is also installed on the template repo, so reads are signed in.
@@ -118,15 +119,13 @@ test("the template pull request writes only .factory/ and the workflow", async (
 	const calls = [];
 	const auth = [];
 	const files = {
-		".factory/factory.yaml": "name: F\nrepositories:\n  - owner: Jopgood\n    name: feanor\nagentDefaults:\n  model: sonnet\n",
+		".factory/templates/factory.yaml": "name: F\nrepositories:\n  - owner: Jopgood\n    name: feanor\nagentDefaults:\n  model: sonnet\n",
+		".factory/templates/factory-caller.yml": "caller @v1",
 		".factory/stages/spec.md": "spec",
 		".factory/relay/src/index.js": "worker",
-		".factory/runner/a.test.mjs": "test",
-		".github/workflows/factory.yml": "wf",
+		".github/workflows/factory.yml": "reusable",
 		"README.md": "readme",
-		"console/x.ts": "console",
 	};
-	const sha = (p) => `sha:${p}`;
 	globalThis.fetch.mock.restore();
 	t.mock.method(globalThis, "fetch", async (url, init = {}) => {
 		const u = String(url);
@@ -136,7 +135,9 @@ test("the template pull request writes only .factory/ and the workflow", async (
 		if (u.includes("/app/installations/5/")) return Response.json({ token: "ghs_template" });
 		if (u.includes("/app/installations/")) return Response.json({ token: "ghs" });
 		if (u.includes("/repos/Jopgood/feanor/git/trees/"))
-			return Response.json({ tree: Object.keys(files).map((path) => ({ path, type: "blob", mode: "100644", sha: sha(path) })) });
+			return Response.json({ tree: Object.keys(files).map((path) => ({ path, type: "blob", mode: "100644", sha: `sha:${path}` })) });
+		if (u.includes("/repos/o/r/git/trees/basetree"))
+			return Response.json({ tree: existing.map((path) => ({ path, type: "blob" })) });
 		const blob = /git\/blobs\/sha:(.+)$/.exec(u);
 		if (blob) return Response.json({ content: Buffer.from(files[blob[1]]).toString("base64") });
 		if (u === "https://api.github.com/repos/o/r") return Response.json({ default_branch: "main" });
@@ -148,17 +149,38 @@ test("the template pull request writes only .factory/ and the workflow", async (
 		if (u.endsWith("/pulls")) return Response.json({ html_url: "https://github.com/o/r/pull/1" });
 		throw new Error(`unexpected fetch ${u}`);
 	});
+	return { e, calls, auth };
+}
+
+test("the template pull request writes only the caller and factory.yaml", async (t) => {
+	const { e, calls, auth } = await mockTemplate(t);
 	const r = await post(e, "/setup/template", { repo: "o/r" });
 	assert.equal(r.status, 302);
 	assert.equal(r.headers.get("location"), "/setup?pr=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1");
 	const tree = calls.find(([, u]) => u.endsWith("/git/trees"))[2];
-	assert.deepEqual(tree.tree.map((x) => x.path), [".factory/factory.yaml", ".factory/stages/spec.md", ".github/workflows/factory.yml"]);
-	assert.match(tree.tree[0].content, /- owner: o\n {4}name: r\n/);
+	assert.deepEqual(tree.tree.map((x) => x.path), [".github/workflows/factory.yml", ".factory/factory.yaml"]);
+	assert.equal(tree.tree[0].content, "caller @v1");
+	assert.match(tree.tree[1].content, /- owner: o\n {4}name: r\n/);
 	const pr = calls.find(([, u]) => u.endsWith("/pulls"))[2];
 	assert.equal(pr.base, "main");
 	assert.ok(auth.length > 1 && auth.every((a) => a === "Bearer ghs_template"));
 	// Everything written goes to o/r, never anywhere else.
 	assert.ok(calls.filter(([m]) => m === "POST").every(([, u]) => /\/app\/installations\/|\/repos\/o\/r\//.test(u)));
+});
+
+test("the template pull request skips paths that already exist and never overwrites", async (t) => {
+	const { e, calls } = await mockTemplate(t, [".factory/factory.yaml", ".factory/stages/x.md"]);
+	assert.equal((await post(e, "/setup/template", { repo: "o/r" })).status, 302);
+	const tree = calls.find(([, u]) => u.endsWith("/git/trees"))[2];
+	assert.deepEqual(tree.tree.map((x) => x.path), [".github/workflows/factory.yml"]);
+});
+
+test("the template pull request opens nothing when everything exists", async (t) => {
+	const { e, calls } = await mockTemplate(t, [".factory/factory.yaml", ".github/workflows/factory.yml"]);
+	const r = await post(e, "/setup/template", { repo: "o/r" });
+	assert.equal(r.status, 200);
+	assert.match(await r.text(), /already has/);
+	assert.equal(calls.filter(([m, u]) => m === "POST" && /\/repos\/o\/r\//.test(u)).length, 0);
 });
 
 test("the template pull request needs a link and an installed repo", async (t) => {

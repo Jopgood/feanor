@@ -212,30 +212,37 @@ async function link(env, s, form) {
 
 // ---------- template pull request ----------
 
-// Only these paths are copied. The Worker (`relay/`), tests and the console stay out.
-const wanted = (path) =>
-	(path.startsWith(".factory/") && !path.startsWith(".factory/relay/") && !/\.test\.mjs$/.test(path)) ||
-	path === ".github/workflows/factory.yml";
+// Setup writes two files: the caller and a starter factory.yaml. Everything else comes
+// from Feanor at the version the caller pins. Keys are the target paths.
+export const SETUP_FILES = {
+	".github/workflows/factory.yml": ".factory/templates/factory-caller.yml",
+	".factory/factory.yaml": ".factory/templates/factory.yaml",
+};
 
 async function template(env, s, form) {
 	const repo = String(form.get("repo") ?? "").toLowerCase();
 	const linked = s.org && (await all(env, "SELECT 1 FROM links WHERE linear_org_id = ? AND repo = ?", s.org, repo)).length;
 	if (!linked || !(await reposOf(env, s.inst ?? [])).includes(repo)) return html("<p>Link that repository first.</p>", 400);
 	try {
-		return redirect(`/setup?pr=${encodeURIComponent(await openTemplatePr(env, repo))}`);
+		const url = await openTemplatePr(env, repo);
+		if (!url) return html(`<p>${esc(repo)} already has the caller workflow and <code>.factory/factory.yaml</code>, so no pull request was opened. Nothing was changed.</p><p><a href="/setup">Back</a></p>`);
+		return redirect(`/setup?pr=${encodeURIComponent(url)}`);
 	} catch (e) {
 		console.log(`template pr ${repo}: ${e.message}`);
 		return html(`<p>Could not open the pull request: ${esc(e.message)}</p><p><a href="/setup">Back</a></p>`, 502);
 	}
 }
 
-/** Opens a pull request on `repo` adding the template's `.factory/` and workflow. Returns its URL. */
+/**
+ * Opens a pull request on `repo` adding the caller workflow and a starter `.factory/factory.yaml`.
+ * Skips any path already on the default branch and never overwrites. Returns its URL, or null
+ * when both already exist.
+ */
 export async function openTemplatePr(env, repo) {
 	const tpl = env.TEMPLATE_REPO || "Jopgood/feanor";
 	const ref = env.TEMPLATE_REF || "main";
-	// Signed-in reads: GitHub allows 60 anonymous API calls an hour per IP, and
-	// Workers share IPs, while one template takes ~25 calls. Use TEMPLATE_TOKEN,
-	// else the App's token when it's installed on the template repo.
+	// Signed-in reads: GitHub allows 60 anonymous API calls an hour per IP, and Workers share IPs.
+	// Use TEMPLATE_TOKEN, else the App's token when it's installed on the template repo.
 	const readToken = env.TEMPLATE_TOKEN || (await githubAuth(env, tpl).then((a) => a.token, () => null));
 	const read = { ...GH, ...(readToken ? { Authorization: `Bearer ${readToken}` } : {}) };
 	const get = async (u, h) => {
@@ -243,14 +250,6 @@ export async function openTemplatePr(env, repo) {
 		if (!r.ok) throw new Error(`${u}: ${r.status}`);
 		return r.json();
 	};
-	const tree = await get(`https://api.github.com/repos/${tpl}/git/trees/${ref}?recursive=1`, read);
-	const files = tree.tree.filter((e) => e.type === "blob" && wanted(e.path));
-	const entries = await Promise.all(files.map(async (f) => {
-		const b = await get(`https://api.github.com/repos/${tpl}/git/blobs/${f.sha}`, read);
-		let content = Buffer.from(b.content, "base64").toString("utf8");
-		if (f.path === ".factory/factory.yaml") content = pointAt(content, repo);
-		return { path: f.path, mode: f.mode, type: "blob", content };
-	}));
 
 	const { token } = await githubAuth(env, repo);
 	const h = { ...GH, Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
@@ -263,6 +262,22 @@ export async function openTemplatePr(env, repo) {
 	const info = await get(api, h);
 	const base = await get(`${api}/git/ref/heads/${info.default_branch}`, h);
 	const commit = await get(`${api}/git/commits/${base.object.sha}`, h);
+
+	// What the default branch already has under .factory/ and for the caller: those paths are skipped.
+	const existing = new Set((await get(`${api}/git/trees/${commit.tree.sha}?recursive=1`, h)).tree.map((e) => e.path));
+	const missing = Object.keys(SETUP_FILES).filter((p) => !existing.has(p));
+	if (!missing.length) return null;
+
+	const tree = await get(`https://api.github.com/repos/${tpl}/git/trees/${ref}?recursive=1`, read);
+	const entries = await Promise.all(missing.map(async (path) => {
+		const src = tree.tree.find((e) => e.type === "blob" && e.path === SETUP_FILES[path]);
+		if (!src) throw new Error(`${tpl} has no ${SETUP_FILES[path]} at ${ref}`);
+		const b = await get(`https://api.github.com/repos/${tpl}/git/blobs/${src.sha}`, read);
+		let content = Buffer.from(b.content, "base64").toString("utf8");
+		if (path === ".factory/factory.yaml") content = pointAt(content, repo);
+		return { path, mode: "100644", type: "blob", content };
+	}));
+
 	const branch = `feanor/setup-${Date.now().toString(36)}`;
 	const newTree = await send("/git/trees", { base_tree: commit.tree.sha, tree: entries });
 	const made = await send("/git/commits", { message: "Add the Feanor factory", tree: newTree.sha, parents: [base.object.sha] });
@@ -271,7 +286,7 @@ export async function openTemplatePr(env, repo) {
 		title: "Add the Feanor factory",
 		head: branch,
 		base: info.default_branch,
-		body: "Adds `.factory/` (the blueprint, workers, stages and runner) and `.github/workflows/factory.yml`. Nothing else changes.\n\nAfter merging, add `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as an Actions secret, then mention Feanor on a Linear issue.",
+		body: `Adds ${entries.map((e) => "`" + e.path + "`").join(" and ")}. Nothing else changes, and existing files are never overwritten. The workflow calls Feanor's factory at a version tag, so upgrades need no change here.\n\nAfter merging, add \`CLAUDE_CODE_OAUTH_TOKEN\` or \`ANTHROPIC_API_KEY\` as an Actions secret, then mention Feanor on a Linear issue.`,
 	});
 	return pr.html_url;
 }
