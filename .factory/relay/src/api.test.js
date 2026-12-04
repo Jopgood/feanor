@@ -11,6 +11,8 @@ import {
 	resolveRepo,
 	runStatus,
 	stageProgress,
+	taskPullRequest,
+	trustedReview,
 } from "./api.js";
 
 beforeEach(clearCache);
@@ -266,4 +268,185 @@ test("a failed installation token is a 502 that names the repo, not the secret",
 	const r = await handleApi(req("/api/tasks"), env, fakeGitHub().fetchImpl, auth);
 	assert.equal(r.status, 502);
 	assert.match((await r.json()).error, /o\/r/);
+});
+
+// ---------- pull request panel ----------
+
+const PR_URL = "https://github.com/o/r/pull/12";
+const prStates = {
+	9: { ...states[9], outputs: { implement: { pr: PR_URL } } },
+	8: states[8],
+	5: { issue: 5, next: "end", done: true, request: "r", thread: [], outputs: { implement: { pr: "https://github.com/other/repo/pull/3" } }, runs: [] },
+	4: { issue: 4, next: "implement", stopped: true, request: "r", thread: [], outputs: { implement: { pr: PR_URL } }, runs: [] },
+};
+const review = (o) => ({ id: 1, user: { login: "ada", type: "User" }, author_association: "OWNER", state: "COMMENTED", body: "Please fix", submitted_at: "2026-12-01T10:00:00Z", html_url: `${PR_URL}#pullrequestreview-1`, ...o });
+const thread = (o, ...comments) => ({ isResolved: false, comments: { nodes: comments.map((c, i) => ({ author: { login: "ada" }, body: "b", path: "a.ts", line: 3, url: `${PR_URL}#c${i}`, createdAt: "2026-12-01T10:00:00Z", pullRequestReview: { databaseId: 1 }, ...c })) }, ...o });
+
+// A fake GitHub with a pull request on top of the task fake.
+function fakePr({ pr = {}, checks = [], runs = [], reviews = [review()], threads = [], repo = "o/r", taskStates = prStates } = {}) {
+	const base = fakeGitHub({ states: taskStates });
+	const fetchImpl = async (url, init = {}) => {
+		const path = url.replace("https://api.github.com", "");
+		if (path.startsWith(`/repos/${repo}/pulls/12/reviews`)) return fetchImpl.reply(reviews);
+		if (path === `/repos/${repo}/pulls/12`)
+			return fetchImpl.reply({ title: "Fix the gap", html_url: PR_URL, state: "open", draft: true, merged: false, head: { sha: "abc", ref: "f/9", repo: { full_name: repo } }, base: { repo: { full_name: repo } }, changed_files: 4, additions: 30, deletions: 7, ...pr });
+		if (path.startsWith(`/repos/${repo}/commits/abc/check-runs`)) return fetchImpl.reply({ check_runs: checks });
+		if (path.startsWith(`/repos/${repo}/actions/runs?head_sha=abc`)) return fetchImpl.reply({ workflow_runs: runs });
+		if (path === "/graphql" && JSON.parse(init.body).query.includes("reviewThreads")) {
+			base.calls.push({ path, method: "POST", body: JSON.parse(init.body) });
+			return fetchImpl.reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } });
+		}
+		return base.fetchImpl(url, init);
+	};
+	fetchImpl.reply = (data) => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
+	return { fetchImpl, calls: base.calls };
+}
+const getPr = async (gh, issue = 9, e = env, path = "") => {
+	const r = await handleApi(req(`/api/tasks/${issue}/pr${path}`), e, gh.fetchImpl, devAuth);
+	return { status: r.status, body: await r.json() };
+};
+
+test("taskPullRequest takes the implement PR, and only one in the task's repository", () => {
+	assert.deepEqual(taskPullRequest({ outputs: { implement: { pr: PR_URL } } }, "O/R"), { n: 12, url: PR_URL });
+	assert.deepEqual(taskPullRequest({ outputs: { triage: { spec_pr: "https://github.com/o/r/pull/5" } } }, "o/r").n, 5);
+	assert.equal(taskPullRequest({ outputs: { implement: { pr: "https://github.com/x/y/pull/1" } } }, "o/r"), null);
+	assert.equal(taskPullRequest({ outputs: {} }, "o/r"), null);
+});
+
+test("trustedReview: humans with write access, not empty approvals", () => {
+	assert.equal(trustedReview(review()), true);
+	assert.equal(trustedReview(review({ state: "CHANGES_REQUESTED", body: "" })), true);
+	assert.equal(trustedReview(review({ state: "APPROVED", body: "" })), false);
+	assert.equal(trustedReview(review({ state: "APPROVED", body: "" }), true), true);
+	assert.equal(trustedReview(review({ state: "APPROVED", body: "ok" })), true);
+	assert.equal(trustedReview(review({ user: { login: "bot", type: "Bot" } })), false);
+	assert.equal(trustedReview(review({ author_association: "NONE" })), false);
+	assert.equal(trustedReview(review({ state: "DISMISSED" })), false);
+});
+
+test("GET /api/tasks/:issue/pr trims the PR, checks, threads and diff size", async () => {
+	const gh = fakePr({
+		checks: [
+			{ name: "build", status: "completed", conclusion: "success", html_url: "u1" },
+			{ name: "test", status: "completed", conclusion: "failure", html_url: "u2" },
+			{ name: "lint", status: "in_progress", conclusion: null, html_url: "u3" },
+		],
+		threads: [
+			thread({}, { body: "old", createdAt: "2026-12-01T09:00:00Z" }),
+			thread({}, { body: "new", path: "b.ts", line: 9, createdAt: "2026-12-01T11:00:00Z" }),
+			thread({ isResolved: true }, { body: "done" }),
+		],
+	});
+	const { status, body } = await getPr(gh);
+	assert.equal(status, 200);
+	assert.deepEqual(body.pr, { number: 12, title: "Fix the gap", url: PR_URL, state: "draft", head: "f/9", fork: false, files: 4, additions: 30, deletions: 7 });
+	assert.deepEqual(body.checks.map((c) => c.state), ["passed", "failed", "pending"]);
+	assert.equal(body.held, 0);
+	assert.equal(body.threads.open, 2);
+	assert.deepEqual(body.threads.latest.map((c) => [c.body, c.path, c.line]), [["new", "b.ts", 9], ["old", "a.ts", 3]]);
+	assert.equal(body.review.reviewer, "ada");
+	assert.equal(body.review.state, "commented");
+});
+
+test("PR states: ready, merged, closed", async () => {
+	assert.equal((await getPr(fakePr({ pr: { draft: false } }))).body.pr.state, "ready");
+	clearCache();
+	assert.equal((await getPr(fakePr({ pr: { state: "closed", merged: true } }))).body.pr.state, "merged");
+	clearCache();
+	assert.equal((await getPr(fakePr({ pr: { state: "closed" } }))).body.pr.state, "closed");
+});
+
+test("held checks show as held for approval, from check runs and from workflow runs", async () => {
+	const gh = fakePr({
+		checks: [{ name: "build", status: "completed", conclusion: "action_required", html_url: "https://github.com/o/r/actions/runs/7" }],
+		runs: [{ name: "CI", conclusion: "action_required", html_url: "https://github.com/o/r/actions/runs/8" }, { name: "ok", conclusion: "success", html_url: "x" }],
+	});
+	const { body } = await getPr(gh);
+	assert.equal(body.held, 2);
+	assert.deepEqual(body.checks.map((c) => [c.name, c.state, c.url]), [
+		["build", "held", "https://github.com/o/r/actions/runs/7"],
+		["CI", "held", "https://github.com/o/r/actions/runs/8"],
+	]);
+});
+
+test("a task with no PR, or one in another repository, has pr: null and costs no PR calls", async () => {
+	const gh = fakePr({ taskStates: { ...prStates } });
+	assert.deepEqual((await getPr(gh, 8)).body, { pr: null });
+	assert.deepEqual((await getPr(gh, 5)).body, { pr: null });
+	assert.equal((await getPr(gh, 99)).status, 404);
+	assert.ok(gh.calls.every((c) => !c.path.includes("/pulls/")));
+});
+
+test("an empty review: only bots, strangers or empty approvals means review is null", async () => {
+	const gh = fakePr({ reviews: [review({ user: { login: "b", type: "Bot" } }), review({ id: 2, author_association: "NONE" }), review({ id: 3, state: "APPROVED", body: "" })] });
+	const { body } = await getPr(gh);
+	assert.equal(body.review, null);
+	assert.equal(body.threads.open, 0);
+	clearCache();
+	// An approval with only a line comment counts, and the newest review wins.
+	const gh2 = fakePr({
+		reviews: [review({ id: 1, submitted_at: "2026-12-01T10:00:00Z" }), review({ id: 2, state: "APPROVED", body: "", submitted_at: "2026-12-02T10:00:00Z" })],
+		threads: [thread({}, { pullRequestReview: { databaseId: 2 } })],
+	});
+	assert.equal((await getPr(gh2)).body.review.id, 2);
+});
+
+test("the PR route is cached like the tasks route", async () => {
+	const gh = fakePr();
+	await getPr(gh);
+	const n = gh.calls.length;
+	await getPr(gh);
+	assert.equal(gh.calls.length, n);
+});
+
+test("the PR panel reads the task's repository passed in with ?repo, with its installation token", async () => {
+	const second = { ...prStates, 9: { ...prStates[9], outputs: { implement: { pr: "https://github.com/o/second/pull/12" } } } };
+	const gh = fakePr({ repo: "o/second", taskStates: second });
+	const seen = [];
+	const fetchImpl = async (url, init) => (seen.push({ url, auth: init.headers.Authorization }), gh.fetchImpl(url, init));
+	const auth = async (_e, repo) => ({ repo, token: `inst-${repo}` });
+	const hosted = { DB: fakeDb(["o/r", "o/second"]), CONSOLE_USER: "James" };
+	const ok = await handleApi(req("/api/tasks/9/pr?repo=o/second"), hosted, fetchImpl, auth);
+	assert.equal((await ok.json()).pr.number, 12);
+	assert.ok(seen.every((s) => s.auth === "Bearer inst-o/second"));
+	assert.ok(seen.some((s) => s.url.includes("/repos/o/second/pulls/12")));
+	assert.ok(!seen.some((s) => s.url.includes("/repos/o/r/")));
+	// The same task read as o/r names a PR in o/second, so it has none there.
+	clearCache();
+	const other = await handleApi(req("/api/tasks/9/pr?repo=o/r"), hosted, fetchImpl, auth);
+	assert.deepEqual(await other.json(), { pr: null });
+});
+
+test("POST /api/tasks/:issue/review dispatches github-review to the task's repository", async () => {
+	const gh = fakePr({ taskStates: { ...prStates, 9: { ...prStates[9], outputs: { implement: { pr: "https://github.com/o/second/pull/12" } } } }, repo: "o/second" });
+	const auth = async (_e, repo) => ({ repo, token: "t" });
+	const hosted = { DB: fakeDb(["o/r", "o/second"]), CONSOLE_USER: "James" };
+	const r = await handleApi(req("/api/tasks/9/review?repo=o/second", "POST", {}), hosted, gh.fetchImpl, auth);
+	assert.equal(r.status, 200);
+	const sent = gh.calls.filter((c) => c.path.endsWith("/dispatches"));
+	assert.deepEqual(sent.map((c) => c.path), ["/repos/o/second/dispatches"]);
+	assert.deepEqual(sent[0].body, {
+		event_type: "github-review",
+		client_payload: { issue: 9, pr: 12, review: 1, reviewer: "ada", state: "commented", repo: "o/second" },
+	});
+});
+
+test("sending a review is refused with no PR, no review, a closed or fork PR, a stopped task or no user", async () => {
+	const post = (gh, issue = 9, e = env) => handleApi(req(`/api/tasks/${issue}/review`, "POST", {}), e, gh.fetchImpl, devAuth);
+	const dispatches = (gh) => gh.calls.filter((c) => c.path.endsWith("/dispatches")).length;
+	let gh = fakePr();
+	assert.equal((await post(gh, 8)).status, 404);
+	assert.equal((await post(gh, 9, { ...env, CONSOLE_USER: "" })).status, 403);
+	assert.equal((await post(gh, 4)).status, 409);
+	assert.equal(dispatches(gh), 0);
+	for (const [opts, status] of [
+		[{ reviews: [] }, 409],
+		[{ pr: { state: "closed" } }, 409],
+		[{ pr: { head: { sha: "abc", ref: "x", repo: { full_name: "f/r" } } } }, 409],
+	]) {
+		clearCache();
+		gh = fakePr(opts);
+		assert.equal((await post(gh)).status, status);
+		assert.equal(dispatches(gh), 0);
+	}
 });

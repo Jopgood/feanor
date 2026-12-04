@@ -16,6 +16,7 @@ on:
       - console-approve
       - console-retry
       - console-stop
+      - github-review
 
 # Shows in the console's Runs table; the stage is only known to the runner.
 run-name: factory #${{ github.event.issue.number || github.event.client_payload.issue || '-' }} ${{ github.event.action || github.event_name }}
