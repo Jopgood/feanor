@@ -105,6 +105,31 @@ export async function repoFor(env, cfg, org, issueId) {
 	return row?.repo ?? null;
 }
 
+/**
+ * Moves an issue still in Backlog or Unstarted to its team's first started
+ * state (lowest position), so the board shows Feanor is on it. Started,
+ * completed and canceled issues are left where they are: never backwards.
+ * Failures are logged and never stop the run.
+ */
+async function startIssue(cfg, issueId) {
+	try {
+		const { issue } = await gql(
+			cfg.appToken,
+			'query($id:String!){issue(id:$id){state{type} team{states(filter:{type:{eq:"started"}}){nodes{id position}}}}}',
+			{ id: issueId },
+		);
+		if (!["backlog", "unstarted"].includes(issue.state?.type)) return;
+		const [first] = [...issue.team.states.nodes].sort((a, b) => a.position - b.position);
+		if (!first) return;
+		await gql(cfg.appToken, "mutation($id:String!,$s:String!){issueUpdate(id:$id,input:{stateId:$s}){success}}", {
+			id: issueId,
+			s: first.id,
+		});
+	} catch (e) {
+		console.log(`start issue ${issueId}: ${e.message}`);
+	}
+}
+
 /** The tracking issue for a Linear issue in `repo`: from its attachments, else a new one. */
 async function trackingIssue(env, cfg, issue, repo) {
 	const { token } = await githubAuth(env, repo);
@@ -278,6 +303,7 @@ export async function handleAgent(request, env, body) {
 			}).catch(() => {});
 			return text("not linked");
 		}
+		await startIssue(cfg, s.issue.id);
 		const number = known?.tracking_issue ?? (await trackingIssue(env, cfg, s.issue, repo));
 		await remember(env, s.issue.id, repo, number, s.id);
 		// Picked up again after being finished: a closed tracking issue reopens.
