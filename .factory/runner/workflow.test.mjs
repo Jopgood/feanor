@@ -46,3 +46,9 @@ test("the factory workflow installs the runner outside any pnpm workspace", () =
 	assert.ok(installs.length > 0);
 	for (const line of installs) assert.match(line, /--ignore-workspace/);
 });
+
+test("github-review is a dispatch type and its group keys on the tracking issue", () => {
+	const wf = parse(readFileSync(join(root, ".github/workflows/factory.yml"), "utf8"));
+	assert.ok(wf.on.repository_dispatch.types.includes("github-review"));
+	assert.match(wf.concurrency.group, /github\.event\.client_payload\.issue/);
+});

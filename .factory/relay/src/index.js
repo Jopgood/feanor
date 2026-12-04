@@ -4,7 +4,7 @@
 //
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
 //   POST /linear-agent   Linear agent sessions (see linear-agent.js).
-//   POST /github        GitHub App webhooks (see github-app.js).
+//   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.js).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.js).
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
 //   GET /setup           link a team/project to a repository (see setup.js).

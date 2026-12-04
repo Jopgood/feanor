@@ -20,7 +20,7 @@ This repository runs Feanor on itself: its own issues are built by its own facto
 2. A Linear issue gets a GitHub tracking issue. The conversation stays in Linear; the tracking issue holds only the task state.
 3. The runner walks the blueprint in `.factory/factory.yaml`: triage → spec → implement → handoff. Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
 4. A spec too big for one pull request lists delivery steps. Once you approve it, the breakdown stage files each step as a Linear sub-issue of the task's issue, each blocked by the one before. Assign a step to Feanor to start it: it runs as its own task, and its pull request closes only that step.
-5. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage.
+5. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage. So does a review (Comment or Request changes) you submit on the task's pull request: the factory reads it, pushes fixes to the same branch and says in its handoff how it handled each comment. An empty approval does nothing.
 6. The factory opens draft pull requests only. Merging stays with you.
 
 Only comments from repo owners, members and collaborators reach the factory. Issue and payload text is passed to workers as untrusted data.
@@ -40,7 +40,7 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
 The hosted control plane needs no token from you except the Claude secret.
 
 1. **Add to Linear.** Install the `feanor` app in your Linear workspace from the control plane's `/install/linear` page. It then shows up in the `@` picker, and you can mention it or assign issues to it.
-2. **Install the GitHub App.** Install it on the repositories you want from `/install/github`. It uses short-lived installation tokens, so there is no personal token to create.
+2. **Install the GitHub App.** Install it on the repositories you want from `/install/github`. It uses short-lived installation tokens, so there is no personal token to create. The App must subscribe to the Installation, Installation repositories and Pull request review events (Pull requests permission); on an existing install, tick Pull request review in the App's settings, or reviews do nothing.
 3. **Link a team to a repository.** On the setup page (`/setup`), link a Linear team or project to a repository, then choose "Open a pull request". That adds `.factory/` and `.github/workflows/factory.yml` to the repository from the template. Merge it.
 4. **Add the Claude secret.** This is the one secret you own:
 
@@ -60,7 +60,7 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
 **Moving from single mode?** Single mode is gone: personal tokens (`GITHUB_TOKEN`, `LINEAR_API_KEY`), the Linear label poll, the `/linear` webhook and the workflow's schedule no longer exist. Follow these steps instead, then remove the old secrets.
 
 1. **Create the Linear app** (Settings → API → OAuth applications) with `actor=app` and the scopes `read`, `write`, `app:assignable` and `app:mentionable`. Set the redirect URL to `https://<your worker>/install/linear/callback` and the webhook URL to `https://<your worker>/linear-agent`, with Agent session events, OAuth app events (so an uninstall removes the token) and Issues data change events (so a Done or Canceled issue closes its tracking issue).
-2. **Create the GitHub App** with Contents, Pull requests and Workflows write, webhook URL `https://<your worker>/github` (Installation and Installation repositories events), and "Request user authorization (OAuth) during installation" on. Set the callback and setup URLs to `https://<your worker>/install/github`. Download the private key and convert it: `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
+2. **Create the GitHub App** with Contents, Pull requests and Workflows write, webhook URL `https://<your worker>/github` (Installation, Installation repositories and Pull request review events), and "Request user authorization (OAuth) during installation" on. Set the callback and setup URLs to `https://<your worker>/install/github`. Download the private key and convert it: `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
 3. **Create the D1 database and apply the migrations** in `.factory/relay/migrations/`, then bind it as `DB` in `wrangler.jsonc`:
 
 ```sh

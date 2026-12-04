@@ -7,6 +7,7 @@
 import { isMention } from "../../runner/mention.mjs";
 import { activityFor } from "../../runner/activity.mjs";
 import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.js";
+import { firstDelivery } from "./deliveries.js";
 import { sendDispatch } from "./dispatch.js";
 import { verifyLinear } from "./index.js";
 import { cancelRunsWith } from "./api.js";
@@ -88,12 +89,6 @@ export async function removeWorkspace(env, org) {
 }
 
 // ---------- webhook ----------
-
-/** Records a delivery; false if it was seen before. */
-async function firstDelivery(env, id) {
-	const r = await env.DB.prepare("INSERT OR IGNORE INTO events (delivery_id) VALUES (?)").bind(id).run();
-	return (r.meta?.changes ?? 0) > 0;
-}
 
 const GITHUB_URL = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/;
 
