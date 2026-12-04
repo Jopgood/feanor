@@ -3,6 +3,7 @@
 // workflow from a template. The control plane stores only links and credentials.
 //
 //   GET  /install/github        → GitHub App install, or its callback (verifies the user)
+//   GET  /signin/github         → "Sign in with GitHub": the App's user authorization (shared with the console)
 //   GET  /setup                 → the page
 //   POST /setup/link            → one repo per team/project (upsert)
 //   POST /setup/template        → template pull request on a linked repo
@@ -11,7 +12,8 @@ import { gql } from "./linear-agent.js";
 import { agentConfig, githubAuth } from "./config.js";
 
 const COOKIE = "feanor_session";
-const MAX_AGE = 60 * 60 * 8;
+const MAX_AGE = 60 * 60 * 24 * 7;
+const SIGNIN = "feanor_signin";
 const GH = { Accept: "application/vnd.github+json", "User-Agent": "feanor-relay" };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const html = (body, status = 200, headers = {}) =>
@@ -41,37 +43,82 @@ export function readSession(env, request, now = Date.now()) {
 	return s.exp > now ? s : null;
 }
 
-const redirect = (to, cookie) =>
-	new Response(null, { status: 302, headers: { Location: to, ...(cookie ? { "Set-Cookie": cookie } : {}) } });
+const redirect = (to, ...cookies) => {
+	const h = new Headers({ Location: to });
+	for (const c of cookies) if (c) h.append("Set-Cookie", c);
+	return new Response(null, { status: 302, headers: h });
+};
 
-// ---------- GitHub App install callback ----------
+// ---------- sign in with GitHub, and the GitHub App install callback ----------
+
+/** A same-origin path to return to after signing in; anything else becomes /setup. */
+const safeNext = (n) => (typeof n === "string" && /^\/(?![/\\])/.test(n) ? n : "/setup");
+
+/**
+ * Starts "Sign in with GitHub": the App's own user authorization, with no settings page.
+ * Shared by /setup and the console. `state` lives in a short-lived cookie, with where to return to.
+ */
+export function handleSignin(request, env) {
+	const url = new URL(request.url);
+	if (!env.GITHUB_APP_CLIENT_ID) return html("<p>GITHUB_APP_CLIENT_ID is not set.</p>", 500);
+	const state = crypto.randomUUID();
+	const next = safeNext(url.searchParams.get("next"));
+	const q = new URLSearchParams({ client_id: env.GITHUB_APP_CLIENT_ID, redirect_uri: `${url.origin}/install/github`, state });
+	return redirect(
+		`https://github.com/login/oauth/authorize?${q}`,
+		`${SIGNIN}=${state}:${encodeURIComponent(next)}; HttpOnly; Secure; SameSite=Lax; Path=/install/github; Max-Age=600`,
+	);
+}
+
+/** The ids of the user's GitHub App installations, or an error page. */
+async function userInstallations(env, code, redirectUri) {
+	const t = await fetch("https://github.com/login/oauth/access_token", {
+		method: "POST",
+		headers: { ...GH, "Content-Type": "application/json" },
+		body: JSON.stringify({ client_id: env.GITHUB_APP_CLIENT_ID, client_secret: env.GITHUB_APP_CLIENT_SECRET, code, redirect_uri: redirectUri }),
+	}).then((r) => r.json()).catch(() => ({}));
+	if (!t.access_token) return { error: html("<p>GitHub rejected the code. <a href=\"/signin/github\">Sign in with GitHub</a> again.</p>", 400) };
+	const list = await fetch("https://api.github.com/user/installations", {
+		headers: { ...GH, Authorization: `Bearer ${t.access_token}` },
+	}).then((r) => (r.ok ? r.json() : { installations: [] })).catch(() => ({ installations: [] }));
+	return { ids: (list.installations ?? []).map((i) => i.id) };
+}
 
 export async function handleGithubInstall(request, env) {
 	const url = new URL(request.url);
 	const id = Number(url.searchParams.get("installation_id"));
-	if (!id) {
+	const code = url.searchParams.get("code");
+	if (!id && !code) {
 		if (url.searchParams.get("setup_action") === "request")
 			return html("<p>The install needs approval from an owner of the account. Come back when it is approved.</p>");
 		if (!env.GITHUB_APP_SLUG) return html("<p>GITHUB_APP_SLUG is not set.</p>", 500);
 		return redirect(`https://github.com/apps/${env.GITHUB_APP_SLUG}/installations/new`);
 	}
 	// Anyone can forge this URL: GitHub's user authorization proves the user can see the installation.
-	const code = url.searchParams.get("code");
 	if (!code || !env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_CLIENT_SECRET)
 		return html("<p>Could not verify the install. Enable “Request user authorization (OAuth) during installation” on the GitHub App.</p>", 400);
-	const t = await fetch("https://github.com/login/oauth/access_token", {
-		method: "POST",
-		headers: { ...GH, "Content-Type": "application/json" },
-		body: JSON.stringify({ client_id: env.GITHUB_APP_CLIENT_ID, client_secret: env.GITHUB_APP_CLIENT_SECRET, code }),
-	}).then((r) => r.json()).catch(() => ({}));
-	if (!t.access_token) return html("<p>GitHub rejected the install code.</p>", 400);
-	const list = await fetch("https://api.github.com/user/installations", {
-		headers: { ...GH, Authorization: `Bearer ${t.access_token}` },
-	}).then((r) => (r.ok ? r.json() : { installations: [] }));
-	if (!list.installations?.some((i) => i.id === id)) return html("<p>That installation is not yours.</p>", 403);
 	const s = readSession(env, request) ?? {};
-	const inst = [...new Set([...(s.inst ?? []), id])];
-	return redirect("/setup", sessionCookie(env, { org: s.org, inst }));
+	let next = "/setup";
+	let inst;
+	if (id) {
+		const r = await userInstallations(env, code);
+		if (r.error) return r.error;
+		if (!r.ids.includes(id)) return html("<p>That installation is not yours.</p>", 403);
+		inst = [id];
+	} else {
+		// Sign-in: no installation_id. The state cookie proves this browser started it.
+		const raw = /feanor_signin=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1] ?? "";
+		const [state, enc] = [raw.slice(0, raw.indexOf(":")), raw.slice(raw.indexOf(":") + 1)];
+		if (!raw.includes(":") || !state || state !== url.searchParams.get("state"))
+			return html("<p>Bad sign-in request. <a href=\"/signin/github\">Sign in with GitHub</a> again.</p>", 400);
+		next = safeNext(decodeURIComponent(enc));
+		const r = await userInstallations(env, code, `${url.origin}/install/github`);
+		if (r.error) return r.error;
+		inst = (await all(env, "SELECT DISTINCT github_installation_id AS id FROM installations")).map((x) => x.id).filter((x) => r.ids.includes(x));
+		if (!inst.length)
+			return html(`<h1>No access</h1><p>You are signed in to GitHub, but you can't see any installation of the Feanor GitHub App${env.GITHUB_APP_SLUG ? ` (<a href="/install/github">install it</a>)` : ""}. Ask an owner of the account where it is installed.</p>`, 403);
+	}
+	return redirect(next, sessionCookie(env, { org: s.org, inst: [...new Set([...(s.inst ?? []), ...inst])] }), id ? undefined : `${SIGNIN}=; Path=/install/github; Max-Age=0`);
 }
 
 // ---------- the page ----------
@@ -92,8 +139,7 @@ const reposOf = async (env, inst) =>
 export async function handleSetup(request, env) {
 	const url = new URL(request.url);
 	const s = readSession(env, request);
-	if (!s || (!s.org && !s.inst?.length))
-		return html(`<h1>Set up Feanor</h1><p><a href="/install/linear">1. Add to Linear</a></p><p><a href="/install/github">2. Install the GitHub App</a></p>`);
+	if (!s || (!s.org && !s.inst?.length)) return signedOut(request, env);
 	if (request.method === "GET" && url.pathname === "/setup") return page(env, s, url);
 	if (request.method !== "POST") return html("<p>not found</p>", 404);
 	// SameSite=Lax already blocks cross-site posts; check the origin as well.
@@ -102,6 +148,15 @@ export async function handleSetup(request, env) {
 	if (url.pathname === "/setup/link") return link(env, s, form);
 	if (url.pathname === "/setup/template") return template(env, s, form);
 	return html("<p>not found</p>", 404);
+}
+
+/** What to show without a usable session: the sign-in, or the install when the App has none we can see. */
+async function signedOut(request, env) {
+	const expired = /feanor_session=/.test(request.headers.get("cookie") ?? "");
+	const installed = (await all(env, "SELECT 1 FROM installations LIMIT 1")).length > 0;
+	return html(`<h1>Set up Feanor</h1>${expired ? "<p>Your session has expired. Sign in again to continue.</p>" : ""}
+<p><a href="/install/linear">1. Add to Linear</a></p>
+<p>${installed ? `<a href="/signin/github">2. Sign in with GitHub</a>` : `<a href="/install/github">2. Install the GitHub App</a>`}</p>`);
 }
 
 async function page(env, s, url) {
@@ -115,7 +170,9 @@ async function page(env, s, url) {
 	const nameOf = (l) => scopes.find((c) => c.team === l.linear_team_id && c.project === l.linear_project_id)?.name ?? `${l.linear_team_id} ${l.linear_project_id}`.trim();
 	const notice = url.searchParams.get("pr")
 		? `<p><strong>Pull request opened:</strong> <a href="${esc(url.searchParams.get("pr"))}">${esc(url.searchParams.get("pr"))}</a></p>` : "";
-	const missing = [!s.org && `<a href="/install/linear">Add to Linear</a>`, !s.inst?.length && `<a href="/install/github">Install the GitHub App</a>`].filter(Boolean);
+	const installed = s.inst?.length || (await all(env, "SELECT 1 FROM installations LIMIT 1")).length > 0;
+	const missing = [!s.org && `<a href="/install/linear">Add to Linear</a>`,
+		!s.inst?.length && (installed ? `<a href="/signin/github">Sign in with GitHub</a> to make changes` : `<a href="/install/github">Install the GitHub App</a>`)].filter(Boolean);
 	return html(`<h1>Set up Feanor</h1>${notice}
 ${missing.length ? `<p>Still to do: ${missing.join(" and ")}.</p>` : ""}
 <h2>Links</h2>
