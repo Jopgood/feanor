@@ -14,6 +14,7 @@ import {
 	extractResult,
 	linearUploads,
 	matchesFilter,
+	reviewInput,
 	parseFrontmatter,
 	readState,
 	routes,
@@ -181,6 +182,45 @@ test("fetchLinearUploads downloads through the relay and never reads LINEAR_API_
 	assert.ok(!calls.some((c) => c.u === url));
 	// No relay: nothing to do.
 	assert.deepEqual(await fetchLinearUploads(state, { env: base, fetchFn, dry: false }), []);
+});
+
+test("reviewInput builds the review with path, line, hunk and body, across pages", () => {
+	const answers = {
+		"api repos/o/r/pulls/7": { html_url: "https://github.com/o/r/pull/7", head: { ref: "feat/x" } },
+		"api repos/o/r/pulls/7/reviews/55": { body: "Please fix" },
+	};
+	const ghFn = (args) => {
+		const key = args.join(" ");
+		if (args.includes("--paginate")) {
+			assert.ok(key.includes("pulls/7/reviews/55/comments"));
+			return JSON.stringify([
+				[{ path: "a.js", line: 3, diff_hunk: "@@ -1 +1 @@\n+x", body: "rename", user: { login: "jim" } }],
+				[{ path: "b.js", line: null, original_line: 9, diff_hunk: "@@ h", body: "why?", user: { login: "jim" } }],
+			]);
+		}
+		return JSON.stringify(answers[key]);
+	};
+	const text = reviewInput({ pr: 7, review: 55, reviewer: "jim", state: "changes_requested", repo: "o/r" }, ghFn);
+	assert.match(text, /^@jim \(review on https:\/\/github.com\/o\/r\/pull\/7, changes_requested\)/);
+	assert.match(text, /feat\/x/);
+	assert.match(text, /Please fix/);
+	assert.match(text, /a\.js:3[\s\S]*\+x[\s\S]*rename/);
+	assert.match(text, /b\.js:9[\s\S]*why\?/);
+	const big = reviewInput({ pr: 7, review: 55, reviewer: "jim", state: "commented", repo: "o/r" }, (a) => (a.includes("--paginate") ? "[]" : JSON.stringify({ body: "x".repeat(70000) })));
+	assert.ok(big.length < 60100 && big.endsWith("[truncated]"));
+});
+
+test("resolveTask turns a github-review dispatch into a reply addressed to the factory", () => {
+	const none = { automation: () => ({ meta: {}, body: "" }) };
+	const event = { action: "github-review", client_payload: { issue: 5, pr: 7, review: 55, reviewer: "jim", state: "commented" } };
+	const fake = (a) => (a.includes("--paginate") ? "[]" : "{}");
+	const t = resolveTask(event, "repository_dispatch", none, fake);
+	assert.equal(t.issue, 5);
+	assert.equal(t.mention, true);
+	assert.equal(t.review, true);
+	assert.match(t.reply, /^@jim \(review on /);
+	assert.match(t.request, /pull request #7/);
+	assert.equal(resolveTask({ action: "github-review", client_payload: { issue: 5 } }, "repository_dispatch", none, fake), null);
 });
 
 function tree(files) {

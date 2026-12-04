@@ -12,6 +12,7 @@ on:
     types:
       - error-monitor
       - linear-agent
+      - github-review
       - console-reply
       - console-approve
       - console-retry

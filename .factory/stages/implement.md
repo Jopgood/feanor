@@ -8,6 +8,8 @@ When the issue is one step of an approved spec (its description names the spec a
 
 Every pull request this stage finishes closes this task's GitHub tracking issue: write "Closes #<tracking issue number>" in its description, including on a spec's pull request you build on. A step has its own task and tracking issue, so this closes only the step's.
 
+When the input is a pull request review (the request or the latest requester entry starts with `@reviewer (review on <pull request link>, <state>)`), address each comment on the same branch and pull request: check out its head branch, push there, and don't open a new pull request. In the handoff, list for every line comment and the review summary what changed, or why nothing did. Don't comment on GitHub.
+
 Verify in two parts:
 
 1. Static checks: follow the repo's agent guidance (AGENTS.md) for which checks to run.

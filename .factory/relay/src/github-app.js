@@ -1,6 +1,8 @@
 // GitHub App webhooks (hosted mode): keep the `installations` table in step
-// with where the App is installed, so githubAuth can mint tokens per repo.
+// with where the App is installed, so githubAuth can mint tokens per repo,
+// and turn pull request reviews into `github-review` dispatches (review.js).
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { handleReview } from "./review.js";
 
 export function verifyGithub(secret, signature, body) {
 	if (!secret || !signature) return false;
@@ -30,6 +32,9 @@ export async function handleGithub(request, env, body) {
 	const p = JSON.parse(body);
 	const id = p.installation?.id;
 	if (!id) return text("ignored");
+
+	if (event === "pull_request_review")
+		return handleReview(env, p, request.headers.get("x-github-delivery"));
 
 	if (event === "installation") {
 		if (p.action === "created") await add(env, id, names(p.repositories));
