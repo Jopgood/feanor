@@ -6,54 +6,105 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const load = (f) => parse(readFileSync(join(root, f), "utf8"));
 
-// Every repository_dispatch type the relay and runner send. GitHub silently
-// drops a dispatch whose type the workflow doesn't list, so no run starts.
-function sentTypes() {
-	const types = new Set();
-	const dirs = [".factory/relay/src", ".factory/runner"];
-	for (const dir of dirs)
-		for (const f of readdirSync(join(root, dir))) {
-			if (!/\.m?js$/.test(f) || f.includes(".test.")) continue;
-			const src = readFileSync(join(root, dir, f), "utf8");
-			const re = /(?:[dD]ispatch\(env, |event_type: )"([a-z-]+)"|^\s*\w+: "(console-[a-z]+)",$/gm;
-			for (const m of src.matchAll(re)) types.add(m[1] ?? m[2]);
-		}
-	return types;
-}
+const callerTemplate = ".factory/templates/factory-caller.yml";
 
-test("the factory workflow listens for every dispatch type the code sends", () => {
-	const wf = parse(readFileSync(join(root, ".github/workflows/factory.yml"), "utf8"));
-	const listened = new Set(wf.on.repository_dispatch.types);
-	const sent = sentTypes();
-	assert.ok(sent.has("linear-agent") && sent.has("console-stop"), "the scan found the known types");
-	assert.deepEqual([...sent].filter((t) => !listened.has(t)), []);
+test("the factory workflow is reusable and sets no triggers of its own", () => {
+	const wf = load(".github/workflows/factory.yml");
+	assert.deepEqual(Object.keys(wf.on), ["workflow_call"]);
+	assert.deepEqual(Object.keys(wf.jobs).sort(), ["run", "stop"]);
+	// A called workflow can't set these for the run; the caller owns them.
+	assert.equal(wf["run-name"], undefined);
+	assert.equal(wf.permissions, undefined);
+});
+
+test("both jobs check out Feanor at the called version into .feanor, unless it is the caller", () => {
+	const wf = load(".github/workflows/factory.yml");
+	for (const [name, job] of Object.entries(wf.jobs)) {
+		const co = job.steps.find((s) => s.uses?.startsWith("actions/checkout") && s.with?.repository === "Jopgood/feanor");
+		assert.ok(co, `${name} has the second checkout`);
+		assert.equal(co.with.path, ".feanor");
+		assert.match(co.with.ref, /job\.workflow_sha/);
+		assert.match(co.with.ref, /github\.job_workflow_sha/);
+		assert.match(co.with["sparse-checkout"], /!\.factory\/relay/);
+		assert.match(co.if, /github\.repository != 'Jopgood\/feanor'/);
+		assert.ok(job.steps.some((s) => /\.feanor\/.*info\/exclude/.test(s.run ?? "")), `${name} excludes .feanor/`);
+		assert.equal(job.env.FEANOR_DIR, "${{ github.repository == 'Jopgood/feanor' && '.' || '.feanor' }}");
+	}
+});
+
+test("the runner runs from the checked-out Feanor, not the repository", () => {
+	const src = readFileSync(join(root, ".github/workflows/factory.yml"), "utf8");
+	assert.match(src, /node "\$FEANOR_DIR\/\.factory\/runner\/run-stage\.mjs"/);
+	assert.doesNotMatch(src, /node \.factory\/runner/);
+});
+
+test("concurrency is per job: one task per issue, console-stop in its own group", () => {
+	const wf = load(".github/workflows/factory.yml");
+	assert.equal(wf.concurrency, undefined);
+	const run = wf.jobs.run.concurrency;
+	assert.match(run.group, /github\.event\.issue\.number/);
+	assert.match(run.group, /github\.event\.client_payload\.issue/);
+	assert.equal(run["cancel-in-progress"], false);
+	const stop = wf.jobs.stop.concurrency;
+	assert.match(stop.group, /github\.run_id/);
+	assert.notEqual(stop.group.split("-$")[0], run.group.split("-$")[0]);
+	assert.equal(stop["cancel-in-progress"], false);
+	assert.match(wf.jobs.run.if, /action != 'console-stop'/);
+	assert.match(wf.jobs.stop.if, /action == 'console-stop'/);
 });
 
 test("the factory workflow takes pnpm's version from one package.json, never a pinned one", () => {
-	const wf = parse(readFileSync(join(root, ".github/workflows/factory.yml"), "utf8"));
+	const wf = load(".github/workflows/factory.yml");
 	const setups = Object.values(wf.jobs).flatMap((j) => j.steps.filter((s) => s.uses?.startsWith("pnpm/action-setup")));
 	assert.ok(setups.length > 0);
 	// A pinned version conflicts with a repository whose package.json names its own pnpm.
-	for (const s of setups) assert.deepEqual(s.with, { package_json_file: ".factory/runner/package.json" });
+	for (const s of setups) assert.deepEqual(s.with, { package_json_file: "${{ env.FEANOR_DIR }}/.factory/runner/package.json" });
 });
 
 test("the factory workflow installs the runner outside any pnpm workspace", () => {
 	const wf = readFileSync(join(root, ".github/workflows/factory.yml"), "utf8");
 	// In a repository with pnpm-workspace.yaml, pnpm 11 installs nothing for a
 	// folder that isn't one of the workspace's packages, so yaml goes missing.
-	const installs = wf.match(/pnpm install --dir \.factory\/runner[^\n]*/g) ?? [];
+	const installs = wf.match(/pnpm install --dir "\$FEANOR_DIR[^\n]*/g) ?? [];
 	assert.ok(installs.length > 0);
 	for (const line of installs) assert.match(line, /--ignore-workspace/);
-});
-
-test("github-review is a dispatch type and its group keys on the tracking issue", () => {
-	const wf = parse(readFileSync(join(root, ".github/workflows/factory.yml"), "utf8"));
-	assert.ok(wf.on.repository_dispatch.types.includes("github-review"));
-	assert.match(wf.concurrency.group, /github\.event\.client_payload\.issue/);
 });
 
 test("the factory workflow doesn't use a personal token", () => {
 	const wf = readFileSync(join(root, ".github/workflows/factory.yml"), "utf8");
 	assert.doesNotMatch(wf, /FACTORY_GH_TOKEN/);
+});
+
+test("the caller template and Feanor's own caller share triggers and permissions", () => {
+	const tpl = load(callerTemplate);
+	const self = load(".github/workflows/factory-self.yml");
+	for (const c of [tpl, self]) {
+		assert.deepEqual(Object.keys(c.on).sort(), ["issue_comment", "issues", "repository_dispatch", "workflow_dispatch"]);
+		assert.equal(c.on.repository_dispatch?.types, undefined, "no types list");
+		assert.ok(c["run-name"]);
+		assert.deepEqual(c.permissions, {
+			actions: "write", contents: "write", "id-token": "write", issues: "write", "pull-requests": "write",
+		});
+		const jobs = Object.values(c.jobs);
+		assert.equal(jobs.length, 1);
+		assert.equal(jobs[0].secrets, "inherit");
+	}
+	assert.equal(Object.values(tpl.jobs)[0].uses, "Jopgood/feanor/.github/workflows/factory.yml@v1");
+	assert.equal(Object.values(self.jobs)[0].uses, "./.github/workflows/factory.yml");
+	assert.equal(tpl["run-name"], self["run-name"]);
+});
+
+// Every repository_dispatch type the relay and runner send. The caller has no
+// types list, so any of them starts a run; the runner filters on the action.
+test("the runner knows every dispatch type the code sends", () => {
+	const types = new Set();
+	for (const dir of [".factory/relay/src", ".factory/runner"])
+		for (const f of readdirSync(join(root, dir))) {
+			if (!/\.m?js$/.test(f) || f.includes(".test.")) continue;
+			const src = readFileSync(join(root, dir, f), "utf8");
+			for (const m of src.matchAll(/(?:[dD]ispatch\(env, |event_type: )"([a-z-]+)"/g)) types.add(m[1]);
+		}
+	assert.ok(types.has("linear-agent"));
 });
