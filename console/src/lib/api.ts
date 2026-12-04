@@ -20,6 +20,32 @@ export interface Task {
 	progress: { stage: string; status: StageStatus }[];
 }
 
+export type CheckState = "passed" | "failed" | "pending" | "held";
+
+/** `GET /api/tasks/:issue/pr`. `pr` is null when the task has no pull request. */
+export type PullRequestView =
+	| { pr: null }
+	| {
+			pr: {
+				number: number;
+				title: string;
+				url: string;
+				state: "draft" | "ready" | "merged" | "closed";
+				head: string | null;
+				fork: boolean;
+				files: number;
+				additions: number;
+				deletions: number;
+			};
+			checks: { name: string; state: CheckState; url: string | null }[];
+			held: number;
+			threads: {
+				open: number;
+				latest: { author: string; body: string; path: string | null; line: number | null; url: string }[];
+			};
+			review: { id: number; reviewer: string; state: string; submittedAt: string; url: string } | null;
+	  };
+
 export interface RunRow {
 	id: number;
 	url: string;
@@ -89,6 +115,17 @@ export async function act(issue: number, action: TaskAction, text?: string) {
 		throw new ApiFailure("offline", "Can't reach the console API.");
 	}
 	return read<{ ok: true }>(r);
+}
+
+/** Sends the pull request's latest review to the factory (a `github-review` dispatch). */
+export async function sendReview(issue: number) {
+	let r: Response;
+	try {
+		r = await fetch(`/api/tasks/${issue}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+	} catch {
+		throw new ApiFailure("offline", "Can't reach the console API.");
+	}
+	return read<{ ok: true; review: number }>(r);
 }
 
 async function read<T>(r: Response): Promise<T> {

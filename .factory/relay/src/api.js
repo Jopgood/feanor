@@ -364,6 +364,153 @@ async function act(gh, env, repo, issue, action, body) {
 	return { ok: true, cancelled };
 }
 
+// ---------- pull request panel ----------
+
+const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const PR_TTL_MS = 8_000;
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/;
+const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
+pullRequest(number:$n){reviewThreads(first:50){nodes{isResolved comments(first:20){nodes{
+author{login} body path line originalLine url createdAt pullRequestReview{databaseId}}}}}}}}`;
+
+/** The pull request a task produced, as `{ n, url }`, if it is in `repo`. Implement's PR wins over the spec's. */
+export function taskPullRequest(task, repo) {
+	const outs = task.outputs ?? {};
+	const urls = [outs.implement?.pr, ...Object.values(outs).map((o) => o?.pr), ...Object.values(outs).map((o) => o?.spec_pr)];
+	for (const url of urls) {
+		const m = typeof url === "string" ? PR_URL.exec(url) : null;
+		if (m && m[1].toLowerCase() === repo.toLowerCase()) return { n: Number(m[2]), url };
+	}
+	return null;
+}
+
+/**
+ * The review "Send review to factory" sends: a human with write access (not a
+ * bot) whose review says something. Same rule as the webhook path (specs/pr-review-resume.md).
+ */
+export function trustedReview(review, hasLineComments = false) {
+	if (!review || review.user?.type === "Bot" || !TRUSTED.has(review.author_association)) return false;
+	const state = String(review.state ?? "").toLowerCase();
+	if (state === "commented" || state === "changes_requested") return true;
+	return state === "approved" && (Boolean(review.body?.trim()) || hasLineComments);
+}
+
+const checkState = (c) => {
+	if (c.status !== "completed") return "pending";
+	if (c.conclusion === "action_required") return "held";
+	return ["success", "neutral", "skipped"].includes(c.conclusion) ? "passed" : "failed";
+};
+
+const clip = (text, n = 240) => (text.length > n ? `${text.slice(0, n)}…` : text);
+
+/** Trimmed pull request state for the panel. `{ pr: null }` when the task has none. */
+export async function loadPullRequest(gh, repo, task) {
+	const found = taskPullRequest(task, repo);
+	if (!found) return { pr: null };
+	const [owner, name] = repo.split("/");
+	const pr = await gh.json(`/repos/${repo}/pulls/${found.n}`);
+	const sha = pr.head?.sha;
+	const [checks, runs, reviews, threads] = await Promise.all([
+		gh.json(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
+		// A workflow run waiting for approval may have no check run yet.
+		gh.json(`/repos/${repo}/actions/runs?head_sha=${sha}&per_page=50`),
+		gh.json(`/repos/${repo}/pulls/${found.n}/reviews?per_page=100`),
+		gh.json("/graphql", { method: "POST", body: { query: THREADS_QUERY, variables: { owner, name, n: found.n } } }),
+	]);
+	if (threads.errors) throw new ApiError(502, `GitHub: ${threads.errors[0]?.message ?? "GraphQL error"}`);
+
+	const checkRows = (checks.check_runs ?? []).map((c) => ({
+		name: c.name,
+		state: checkState(c),
+		url: c.html_url ?? c.details_url ?? null,
+	}));
+	for (const r of runs.workflow_runs ?? [])
+		if (r.conclusion === "action_required")
+			checkRows.push({ name: r.name ?? "Workflow", state: "held", url: r.html_url });
+
+	const nodes = threads.data?.repository?.pullRequest?.reviewThreads?.nodes ?? [];
+	const open = nodes.filter((t) => !t.isResolved);
+	const latest = open
+		.map((t) => t.comments.nodes.at(-1))
+		.filter(Boolean)
+		.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+		.slice(0, 3)
+		.map((c) => ({
+			author: c.author?.login ?? "ghost",
+			body: clip(c.body ?? ""),
+			path: c.path ?? null,
+			line: c.line ?? c.originalLine ?? null,
+			url: c.url,
+		}));
+	const withLines = new Set(
+		nodes.flatMap((t) => t.comments.nodes.map((c) => c.pullRequestReview?.databaseId)).filter(Boolean),
+	);
+	const review = reviews
+		.filter((r) => trustedReview(r, withLines.has(r.id)))
+		.sort((a, b) => Date.parse(b.submitted_at) - Date.parse(a.submitted_at))[0];
+
+	return {
+		pr: {
+			number: found.n,
+			title: pr.title,
+			url: pr.html_url ?? found.url,
+			state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "ready",
+			head: pr.head?.ref ?? null,
+			fork: Boolean(pr.head?.repo && pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name),
+			files: pr.changed_files ?? 0,
+			additions: pr.additions ?? 0,
+			deletions: pr.deletions ?? 0,
+		},
+		checks: checkRows,
+		held: checkRows.filter((c) => c.state === "held").length,
+		threads: { open: open.length, latest },
+		review: review
+			? {
+					id: review.id,
+					reviewer: review.user.login,
+					state: review.state.toLowerCase(),
+					submittedAt: review.submitted_at,
+					url: review.html_url,
+				}
+			: null,
+	};
+}
+
+const prOf = (gh, repo, task) =>
+	cached(`${repo}:pr:${task.issue}`, PR_TTL_MS, () => loadPullRequest(gh, repo, task));
+
+/** Sends the PR's latest trusted review to the factory, as the webhook path would (`github-review`). */
+async function sendReview(gh, env, repo, issue) {
+	if (!env.CONSOLE_USER)
+		throw new ApiError(403, "CONSOLE_USER is not set, so the console can't act. Set it in .dev.vars.");
+	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
+	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
+	if (task.status === "failed" && task.error === "Stopped from the console")
+		throw new ApiError(409, `#${issue} was stopped.`);
+	const panel = await loadPullRequest(gh, repo, task); // fresh, never the cache
+	if (!panel.pr) throw new ApiError(404, `#${issue} has no pull request.`);
+	if (panel.pr.state === "merged" || panel.pr.state === "closed")
+		throw new ApiError(409, `Pull request #${panel.pr.number} is ${panel.pr.state}.`);
+	if (panel.pr.fork) throw new ApiError(409, "Reviews on fork pull requests are ignored.");
+	if (!panel.review) throw new ApiError(409, `Pull request #${panel.pr.number} has no review to send.`);
+	await gh.send(`/repos/${repo}/dispatches`, {
+		method: "POST",
+		body: {
+			event_type: "github-review",
+			client_payload: {
+				issue,
+				pr: panel.pr.number,
+				review: panel.review.id,
+				reviewer: panel.review.reviewer,
+				state: panel.review.state,
+				repo,
+			},
+		},
+	});
+	cache.delete(`${repo}:tasks`);
+	return { ok: true, review: panel.review.id };
+}
+
 // ---------- routes ----------
 
 const json = (data, status = 200) =>
@@ -399,6 +546,11 @@ export async function handleApi(request, env, fetchImpl = fetch, auth = githubAu
 		if (request.method === "GET") {
 			if (parts[0] === "me") return json({ user: env.CONSOLE_USER ?? null, repo });
 			if (parts[0] === "tasks" && parts.length === 1) return json({ tasks: await tasksOf(gh, repo) });
+			if (parts[0] === "tasks" && parts.length === 3 && parts[2] === "pr") {
+				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === parts[1]);
+				if (!t) throw new ApiError(404, "No such task.");
+				return json(await prOf(gh, repo, t));
+			}
 			if (parts[0] === "tasks" && parts.length === 2) {
 				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === parts[1]);
 				if (!t) throw new ApiError(404, "No such task.");
@@ -411,9 +563,10 @@ export async function handleApi(request, env, fetchImpl = fetch, auth = githubAu
 				return json({ automations: await cached(`${repo}:automations`, FILE_TTL_MS, () => loadAutomations(gh, repo)) });
 		}
 
-		if (request.method === "POST" && parts[0] === "tasks" && parts.length === 3 && ACTIONS[parts[2]]) {
+		if (request.method === "POST" && parts[0] === "tasks" && parts.length === 3 && (ACTIONS[parts[2]] || parts[2] === "review")) {
 			const issue = Number(parts[1]);
 			if (!Number.isInteger(issue) || issue < 1) throw new ApiError(400, "Bad issue number.");
+			if (parts[2] === "review") return json(await sendReview(gh, env, repo, issue));
 			let body = {};
 			try {
 				body = await request.json();

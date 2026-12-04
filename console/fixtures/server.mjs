@@ -62,7 +62,7 @@ const issues = process.env.FIXTURES_EMPTY ? [] : [
 		number: 2, title: 'Add "Copy folder path" to sidebar folder menus', min: 2880,
 		state: state({
 			issue: 2, linear: "l2", done: true, next: "end", request: "author: James",
-			outputs: { triage: { goal: "Change" } }, runs: [{ url: run(201), stage: "triage" }],
+			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/13" } }, runs: [{ url: run(201), stage: "triage" }],
 			thread: [{ from: "factory/handoff", text: "Delivered." }],
 		}),
 	},
@@ -87,12 +87,57 @@ const reply = (data, status = 200) => ({ ok: status < 400, status, json: async (
 const file = (p) => readFileSync(join(FACTORY, p), "utf8");
 const ls = (p) => readdirSync(join(FACTORY, p), { withFileTypes: true }).map((d) => ({ name: d.name, type: d.isDirectory() ? "dir" : "file" }));
 
+
+// Pull requests for the panel: #5 a draft with a held check, #12 ready with review
+// threads, #13 merged. Tasks with no pull request (7, 8) show no panel.
+const PULL = "https://github.com/Jopgood/feanor/pull";
+const at = (min) => ago(min);
+const pulls = {
+	5: { title: "Spec: border gap between tab bar and sidebar", draft: true, state: "open", changed_files: 1, additions: 64, deletions: 0, sha: "s5" },
+	12: { title: "JOP-10 Opening a comment thread keeps the note", draft: false, state: "open", changed_files: 6, additions: 148, deletions: 31, sha: "s12" },
+	13: { title: "Add Copy folder path to sidebar folder menus", draft: false, state: "closed", merged: true, changed_files: 3, additions: 42, deletions: 4, sha: "s13" },
+};
+const checkRuns = {
+	s5: [{ name: "relay tests", status: "queued", conclusion: null }],
+	s12: [
+		{ name: "runner tests", status: "completed", conclusion: "success" },
+		{ name: "console build", status: "completed", conclusion: "success" },
+		{ name: "console tests", status: "in_progress", conclusion: null },
+	],
+	s13: [{ name: "relay tests", status: "completed", conclusion: "success" }],
+};
+const heldRuns = { s5: [{ name: "CI", conclusion: "action_required", html_url: run(555) }] };
+const reviewThreads = {
+	12: [
+		{ isResolved: false, comments: { nodes: [{ author: { login: "James" }, body: "This swallows the error. Show it in the note instead.", path: "console/src/views/Tasks.tsx", line: 212, url: `${PULL}/12#discussion_r1`, createdAt: at(50), pullRequestReview: { databaseId: 31 } }] } },
+		{ isResolved: false, comments: { nodes: [{ author: { login: "James" }, body: "Can this reuse the existing `Value` component?", path: "console/src/lib/format.ts", line: 40, url: `${PULL}/12#discussion_r2`, createdAt: at(49), pullRequestReview: { databaseId: 31 } }] } },
+		{ isResolved: true, comments: { nodes: [{ author: { login: "James" }, body: "Nit: rename.", path: "README.md", line: 3, url: `${PULL}/12#discussion_r3`, createdAt: at(80), pullRequestReview: { databaseId: 30 } }] } },
+	],
+};
+const reviewsOf = { 12: [{ id: 31, user: { login: "James", type: "User" }, author_association: "OWNER", state: "CHANGES_REQUESTED", body: "Two things to fix.", submitted_at: at(48), html_url: `${PULL}/12#pullrequestreview-31` }] };
+
+function pullRequests(path, url) {
+	let m;
+	if ((m = /\/pulls\/(\d+)\/reviews$/.exec(path))) return reply(reviewsOf[m[1]] ?? []);
+	if ((m = /\/pulls\/(\d+)$/.exec(path))) {
+		const p = pulls[m[1]];
+		if (!p) return reply({ message: "Not Found" }, 404);
+		const repo = { full_name: "Jopgood/feanor" };
+		return reply({ ...p, html_url: `${PULL}/${m[1]}`, merged: p.merged ?? false, head: { sha: p.sha, ref: `factory/${m[1]}`, repo }, base: { repo } });
+	}
+	if ((m = /\/commits\/(\w+)\/check-runs$/.exec(path)))
+		return reply({ check_runs: (checkRuns[m[1]] ?? []).map((c, i) => ({ ...c, html_url: `https://github.com/Jopgood/feanor/runs/${i}` })) });
+	if (path.endsWith("/actions/runs")) return reply({ workflow_runs: heldRuns[new URL(url).searchParams.get("head_sha")] ?? [] });
+	return null;
+}
+
 // What the runner would do with each console event, in miniature.
 function dispatched({ event_type, client_payload: p }) {
 	const i = issues.find((x) => x.number === p.issue);
 	const s = i.state;
 	if (event_type === "console-stop") { s.stopped = true; return; }
-	s.thread.push({ from: "requester", text: `${p.actor} (in console): ${event_type === "console-approve" ? "approved" : (p.text ?? "retry")}` });
+	if (event_type === "github-review") p.text = `review ${p.review} on PR #${p.pr} from ${p.reviewer}`;
+	s.thread.push({ from: "requester", text: `${p.actor ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${event_type === "console-approve" ? "approved" : (p.text ?? "retry")}` });
 	s.waiting = null; s.failed = null; s.stopped = false;
 	i.min = 0;
 	runs.unshift({ id: 9000 + runs.length, name: `factory #${p.issue} ${event_type}`, status: "in_progress", min: 0 });
@@ -100,6 +145,10 @@ function dispatched({ event_type, client_payload: p }) {
 
 async function github(url, init = {}) {
 	const path = url.replace("https://api.github.com", "").split("?")[0];
+	if (path === "/graphql" && JSON.parse(init.body).query.includes("reviewThreads"))
+		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: reviewThreads[JSON.parse(init.body).variables.n] ?? [] } } } } });
+	const pr = pullRequests(path, url);
+	if (pr) return pr;
 	if (path === "/graphql")
 		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/Jopgood/feanor/issues/${i.number}`, updatedAt: ago(i.min), comments: { nodes: [{ databaseId: i.number, body: writeState(i.state) }] } })) } } } });
 	if (path.includes("/actions/workflows/")) return reply({ workflow_runs: runs.map(asRun) });
