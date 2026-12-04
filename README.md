@@ -59,7 +59,7 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
 
 **Moving from single mode?** Single mode is gone: personal tokens (`GITHUB_TOKEN`, `LINEAR_API_KEY`), the Linear label poll, the `/linear` webhook and the workflow's schedule no longer exist. Follow these steps instead, then remove the old secrets.
 
-1. **Create the Linear app** (Settings → API → OAuth applications) with `actor=app` and the scopes `read`, `write`, `app:assignable` and `app:mentionable`. Set the redirect URL to `https://<your worker>/install/linear/callback` and the webhook URL to `https://<your worker>/linear-agent`, with Agent session events and OAuth app events (so an uninstall removes the token).
+1. **Create the Linear app** (Settings → API → OAuth applications) with `actor=app` and the scopes `read`, `write`, `app:assignable` and `app:mentionable`. Set the redirect URL to `https://<your worker>/install/linear/callback` and the webhook URL to `https://<your worker>/linear-agent`, with Agent session events, OAuth app events (so an uninstall removes the token) and Issues data change events (so a Done or Canceled issue closes its tracking issue).
 2. **Create the GitHub App** with Contents, Pull requests and Workflows write, webhook URL `https://<your worker>/github` (Installation and Installation repositories events), and "Request user authorization (OAuth) during installation" on. Set the callback and setup URLs to `https://<your worker>/install/github`. Download the private key and convert it: `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
 3. **Create the D1 database and apply the migrations** in `.factory/relay/migrations/`, then bind it as `DB` in `wrangler.jsonc`:
 
