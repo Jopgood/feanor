@@ -1,11 +1,12 @@
 // Console API: read task state and runs from GitHub, and send the factory's
 // console-* repository_dispatch events. The GitHub token stays in the Worker.
 //
-// Local only for now: requests must come from localhost, and CONSOLE_USER says
-// who acts. Hosting and Cloudflare Access come later. Each request names one
-// repository (`?repo=owner/name`, checked against `links`); see resolveRepo.
+// Every request needs a console session (console-auth.js). Repositories live under
+// `/api/repos/:owner/:repo/...`; each request first asks `visibleRepos`, and a repository the
+// user can't see is a 404, for reads and actions alike. `/api/tasks?scope=all` fans out.
 import { parse as parseYaml } from "../../runner/yaml.mjs";
 import { githubAuth } from "./config.js";
+import { readConsoleSession, visibleRepos } from "./console-auth.js";
 import { readState, runEntries } from "../../runner/state.mjs";
 
 const WORKFLOW_NAME = "factory";
@@ -24,17 +25,6 @@ export class ApiError extends Error {
 }
 
 // ---------- pure helpers (covered by api.test.js) ----------
-
-export function isLocal(request) {
-	const local = (h) => ["localhost", "127.0.0.1", "[::1]", "::1"].includes(h);
-	try {
-		if (!local(new URL(request.url).hostname)) return false;
-		const origin = request.headers.get("origin");
-		return !origin || local(new URL(origin).hostname);
-	} catch {
-		return false;
-	}
-}
 
 /** `factory #9 linear-comment` → { issue: 9, event: "linear-comment" }. */
 export function parseRunName(name) {
@@ -170,29 +160,6 @@ async function tokenFor(env, repo, auth) {
 	if (!token) throw new ApiError(500, "No GitHub credentials for the Worker (the GitHub App).");
 	tokens.set(repo, { at: Date.now(), token });
 	return token;
-}
-
-const REPO = /^[\w.-]+\/[\w.-]+$/;
-
-/**
- * The repository this request is about. `?repo=owner/name` must be linked
- * (404 otherwise). With none: GITHUB_REPO if set (local dev), else the first
- * linked repository, meaning the lowest `links` rowid.
- */
-export async function resolveRepo(env, requested) {
-	if (requested) {
-		const want = requested.toLowerCase();
-		if (REPO.test(requested)) {
-			if (env.GITHUB_REPO?.toLowerCase() === want) return env.GITHUB_REPO;
-			const row = await env.DB?.prepare("SELECT repo FROM links WHERE lower(repo) = ? LIMIT 1").bind(want).first();
-			if (row) return row.repo;
-		}
-		throw new ApiError(404, `${requested} is not a linked repository.`);
-	}
-	if (env.GITHUB_REPO) return env.GITHUB_REPO;
-	const row = await env.DB?.prepare("SELECT repo FROM links ORDER BY rowid LIMIT 1").first();
-	if (!row) throw new ApiError(404, "No repository is linked yet. Link one in /setup.");
-	return row.repo;
 }
 
 const TASKS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
@@ -336,9 +303,7 @@ const ACTIONS = {
 	stop: "console-stop",
 };
 
-async function act(gh, env, repo, issue, action, body) {
-	if (!env.CONSOLE_USER)
-		throw new ApiError(403, "CONSOLE_USER is not set, so the console can't act. Set it in .dev.vars.");
+async function act(gh, repo, issue, action, body, actor) {
 	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
 	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
 	const text = typeof body?.text === "string" ? body.text.trim() : "";
@@ -359,7 +324,7 @@ async function act(gh, env, repo, issue, action, body) {
 		method: "POST",
 		body: {
 			event_type: ACTIONS[action],
-			client_payload: { issue, actor: env.CONSOLE_USER, ...(action === "reply" ? { text } : {}) },
+			client_payload: { issue, actor, ...(action === "reply" ? { text } : {}) },
 		},
 	});
 	// Halt spend now; the console-stop run marks the state so nothing restarts.
@@ -484,9 +449,7 @@ const prOf = (gh, repo, task) =>
 	cached(`${repo}:pr:${task.issue}`, PR_TTL_MS, () => loadPullRequest(gh, repo, task));
 
 /** Sends the PR's latest trusted review to the factory, as the webhook path would (`github-review`). */
-async function sendReview(gh, env, repo, issue) {
-	if (!env.CONSOLE_USER)
-		throw new ApiError(403, "CONSOLE_USER is not set, so the console can't act. Set it in .dev.vars.");
+async function sendReview(gh, repo, issue) {
 	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
 	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
 	if (task.status === "failed" && task.error === "Stopped from the console")
@@ -523,59 +486,103 @@ const json = (data, status = 200) =>
 		headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
 	});
 
+const ALL_TIMEOUT_MS = 10_000;
+const withTimeout = (promise, ms) => {
+	let timer;
+	const late = new Promise((_, reject) => {
+		timer = setTimeout(() => reject(new Error("Timed out.")), ms);
+	});
+	return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
+/**
+ * The tasks `user` is waiting on or running, across their visible repositories: waiting, running
+ * or failed, and requested by them. A task whose requester isn't a known GitHub login is included.
+ * One repository failing leaves the rest, with `errors: [{ repo, message }]`.
+ */
+async function tasksForAll(env, repos, login, fetchImpl, auth, timeoutMs = ALL_TIMEOUT_MS) {
+	const tasks = [];
+	const errors = [];
+	await Promise.all(
+		repos.map(async (repo) => {
+			try {
+				const gh = client(await tokenOrError(env, repo, auth), fetchImpl);
+				for (const t of await withTimeout(tasksOf(gh, repo), timeoutMs)) {
+					if (!["waiting", "running", "failed"].includes(t.status)) continue;
+					const known = t.source === "GitHub" && t.requester;
+					if (known && t.requester.toLowerCase() !== login.toLowerCase()) continue;
+					tasks.push({ ...t, repo });
+				}
+			} catch (e) {
+				errors.push({ repo, message: e instanceof ApiError ? e.message : "Couldn't load this repository." });
+			}
+		}),
+	);
+	tasks.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+	errors.sort((a, b) => a.repo.localeCompare(b.repo));
+	return { tasks, errors };
+}
+
+async function tokenOrError(env, repo, auth) {
+	try {
+		return await tokenFor(env, repo, auth);
+	} catch (e) {
+		if (e instanceof ApiError) throw e;
+		console.log(`api auth error: ${e.message}`);
+		throw new ApiError(502, `No GitHub access to ${repo}. Is the GitHub App installed on it?`);
+	}
+}
+
 export async function handleApi(request, env, fetchImpl = fetch, auth = githubAuth) {
 	try {
-		if (!isLocal(request)) throw new ApiError(403, "The console only answers on localhost.");
+		const session = readConsoleSession(env, request);
+		if (!session) throw new ApiError(401, "Sign in with GitHub.");
 		const { pathname, searchParams } = new URL(request.url);
-		const requested = searchParams.get("repo");
-		let repo;
-		try {
-			repo = await resolveRepo(env, requested);
-		} catch (e) {
-			// /me still answers before any repository is linked.
-			if (!(e instanceof ApiError) || requested || !pathname.endsWith("/me")) throw e;
-			return json({ user: env.CONSOLE_USER ?? null, repo: null });
-		}
-		let token;
-		try {
-			token = await tokenFor(env, repo, auth);
-		} catch (e) {
-			if (e instanceof ApiError) throw e;
-			console.log(`api auth error: ${e.message}`);
-			throw new ApiError(502, `No GitHub access to ${repo}. Is the GitHub App installed on it?`);
-		}
-		const gh = client(token, fetchImpl);
 		const parts = pathname.split("/").filter(Boolean).slice(1); // drop "api"
+		const login = session.login;
+		const get = request.method === "GET";
 
-		if (request.method === "GET") {
-			if (parts[0] === "me") return json({ user: env.CONSOLE_USER ?? null, repo });
-			if (parts[0] === "tasks" && parts.length === 1) return json({ tasks: await tasksOf(gh, repo) });
-			if (parts[0] === "tasks" && parts.length === 3 && parts[2] === "pr") {
-				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === parts[1]);
+		if (get && parts[0] === "me" && parts.length === 1) return json({ user: login });
+		const repos = async () => visibleRepos(env, session, fetchImpl);
+		if (get && parts[0] === "repos" && parts.length === 1) return json({ repos: await repos() });
+		if (get && parts[0] === "tasks" && parts.length === 1 && searchParams.get("scope") === "all")
+			return json(await tasksForAll(env, await repos(), login, fetchImpl, auth));
+
+		if (parts[0] !== "repos" || parts.length < 4) throw new ApiError(404, "Not found.");
+		const want = `${parts[1]}/${parts[2]}`.toLowerCase();
+		const repo = (await repos()).find((r) => r.toLowerCase() === want);
+		if (!repo) throw new ApiError(404, "Not found.");
+		const gh = client(await tokenOrError(env, repo, auth), fetchImpl);
+		const rest = parts.slice(3);
+
+		if (get) {
+			if (rest[0] === "tasks" && rest.length === 1) return json({ tasks: await tasksOf(gh, repo) });
+			if (rest[0] === "tasks" && rest.length === 3 && rest[2] === "pr") {
+				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
 				return json(await prOf(gh, repo, t));
 			}
-			if (parts[0] === "tasks" && parts.length === 2) {
-				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === parts[1]);
+			if (rest[0] === "tasks" && rest.length === 2) {
+				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
 				return json(t);
 			}
-			if (parts[0] === "runs") return json({ runs: await listRunViews(gh, repo) });
-			if (parts[0] === "blueprint")
+			if (rest[0] === "runs" && rest.length === 1) return json({ runs: await listRunViews(gh, repo) });
+			if (rest[0] === "blueprint" && rest.length === 1)
 				return json(await cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)));
-			if (parts[0] === "automations")
+			if (rest[0] === "automations" && rest.length === 1)
 				return json({ automations: await cached(`${repo}:automations`, FILE_TTL_MS, () => loadAutomations(gh, repo)) });
 		}
 
-		if (request.method === "POST" && parts[0] === "tasks" && parts.length === 3 && (ACTIONS[parts[2]] || parts[2] === "review")) {
-			const issue = Number(parts[1]);
+		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 3 && (ACTIONS[rest[2]] || rest[2] === "review")) {
+			const issue = Number(rest[1]);
 			if (!Number.isInteger(issue) || issue < 1) throw new ApiError(400, "Bad issue number.");
-			if (parts[2] === "review") return json(await sendReview(gh, env, repo, issue));
+			if (rest[2] === "review") return json(await sendReview(gh, repo, issue));
 			let body = {};
 			try {
 				body = await request.json();
 			} catch {}
-			return json(await act(gh, env, repo, issue, parts[2], body));
+			return json(await act(gh, repo, issue, rest[2], body, login));
 		}
 		throw new ApiError(404, "Not found.");
 	} catch (e) {

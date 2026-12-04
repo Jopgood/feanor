@@ -9,9 +9,11 @@
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
 //   GET /signin/github   "Sign in with GitHub" (see setup.js).
 //   GET /setup           link a team/project to a repository (see setup.js).
-//   /api/*               The console API (local only): see api.js.
+//   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.js).
+//   /api/*               The console API, behind that sign-in: see api.js.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { handleApi } from "./api.js";
+import { handleConsoleAuth } from "./console-auth.js";
 import { sendDispatch } from "./dispatch.js";
 import { handleGithub } from "./github-app.js";
 import { handleAgent, handleInstall } from "./linear-agent.js";
@@ -57,6 +59,7 @@ async function dispatch(env, event_type, client_payload = {}) {
 export default {
 	async fetch(request, env) {
 		const { pathname } = new URL(request.url);
+		if (pathname.startsWith("/console/auth/")) return handleConsoleAuth(request, env);
 		if (pathname.startsWith("/api/")) return handleApi(request, env);
 		if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 		if (pathname === "/install/github") return handleGithubInstall(request, env);
