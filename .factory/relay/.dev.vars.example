@@ -1,4 +1,4 @@
-# Copy to .dev.vars for `wrangler dev` (the console's local API). Never commit .dev.vars.
-CONSOLE_USER=James      # who the console's replies, approvals, retries and stops are attributed to
-# Real data needs a local D1 with links, and the GitHub App's secrets (see wrangler.jsonc).
-# GITHUB_REPO=owner/name   # optional: default repository for the console; else the first linked one
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+# The console signs in with GitHub: set GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and
+# TOKEN_ENCRYPTION_KEY, and add <worker>/console/auth/callback as a callback URL on the GitHub App.
+# Real data needs a local D1 with links and installations, and the GitHub App's secrets (see wrangler.jsonc).

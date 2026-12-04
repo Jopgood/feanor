@@ -5,7 +5,7 @@
 	"compatibility_flags": ["nodejs_compat"],
 	"vars": { "GITHUB_REPO": "Jopgood/feanor" },
 	"observability": { "enabled": true }
-	// Console (local): .dev.vars sets CONSOLE_USER, see .dev.vars.example.
+	// Console: "Sign in with GitHub" at /console/auth/*; add <worker>/console/auth/callback as a callback URL on the GitHub App.
 	// Secrets (wrangler secret put), with a D1 binding named DB and migrations/ applied: LINEAR_CLIENT_ID,
 	// LINEAR_CLIENT_SECRET, LINEAR_AGENT_WEBHOOK_SECRET, TOKEN_ENCRYPTION_KEY.
 	// GitHub App: GITHUB_APP_ID, GITHUB_WEBHOOK_SECRET and

@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.js";
+import { consoleCookie } from "../../.factory/relay/src/console-auth.js";
 import { writeState } from "../../.factory/runner/state.mjs";
 
 const FACTORY = join(fileURLToPath(import.meta.url), "../../../.factory");
@@ -145,6 +146,7 @@ function dispatched({ event_type, client_payload: p }) {
 
 async function github(url, init = {}) {
 	const path = url.replace("https://api.github.com", "").split("?")[0];
+	if (path === "/repos/Jopgood/feanor") return reply({ permissions: { pull: true } }); // the user's access check
 	if (path === "/graphql" && JSON.parse(init.body).query.includes("reviewThreads"))
 		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: reviewThreads[JSON.parse(init.body).variables.n] ?? [] } } } } });
 	const pr = pullRequests(path, url);
@@ -160,24 +162,20 @@ async function github(url, init = {}) {
 	return reply({ message: "not in fixtures" }, 404);
 }
 
-// Hosted-shaped: one linked repository (the first-linked fallback picks it), and a
-// fake installation token. No relay, D1 or GitHub App is involved.
-const linked = ["Jopgood/feanor"];
-const DB = {
-	prepare: (sql) => {
-		const find = (want) => linked.find((r) => !want || r.toLowerCase() === want);
-		const row = (want) => (find(want) ? { repo: find(want) } : null);
-		return { first: async () => row(), bind: (want) => ({ first: async () => row(want) }) };
-	},
-};
-const env = { DB, CONSOLE_USER: process.env.CONSOLE_USER ?? "James" };
+// Hosted-shaped: one linked repository and a fake installation token. No relay, D1 or GitHub
+// App is involved. This standalone script is the only place a fake signed-in user exists: it signs
+// a console session for FIXTURE_USER and adds it to every request, so the relay's own checks run.
+const KEY = "fixtures";
+const DB = { prepare: () => ({ all: async () => ({ results: [{ repo: "Jopgood/feanor" }] }) }) };
+const env = { DB, TOKEN_ENCRYPTION_KEY: KEY };
+const sessionCookie = (await consoleCookie(env, { login: process.env.FIXTURE_USER ?? "james", id: 1, token: "fixture-user" })).split(";")[0];
 const auth = async (_env, repo) => ({ repo, token: "fixture" });
 const port = Number(process.env.PORT ?? 8787);
 createServer(async (req, res) => {
 	const chunks = [];
 	for await (const c of req) chunks.push(c);
 	const body = chunks.length ? Buffer.concat(chunks) : undefined;
-	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body }), env, github, auth);
+	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: { ...req.headers, cookie: sessionCookie }, body }), env, github, auth);
 	res.writeHead(r.status, Object.fromEntries(r.headers));
 	res.end(await r.text());
 }).listen(port, () => console.log(`Fixture API on http://localhost:${port}`));

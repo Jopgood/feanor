@@ -1,28 +1,22 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { clearVisibleCache, consoleCookie, readConsoleSession, visibleRepos } from "./console-auth.js";
 import { writeState } from "../../runner/state.mjs";
 import {
 	clearCache,
 	deriveStatus,
 	handleApi,
-	isLocal,
 	parseAutomation,
 	parseRunName,
-	resolveRepo,
 	runStatus,
 	stageProgress,
 	taskPullRequest,
 	trustedReview,
 } from "./api.js";
 
-beforeEach(clearCache);
-
-test("isLocal accepts only localhost hosts and origins", () => {
-	const r = (url, origin) => ({ url, headers: new Headers(origin ? { origin } : {}) });
-	assert.equal(isLocal(r("http://localhost:8787/api/tasks")), true);
-	assert.equal(isLocal(r("http://127.0.0.1:8787/api/tasks", "http://localhost:5173")), true);
-	assert.equal(isLocal(r("https://console.example.com/api/tasks")), false);
-	assert.equal(isLocal(r("http://localhost:8787/api/tasks", "https://evil.example")), false);
+beforeEach(() => {
+	clearCache();
+	clearVisibleCache();
 });
 
 test("parseRunName reads the issue and event", () => {
@@ -92,6 +86,7 @@ function fakeGitHub({ runs = [], states = {} } = {}) {
 	const fetchImpl = async (url, init = {}) => {
 		const path = url.replace("https://api.github.com", "");
 		calls.push({ path, method: init.method ?? "GET", body: init.body && JSON.parse(init.body) });
+		if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) return reply({ permissions: { pull: true } });
 		if (path === "/graphql") return reply({ data: { repository: { issues: { nodes: issues } } } });
 		if (/^\/repos\/[^/]+\/[^/]+\/actions\/runs\?per_page/.test(path)) return reply({ workflow_runs: runs });
 		if (path.endsWith("/factory.yaml"))
@@ -107,9 +102,19 @@ function fakeGitHub({ runs = [], states = {} } = {}) {
 }
 
 const devAuth = async (_env, repo) => ({ repo, token: "tok-secret" });
-const env = { GITHUB_REPO: "o/r", CONSOLE_USER: "James" };
-const req = (path, method = "GET", body) =>
-	new Request(`http://localhost:8787${path}`, { method, body: body && JSON.stringify(body) });
+// A fake D1: `links` joined with `installations` is one list of repositories.
+const fakeDb = (links) => ({ prepare: () => ({ all: async () => ({ results: links.map((repo) => ({ repo })) }) }) });
+const KEY = "test-key";
+const cookieFor = async (login, id = 1, token = "user-token") =>
+	(await consoleCookie({ TOKEN_ENCRYPTION_KEY: KEY }, { login, id, token })).split(";")[0];
+const cookie = await cookieFor("james");
+const env = { TOKEN_ENCRYPTION_KEY: KEY, DB: fakeDb(["o/r"]) };
+const req = (path, method = "GET", body, cookieValue = cookie) =>
+	new Request(`https://console.example.com${path}`, {
+		method,
+		body: body && JSON.stringify(body),
+		headers: cookieValue ? { cookie: cookieValue } : {},
+	});
 const states = {
 	9: { issue: 9, next: "spec", waiting: "spec", request: "author: James\nURL: https://linear.app/x/issue/JOP-1/t", thread: [{ from: "factory/spec", text: "Q?" }], outputs: {}, runs: ["https://github.com/o/r/actions/runs/55"], linear: "l" },
 	8: { issue: 8, next: "spec", waiting: null, request: "r", thread: [], outputs: {}, runs: [] },
@@ -119,7 +124,7 @@ const run = (id, name, status = "in_progress") => ({ id, name, status, html_url:
 
 test("GET /api/tasks derives status from state and runs", async () => {
 	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment")] });
-	const r = await handleApi(req("/api/tasks"), env, gh.fetchImpl, devAuth);
+	const r = await handleApi(req("/api/repos/o/r/tasks"), env, gh.fetchImpl, devAuth);
 	const { tasks } = await r.json();
 	const by = Object.fromEntries(tasks.map((t) => [t.issue, t]));
 	assert.equal(by[9].status, "waiting");
@@ -133,7 +138,7 @@ test("GET /api/tasks derives status from state and runs", async () => {
 
 test("GET /api/runs joins stage from task state", async () => {
 	const gh = fakeGitHub({ states, runs: [run(55, "factory #9 linear-issue", "completed"), run(56, "factory")] });
-	const { runs } = await (await handleApi(req("/api/runs"), env, gh.fetchImpl, devAuth)).json();
+	const { runs } = await (await handleApi(req("/api/repos/o/r/runs"), env, gh.fetchImpl, devAuth)).json();
 	assert.equal(runs[0].issue, 9);
 	assert.equal(runs[0].status, "success");
 	assert.equal(runs[0].durationSec, 90);
@@ -143,46 +148,43 @@ test("GET /api/runs joins stage from task state", async () => {
 
 test("GET /api/blueprint and /api/automations read .factory", async () => {
 	const gh = fakeGitHub();
-	const bp = await (await handleApi(req("/api/blueprint"), env, gh.fetchImpl, devAuth)).json();
+	const bp = await (await handleApi(req("/api/repos/o/r/blueprint"), env, gh.fetchImpl, devAuth)).json();
 	assert.deepEqual(bp.stages.map((s) => s.name), ["triage", "spec"]);
 	assert.equal(bp.stages[1].instructions, "hello");
 	assert.equal(bp.workers[0].model, "sonnet");
-	const { automations } = await (await handleApi(req("/api/automations"), env, gh.fetchImpl, devAuth)).json();
+	const { automations } = await (await handleApi(req("/api/repos/o/r/automations"), env, gh.fetchImpl, devAuth)).json();
 	assert.equal(automations[0].enabled, false);
 });
 
 test("reply, approve and retry dispatch console events with the actor", async () => {
 	const gh = fakeGitHub({ states: { ...states, 6: { issue: 6, next: "x", waiting: "x", failed: { stage: "x", error: "e" }, thread: [], outputs: {}, runs: [] } } });
 	const post = (p, b) => handleApi(req(p, "POST", b), env, gh.fetchImpl, devAuth);
-	assert.equal((await post("/api/tasks/9/reply", { text: " hi " })).status, 200);
-	assert.equal((await post("/api/tasks/9/approve")).status, 200);
-	assert.equal((await post("/api/tasks/6/retry")).status, 200);
+	assert.equal((await post("/api/repos/o/r/tasks/9/reply", { text: " hi " })).status, 200);
+	assert.equal((await post("/api/repos/o/r/tasks/9/approve")).status, 200);
+	assert.equal((await post("/api/repos/o/r/tasks/6/retry")).status, 200);
 	const sent = gh.calls.filter((c) => c.path.endsWith("/dispatches")).map((c) => c.body);
 	assert.deepEqual(sent, [
-		{ event_type: "console-reply", client_payload: { issue: 9, actor: "James", text: "hi" } },
-		{ event_type: "console-approve", client_payload: { issue: 9, actor: "James" } },
-		{ event_type: "console-retry", client_payload: { issue: 6, actor: "James" } },
+		{ event_type: "console-reply", client_payload: { issue: 9, actor: "james", text: "hi" } },
+		{ event_type: "console-approve", client_payload: { issue: 9, actor: "james" } },
+		{ event_type: "console-retry", client_payload: { issue: 6, actor: "james" } },
 	]);
 });
 
 test("actions are validated", async () => {
 	const gh = fakeGitHub({ states });
 	const post = (p, b, e = env) => handleApi(req(p, "POST", b), e, gh.fetchImpl, devAuth);
-	assert.equal((await post("/api/tasks/9/reply", { text: "  " })).status, 400);
-	assert.equal((await post("/api/tasks/99/reply", { text: "x" })).status, 404);
-	assert.equal((await post("/api/tasks/9/retry")).status, 409);
-	assert.equal((await post("/api/tasks/9/stop")).status, 409);
-	assert.equal((await post("/api/tasks/7/approve")).status, 409);
-	assert.equal((await post("/api/tasks/abc/reply", { text: "x" })).status, 400);
-	const noUser = await post("/api/tasks/9/reply", { text: "x" }, { ...env, CONSOLE_USER: "" });
-	assert.equal(noUser.status, 403);
-	assert.match((await noUser.json()).error, /CONSOLE_USER/);
+	assert.equal((await post("/api/repos/o/r/tasks/9/reply", { text: "  " })).status, 400);
+	assert.equal((await post("/api/repos/o/r/tasks/99/reply", { text: "x" })).status, 404);
+	assert.equal((await post("/api/repos/o/r/tasks/9/retry")).status, 409);
+	assert.equal((await post("/api/repos/o/r/tasks/9/stop")).status, 409);
+	assert.equal((await post("/api/repos/o/r/tasks/7/approve")).status, 409);
+	assert.equal((await post("/api/repos/o/r/tasks/abc/reply", { text: "x" })).status, 400);
 	assert.equal(gh.calls.filter((c) => c.path.endsWith("/dispatches")).length, 0);
 });
 
 test("stop dispatches console-stop and cancels the in-flight run", async () => {
 	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment"), run(61, "factory #8 console-stop"), run(62, "factory #9 x")] });
-	const r = await handleApi(req("/api/tasks/8/stop", "POST", {}), env, gh.fetchImpl, devAuth);
+	const r = await handleApi(req("/api/repos/o/r/tasks/8/stop", "POST", {}), env, gh.fetchImpl, devAuth);
 	assert.deepEqual(await r.json(), { ok: true, cancelled: 1 });
 	assert.deepEqual(gh.calls.filter((c) => c.path.endsWith("/cancel")).map((c) => c.path), ["/repos/o/r/actions/runs/60/cancel"]);
 	assert.equal(gh.calls.find((c) => c.path.endsWith("/dispatches")).body.event_type, "console-stop");
@@ -198,97 +200,217 @@ for (const caller of ["factory.yml", "factory-self.yml"]) {
 
 	test(`runs are listed when the caller is ${caller}`, async () => {
 		const gh = fakeGitHub({ states, runs: callerRuns() });
-		const { runs } = await (await handleApi(req("/api/runs"), env, gh.fetchImpl, devAuth)).json();
+		const { runs } = await (await handleApi(req("/api/repos/o/r/runs"), env, gh.fetchImpl, devAuth)).json();
 		assert.deepEqual(runs.map((r) => r.id), [60, 61]);
 	});
 
 	test(`stop cancels the in-flight run when the caller is ${caller}`, async () => {
 		const gh = fakeGitHub({ states, runs: callerRuns() });
-		const r = await handleApi(req("/api/tasks/8/stop", "POST", {}), env, gh.fetchImpl, devAuth);
+		const r = await handleApi(req("/api/repos/o/r/tasks/8/stop", "POST", {}), env, gh.fetchImpl, devAuth);
 		assert.deepEqual(await r.json(), { ok: true, cancelled: 1 });
 		assert.deepEqual(gh.calls.filter((c) => c.path.endsWith("/cancel")).map((c) => c.path), ["/repos/o/r/actions/runs/60/cancel"]);
 	});
 }
 
-test("non-local requests are refused and errors never leak the token", async () => {
-	const gh = fakeGitHub();
-	const remote = new Request("https://console.example.com/api/tasks");
-	assert.equal((await handleApi(remote, env, gh.fetchImpl, devAuth)).status, 403);
-	assert.equal(gh.calls.length, 0);
+test("errors never leak the token", async () => {
 	const bad = fakeGitHub();
-	bad.fetchImpl = async () => ({ ok: false, status: 401, text: async () => '{"message":"Bad credentials"}' });
-	const r = await handleApi(req("/api/tasks"), env, bad.fetchImpl, devAuth);
+	bad.fetchImpl = async (url) =>
+		url.endsWith("/repos/o/r")
+			? { ok: true, status: 200, json: async () => ({}) }
+			: { ok: false, status: 401, text: async () => '{"message":"Bad credentials"}' };
+	const r = await handleApi(req("/api/repos/o/r/tasks"), env, bad.fetchImpl, devAuth);
 	const body = await r.text();
 	assert.equal(r.status, 502);
 	assert.match(body, /Bad credentials/);
 	assert.ok(!body.includes("tok-secret"));
 });
 
-// A fake D1 holding `links` rows in insertion order.
-const fakeDb = (links) => ({
-	prepare: (sql) => ({
-		bind: (...args) => ({ first: async () => pick(sql, links, args) }),
-		first: async () => pick(sql, links, []),
-	}),
-});
-const pick = (sql, links, args) =>
-	sql.includes("lower(repo)") ? links.find((r) => r.toLowerCase() === args[0]) && { repo: links.find((r) => r.toLowerCase() === args[0]) } : links[0] ? { repo: links[0] } : null;
+// ---------- console access ----------
 
-test("resolveRepo: ?repo must be linked, else GITHUB_REPO, else the first link", async () => {
-	const DB = fakeDb(["Acme/First", "acme/second"]);
-	assert.equal(await resolveRepo({ DB }, "acme/SECOND"), "acme/second");
-	await assert.rejects(resolveRepo({ DB }, "acme/other"), { status: 404 });
-	await assert.rejects(resolveRepo({ DB }, "not a repo"), { status: 404 });
-	assert.equal(await resolveRepo({ DB, GITHUB_REPO: "dev/repo" }), "dev/repo");
-	assert.equal(await resolveRepo({ DB }), "Acme/First");
-	await assert.rejects(resolveRepo({ DB: fakeDb([]) }), { status: 404 });
-	await assert.rejects(resolveRepo({}), { status: 404 });
+// A GitHub where the signed-in user's token can read only `readable`; everything else is `fakeGitHub`.
+function accessGitHub(readable, opts) {
+	const base = fakeGitHub(opts);
+	const checks = [];
+	const fetchImpl = async (url, init) => {
+		const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)$/.exec(url);
+		if (m && init.headers.Authorization === "Bearer user-token") {
+			checks.push(m[1]);
+			return readable.includes(m[1])
+				? { ok: true, status: 200, json: async () => ({ permissions: { pull: true } }) }
+				: { ok: false, status: 404, json: async () => ({}) };
+		}
+		return base.fetchImpl(url, init);
+	};
+	return { fetchImpl, calls: base.calls, checks };
+}
+const sessionOf = async (login, id) => {
+	const raw = (await cookieFor(login, id)).split("=")[1];
+	return readConsoleSession(env, new Request("https://x", { headers: { cookie: `feanor_console=${raw}` } }));
+};
+
+test("visibleRepos: linked and allowed is visible; linked without access and not linked are hidden", async () => {
+	const gh = accessGitHub(["o/r"]);
+	const e = { ...env, DB: fakeDb(["o/r", "o/secret"]) }; // o/unlinked is never in the list
+	assert.deepEqual(await visibleRepos(e, await sessionOf("james", 1), gh.fetchImpl), ["o/r"]);
+	assert.deepEqual(gh.checks.sort(), ["o/r", "o/secret"]);
 });
 
-test("hosted /api: ?repo and the first-linked fallback use installation tokens", async () => {
+test("visibleRepos: cached for 60s per user, then access revoked takes effect", async () => {
+	const readable = ["o/r"];
+	const gh = accessGitHub(readable);
+	const user = await sessionOf("james", 1);
+	const t0 = 1_800_000_000_000;
+	assert.deepEqual(await visibleRepos(env, user, gh.fetchImpl, t0), ["o/r"]);
+	readable.length = 0; // revoked
+	assert.deepEqual(await visibleRepos(env, user, gh.fetchImpl, t0 + 59_000), ["o/r"]);
+	assert.equal(gh.checks.length, 1);
+	assert.deepEqual(await visibleRepos(env, user, gh.fetchImpl, t0 + 60_000), []);
+	// Another user has their own cache entry.
+	readable.push("o/r");
+	assert.deepEqual(await visibleRepos(env, await sessionOf("ada", 2), gh.fetchImpl, t0 + 60_000), ["o/r"]);
+});
+
+test("/api needs a console session: 401 without one, or with a forged or expired cookie", async () => {
 	const gh = fakeGitHub({ states });
-	const minted = [];
-	const auth = async (_env, repo) => (minted.push(repo), { repo, token: `inst-${repo}` });
-	const hosted = { DB: fakeDb(["o/r", "o/second"]), CONSOLE_USER: "James" };
-	const seen = [];
-	const fetchImpl = async (url, init) => (seen.push({ url, auth: init.headers.Authorization }), gh.fetchImpl(url, init));
-
-	assert.equal((await (await handleApi(req("/api/me"), hosted, fetchImpl, auth)).json()).repo, "o/r");
-	const t = await handleApi(req("/api/tasks?repo=o/second"), hosted, fetchImpl, auth);
-	assert.equal(t.status, 200);
-	assert.deepEqual(minted, ["o/r", "o/second"]);
-	assert.ok(seen.length > 0 && seen.every((s) => s.auth === "Bearer inst-o/second"));
-	assert.ok(seen.some((s) => s.url.includes("/repos/o/second/actions/")));
-
-	// Dispatches go to the resolved repository, with CONSOLE_USER as the actor.
-	await handleApi(req("/api/tasks/9/approve?repo=o/second", "POST"), hosted, fetchImpl, auth);
-	assert.ok(gh.calls.some((c) => c.path === "/repos/o/second/dispatches" && c.body.client_payload.actor === "James"));
-});
-
-test("/api returns 404 for an unlinked repo without calling GitHub", async () => {
-	const gh = fakeGitHub({ states });
-	const auth = async () => assert.fail("no token for an unlinked repo");
-	const r = await handleApi(req("/api/tasks?repo=evil/repo"), { DB: fakeDb(["o/r"]) }, gh.fetchImpl, auth);
-	assert.equal(r.status, 404);
+	for (const path of ["/api/me", "/api/repos", "/api/tasks?scope=all", "/api/repos/o/r/tasks"]) {
+		assert.equal((await handleApi(req(path, "GET", undefined, ""), env, gh.fetchImpl, devAuth)).status, 401, path);
+	}
+	assert.equal((await handleApi(req("/api/repos/o/r/tasks/9/approve", "POST", undefined, ""), env, gh.fetchImpl, devAuth)).status, 401);
+	const forged = `${cookie}x`;
+	assert.equal((await handleApi(req("/api/me", "GET", undefined, forged), env, gh.fetchImpl, devAuth)).status, 401);
+	const expired = (await consoleCookie({ TOKEN_ENCRYPTION_KEY: KEY }, { login: "james", id: 1, token: "t" }, 1)).split(";")[0];
+	assert.equal((await handleApi(req("/api/me", "GET", undefined, expired), env, gh.fetchImpl, devAuth)).status, 401);
 	assert.equal(gh.calls.length, 0);
 });
 
-test("/api uses GITHUB_REPO when set and 404s when nothing is linked", async () => {
-	const gh = fakeGitHub({ states });
-	const dev = await handleApi(req("/api/tasks"), { ...env, DB: fakeDb(["o/other"]) }, gh.fetchImpl, devAuth);
-	assert.equal(dev.status, 200);
-	assert.ok(gh.calls.every((c) => !c.path.includes("o/other")));
-	const none = { DB: fakeDb([]) };
-	assert.equal((await handleApi(req("/api/tasks"), none, gh.fetchImpl, devAuth)).status, 404);
-	const me = await handleApi(req("/api/me"), none, gh.fetchImpl, devAuth);
-	assert.deepEqual(await me.json(), { user: null, repo: null });
+test("the console cookie holds the token encrypted", async () => {
+	const c = await cookieFor("james", 1, "ghu_secret");
+	assert.ok(!c.includes("ghu_secret"));
+	assert.ok(!Buffer.from(c.split("=")[1].split(".")[0], "base64url").toString().includes("ghu_secret"));
+});
+
+test("/api/me names the login, and /api/repos lists only visible repositories", async () => {
+	const gh = accessGitHub(["o/r"]);
+	const e = { ...env, DB: fakeDb(["o/r", "o/secret"]) };
+	assert.deepEqual(await (await handleApi(req("/api/me"), e, gh.fetchImpl, devAuth)).json(), { user: "james" });
+	assert.deepEqual(await (await handleApi(req("/api/repos"), e, gh.fetchImpl, devAuth)).json(), { repos: ["o/r"] });
+});
+
+test("scoped routes are 404 for hidden and unlinked repositories, reads and actions, without minting a token", async () => {
+	const gh = accessGitHub(["o/r"], { states });
+	const e = { ...env, DB: fakeDb(["o/r", "o/secret"]) };
+	const auth = async () => assert.fail("no token for a hidden repository");
+	for (const repo of ["o/secret", "o/unlinked", "O/SECRET"]) {
+		for (const [method, path] of [
+			["GET", "tasks"], ["GET", "tasks/9"], ["GET", "tasks/9/pr"], ["GET", "runs"], ["GET", "blueprint"], ["GET", "automations"],
+			["POST", "tasks/9/reply"], ["POST", "tasks/9/approve"], ["POST", "tasks/9/retry"], ["POST", "tasks/9/stop"], ["POST", "tasks/9/review"],
+		]) {
+			const r = await handleApi(req(`/api/repos/${repo}/${path}`, method, method === "POST" ? { text: "x" } : undefined), e, gh.fetchImpl, auth);
+			assert.equal(r.status, 404, `${method} ${repo}/${path}`);
+		}
+	}
+	assert.ok(gh.calls.length === 0);
+	// Unscoped task routes are gone.
+	assert.equal((await handleApi(req("/api/tasks"), e, gh.fetchImpl, devAuth)).status, 404);
+	assert.equal((await handleApi(req("/api/tasks?repo=o/r"), e, gh.fetchImpl, devAuth)).status, 404);
+});
+
+test("revoked access makes a repository 404 within the cache window", async () => {
+	const readable = ["o/r"];
+	const gh = accessGitHub(readable, { states });
+	assert.equal((await handleApi(req("/api/repos/o/r/tasks"), env, gh.fetchImpl, devAuth)).status, 200);
+	readable.length = 0;
+	clearVisibleCache(); // what 60 seconds do
+	assert.equal((await handleApi(req("/api/repos/o/r/tasks"), env, gh.fetchImpl, devAuth)).status, 404);
+	assert.equal((await handleApi(req("/api/repos/o/r/tasks/9/approve", "POST"), env, gh.fetchImpl, devAuth)).status, 404);
+});
+
+test("scoped routes use the repository's own installation token", async () => {
+	const gh = accessGitHub(["o/r", "o/second"], { states });
+	const minted = [];
+	const auth = async (_e, repo) => (minted.push(repo), { repo, token: `inst-${repo}` });
+	const e = { ...env, DB: fakeDb(["o/r", "o/second"]) };
+	const seen = [];
+	const fetchImpl = async (url, init) => (seen.push({ url, auth: init.headers.Authorization }), gh.fetchImpl(url, init));
+	const t = await handleApi(req("/api/repos/O/Second/tasks"), e, fetchImpl, auth);
+	assert.equal(t.status, 200);
+	assert.deepEqual(minted, ["o/second"]);
+	const inst = seen.filter((s) => s.auth !== "Bearer user-token");
+	assert.ok(inst.length > 0 && inst.every((s) => s.auth === "Bearer inst-o/second"));
+	await handleApi(req("/api/repos/o/second/tasks/9/approve", "POST"), e, fetchImpl, auth);
+	assert.ok(gh.calls.some((c) => c.path === "/repos/o/second/dispatches"));
+});
+
+test("the actor is the signed-in GitHub login", async () => {
+	const gh = accessGitHub(["o/r"], { states });
+	const ada = await cookieFor("ada", 2);
+	await handleApi(req("/api/repos/o/r/tasks/9/approve", "POST", undefined, ada), env, gh.fetchImpl, devAuth);
+	assert.deepEqual(gh.calls.find((c) => c.path.endsWith("/dispatches")).body.client_payload, { issue: 9, actor: "ada" });
+});
+
+// ---------- all repositories ----------
+
+const mine = (n, requester, extra = {}) => ({ issue: n, next: "spec", waiting: "spec", request: `author: ${requester}`, thread: [], outputs: {}, runs: [], ...extra });
+
+test("scope=all: waiting, running and failed tasks you requested, labelled by repository", async () => {
+	const gh = {
+		"o/r": fakeGitHub({
+			states: {
+				1: mine(1, "@james"),
+				2: mine(2, "@ada"), // someone else's
+				3: mine(3, "@james", { waiting: null, next: "spec", failed: { stage: "spec", error: "boom" } }),
+				4: mine(4, "@james", { done: true }),
+				5: { ...mine(5, "James"), linear: "l" }, // Linear: requester unknown on GitHub
+				6: mine(6, "@james", { waiting: null }), // running
+			},
+			runs: [run(70, "factory #6 linear-comment")],
+		}),
+		"o/second": fakeGitHub({ states: { 1: mine(1, "@JAMES") } }),
+	};
+	const fetchImpl = async (url, init) => {
+		const repo = /api\.github\.com\/repos\/([^/]+\/[^/]+)/.exec(url)?.[1] ?? (init?.body && /name":"(\w+)/.exec(init.body) && `o/${/name":"(\w+)/.exec(init.body)[1]}`);
+		return (init.headers.Authorization === "Bearer user-token" ? accessGitHub(["o/r", "o/second"]) : gh[repo]).fetchImpl(url, init);
+	};
+	const e = { ...env, DB: fakeDb(["o/r", "o/second"]) };
+	const r = await handleApi(req("/api/tasks?scope=all"), e, fetchImpl, devAuth);
+	const body = await r.json();
+	assert.deepEqual(body.errors, []);
+	const rows = body.tasks.map((t) => `${t.repo}#${t.issue}:${t.status}`).sort();
+	assert.deepEqual(rows, ["o/r#1:waiting", "o/r#3:failed", "o/r#5:waiting", "o/r#6:running", "o/second#1:waiting"]);
+});
+
+test("scope=all: one failing repository gives partial results and an error row", async () => {
+	const good = fakeGitHub({ states: { 1: mine(1, "@james") } });
+	const fetchImpl = async (url, init) => {
+		if (init.headers.Authorization === "Bearer user-token") return accessGitHub(["o/r", "o/bad"]).fetchImpl(url, init);
+		if (url.includes("/o/bad") || /"name":"bad"/.test(init.body ?? "")) return { ok: false, status: 500, text: async () => '{"message":"boom"}' };
+		return good.fetchImpl(url, init);
+	};
+	const e = { ...env, DB: fakeDb(["o/r", "o/bad"]) };
+	const body = await (await handleApi(req("/api/tasks?scope=all"), e, fetchImpl, devAuth)).json();
+	assert.deepEqual(body.tasks.map((t) => t.repo), ["o/r"]);
+	assert.equal(body.errors.length, 1);
+	assert.equal(body.errors[0].repo, "o/bad");
+	assert.match(body.errors[0].message, /boom/);
+});
+
+test("scope=all: a repository that can't mint a token is an error row, the rest still load", async () => {
+	const good = accessGitHub(["o/r", "o/nokey"], { states: { 1: mine(1, "@james") } });
+	const auth = async (_e, repo) => {
+		if (repo === "o/nokey") throw new Error("not installed");
+		return { repo, token: "t" };
+	};
+	const e = { ...env, DB: fakeDb(["o/r", "o/nokey"]) };
+	const body = await (await handleApi(req("/api/tasks?scope=all"), e, good.fetchImpl, auth)).json();
+	assert.deepEqual(body.tasks.map((t) => t.repo), ["o/r"]);
+	assert.deepEqual(body.errors.map((x) => x.repo), ["o/nokey"]);
 });
 
 test("a failed installation token is a 502 that names the repo, not the secret", async () => {
 	const auth = async () => {
 		throw new Error("the GitHub App is not installed on o/r");
 	};
-	const r = await handleApi(req("/api/tasks"), env, fakeGitHub().fetchImpl, auth);
+	const r = await handleApi(req("/api/repos/o/r/tasks"), env, fakeGitHub().fetchImpl, auth);
 	assert.equal(r.status, 502);
 	assert.match((await r.json()).error, /o\/r/);
 });
@@ -325,7 +447,7 @@ function fakePr({ pr = {}, checks = [], runs = [], reviews = [review()], threads
 	return { fetchImpl, calls: base.calls };
 }
 const getPr = async (gh, issue = 9, e = env, path = "") => {
-	const r = await handleApi(req(`/api/tasks/${issue}/pr${path}`), e, gh.fetchImpl, devAuth);
+	const r = await handleApi(req(`/api/repos/o/r/tasks/${issue}/pr${path}`), e, gh.fetchImpl, devAuth);
 	return { status: r.status, body: await r.json() };
 };
 
@@ -422,29 +544,29 @@ test("the PR route is cached like the tasks route", async () => {
 	assert.equal(gh.calls.length, n);
 });
 
-test("the PR panel reads the task's repository passed in with ?repo, with its installation token", async () => {
+test("the PR panel reads the task's repository in its route, with its installation token", async () => {
 	const second = { ...prStates, 9: { ...prStates[9], outputs: { implement: { pr: "https://github.com/o/second/pull/12" } } } };
 	const gh = fakePr({ repo: "o/second", taskStates: second });
 	const seen = [];
-	const fetchImpl = async (url, init) => (seen.push({ url, auth: init.headers.Authorization }), gh.fetchImpl(url, init));
+	const fetchImpl = async (url, init) => (init.headers.Authorization !== "Bearer user-token" && seen.push({ url, auth: init.headers.Authorization }), gh.fetchImpl(url, init));
 	const auth = async (_e, repo) => ({ repo, token: `inst-${repo}` });
-	const hosted = { DB: fakeDb(["o/r", "o/second"]), CONSOLE_USER: "James" };
-	const ok = await handleApi(req("/api/tasks/9/pr?repo=o/second"), hosted, fetchImpl, auth);
+	const hosted = { ...env, DB: fakeDb(["o/r", "o/second"]) };
+	const ok = await handleApi(req("/api/repos/o/second/tasks/9/pr"), hosted, fetchImpl, auth);
 	assert.equal((await ok.json()).pr.number, 12);
 	assert.ok(seen.every((s) => s.auth === "Bearer inst-o/second"));
 	assert.ok(seen.some((s) => s.url.includes("/repos/o/second/pulls/12")));
 	assert.ok(!seen.some((s) => s.url.includes("/repos/o/r/")));
 	// The same task read as o/r names a PR in o/second, so it has none there.
 	clearCache();
-	const other = await handleApi(req("/api/tasks/9/pr?repo=o/r"), hosted, fetchImpl, auth);
+	const other = await handleApi(req("/api/repos/o/r/tasks/9/pr"), hosted, fetchImpl, auth);
 	assert.deepEqual(await other.json(), { pr: null });
 });
 
 test("POST /api/tasks/:issue/review dispatches github-review to the task's repository", async () => {
 	const gh = fakePr({ taskStates: { ...prStates, 9: { ...prStates[9], outputs: { implement: { pr: "https://github.com/o/second/pull/12" } } } }, repo: "o/second" });
 	const auth = async (_e, repo) => ({ repo, token: "t" });
-	const hosted = { DB: fakeDb(["o/r", "o/second"]), CONSOLE_USER: "James" };
-	const r = await handleApi(req("/api/tasks/9/review?repo=o/second", "POST", {}), hosted, gh.fetchImpl, auth);
+	const hosted = { ...env, DB: fakeDb(["o/r", "o/second"]) };
+	const r = await handleApi(req("/api/repos/o/second/tasks/9/review", "POST", {}), hosted, gh.fetchImpl, auth);
 	assert.equal(r.status, 200);
 	const sent = gh.calls.filter((c) => c.path.endsWith("/dispatches"));
 	assert.deepEqual(sent.map((c) => c.path), ["/repos/o/second/dispatches"]);
@@ -454,12 +576,11 @@ test("POST /api/tasks/:issue/review dispatches github-review to the task's repos
 	});
 });
 
-test("sending a review is refused with no PR, no review, a closed or fork PR, a stopped task or no user", async () => {
-	const post = (gh, issue = 9, e = env) => handleApi(req(`/api/tasks/${issue}/review`, "POST", {}), e, gh.fetchImpl, devAuth);
+test("sending a review is refused with no PR, no review, a closed or fork PR, or a stopped task", async () => {
+	const post = (gh, issue = 9, e = env) => handleApi(req(`/api/repos/o/r/tasks/${issue}/review`, "POST", {}), e, gh.fetchImpl, devAuth);
 	const dispatches = (gh) => gh.calls.filter((c) => c.path.endsWith("/dispatches")).length;
 	let gh = fakePr();
 	assert.equal((await post(gh, 8)).status, 404);
-	assert.equal((await post(gh, 9, { ...env, CONSOLE_USER: "" })).status, 403);
 	assert.equal((await post(gh, 4)).status, 409);
 	assert.equal(dispatches(gh), 0);
 	for (const [opts, status] of [
