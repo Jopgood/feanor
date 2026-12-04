@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+	agentSessionFor,
 	chooseNext,
 	consoleTask,
 	isEnabled,
@@ -282,4 +283,16 @@ test("loadFactory reads workers and prompt.file through both roots", () => {
 test("loadFactory fails clearly when the repository has no factory.yaml", () => {
 	const defaults = tree({ "factory.yaml": yaml("feanor", "triage") });
 	assert.throws(() => loadFactory(tree({}), defaults), /No factory\.yaml/);
+});
+
+test("a run without its own Linear session keeps the task's, so it doesn't post plain comments", () => {
+	const saved = { state: { agentSession: "sess-1" } };
+	// A GitHub review or console action brings no session: keep the task's.
+	assert.equal(agentSessionFor({ review: true }, saved), "sess-1");
+	assert.equal(agentSessionFor({ retry: true }, saved), "sess-1");
+	// A run from a Linear session uses that session, even if the task had another.
+	assert.equal(agentSessionFor({ agentSession: "sess-2" }, saved), "sess-2");
+	// A task that never had one, or a new task, has none.
+	assert.equal(agentSessionFor({ review: true }, { state: {} }), null);
+	assert.equal(agentSessionFor({ review: true }, undefined), null);
 });

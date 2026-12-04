@@ -7,6 +7,7 @@
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.js).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.js).
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
+//   GET /signin/github   "Sign in with GitHub" (see setup.js).
 //   GET /setup           link a team/project to a repository (see setup.js).
 //   /api/*               The console API (local only): see api.js.
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -15,7 +16,7 @@ import { sendDispatch } from "./dispatch.js";
 import { handleGithub } from "./github-app.js";
 import { handleAgent, handleInstall } from "./linear-agent.js";
 import { handleRunner } from "./runner.js";
-import { handleGithubInstall, handleSetup } from "./setup.js";
+import { handleGithubInstall, handleSetup, handleSignin } from "./setup.js";
 
 const LINEAR_TOLERANCE_MS = 60_000;
 
@@ -59,6 +60,7 @@ export default {
 		if (pathname.startsWith("/api/")) return handleApi(request, env);
 		if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 		if (pathname === "/install/github") return handleGithubInstall(request, env);
+		if (pathname === "/signin/github") return handleSignin(request, env);
 		if (pathname.startsWith("/setup")) return handleSetup(request, env);
 		if (pathname === "/runner/attachment") return handleRunner(request, env, "");
 		if (request.method !== "POST") return new Response("ok");
