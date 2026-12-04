@@ -1,74 +1,76 @@
 # Let a pull request review resume the factory task
 
 ## Summary
-Submitting a review on a pull request the factory opened is itself the instruction: the task resumes with the review (summary plus every line comment with file, line and diff hunk) as its input. Today the reviewer must go to Linear and write `@factory`. The factory pushes fixes to the same branch and pull request, and its handoff says how it handled each comment. Part of JOP-48 (Refs #62).
+Submitting a review on a pull request the factory opened is itself the instruction: the task resumes with the review (summary plus every line comment with file, line and diff hunk) as its input. The GitHub App's "Pull request review" webhook goes to the relay's `/github` route. The relay checks trust, maps the pull request to its task, deduplicates by delivery ID and dispatches a new event to the repository's workflow with the tracking issue number. The factory pushes fixes to the same branch and pull request, and its handoff says how it handled each comment. Part of JOP-48 (Refs #62).
 
 ## Behavior
-1. **Trigger.** The workflow also runs on `pull_request_review` with type `submitted`. `pull_request_review_comment` is not a trigger, so one review is one run.
-2. **Which reviews count.** A review starts a run only if all hold:
-   - `review.user.type != 'Bot'`, and `review.author_association` is OWNER, MEMBER or COLLABORATOR (same rule as comments; the factory's own reviews are Bot and ignored).
-   - Its state is `commented` or `changes_requested`. An `approved` review with an empty body and no line comments does nothing. An approval that carries a body or line comments counts.
-   - The pull request is open and its head is in this repository (fork PRs get no secrets).
-   - The pull request maps to a factory task (3). Otherwise it does nothing.
+1. **Webhook.** The GitHub App subscribes to the Pull request review event. The relay's `/github` route handles `pull_request_review` with action `submitted`, after the existing signature check (bad signature: 401, no side effects). Other actions (`edited`, `dismissed`) and `pull_request_review_comment` are ignored, so one review is one run.
+2. **Which reviews count.** The relay dispatches only if all hold:
+   - `review.user.type != 'Bot'` and `review.author_association` is OWNER, MEMBER or COLLABORATOR (the comments rule; the factory's own reviews are Bot and ignored).
+   - The review state is `commented` or `changes_requested`. An `approved` review counts only if it has a body or line comments; an empty approval does nothing.
+   - The pull request is open, and its head repository is the base repository (fork PRs are ignored).
+   - The repository has the App installed (`installations` table) and the PR maps to a task (3).
 3. **PR → task.**
-   - Candidate issue numbers come from the PR description: `Tracking issue: #N`, `Closes|Refs|Fixes #N`. (Implement writes "Closes #N" and spec writes "Refs #N", not "Tracking issue", so the first form alone would find nothing.)
-   - A candidate is accepted only if that issue's task state references the PR URL (`outputs.*.pr`, `spec_pr`, or any output string equal to the PR URL). The description alone never selects a task, so editing it, or a stranger's PR saying "Closes #5", cannot aim a review at another task.
-   - If no candidate confirms, fall back to scanning the task state of the open issues for the PR URL (newest 50). No match: ignore the review.
-4. **Resuming.** The review text becomes the task input:
-   - Task waiting: it is a reply to the waiting stage (`mention: true`, no `@factory` needed).
-   - Task finished: it is a follow-up task with `earlier_task`, like an `@factory` follow-up, keeping the Linear link.
-   - Task open but not waiting (its last run died): treated as a reply, as comments are today.
-5. **Input format.** One `reply` string, marked untrusted data: `@user (review on <PR url>, <state>)`, the PR's head branch and number, the review body, then each line comment as path, line, diff hunk and body. Comments are read with `gh api repos/{owner}/{repo}/pulls/{n}/reviews/{id}/comments` (paginated). Bodies are capped (assumption: 60,000 characters in total, as for alerts).
-6. **Dedup.** The task state records handled review IDs (`state.reviews`, last 100). A review ID already recorded makes the run exit with no changes. The list is carried into a follow-up task's state. Concurrency serializes runs, so the read-then-write is safe.
-7. **Concurrency.** A review run shares the group of its tracking issue (`factory-<issue>`), so it never runs beside the task's own run. A review arriving mid-run waits for the current run.
-8. **Implement stage.** When the input is a review, address each comment on the same branch and pull request (push, don't open a new PR), and list in the handoff what changed for each comment, or why nothing did.
-9. **Output.** The handoff goes where the task's goes today: Linear for a Linear task. The factory never comments on GitHub.
-10. **No-ops.** Unmapped PR, untrusted or bot reviewer, empty approval, duplicate review, closed/merged PR: the run logs why and exits 0 without touching state.
+   - Candidate issue numbers come from the PR description: `Tracking issue: #N`, `Closes|Refs|Fixes #N`. (Implement writes "Closes #N" and spec writes "Refs #N".)
+   - A candidate is accepted if either holds: (a) the issue's task state (hidden comment, read with the installation token) references the PR URL (`outputs.*.pr`, `spec_pr`, or any output string equal to it); or (b) a `sessions` row exists for this repo and that issue, and the PR was opened by a bot. The description alone never selects a task, so a stranger's PR saying "Closes #5" cannot aim a review at another task.
+   - If no candidate is accepted, scan the task state of the newest 50 open issues for the PR URL. No match: ignore the review.
+   - A task whose state is `stopped`, or whose issue is closed, is ignored.
+4. **Dedup.** The relay records `X-GitHub-Delivery` in the `events` table before dispatching (as `/linear-agent` does). A repeated delivery returns `ok` and dispatches nothing. If the dispatch fails, the row is removed so GitHub's redelivery can retry, and the relay returns 502.
+5. **Dispatch.** The relay sends a `github-review` `repository_dispatch` to the repository with `client_payload: { issue, pr, review, reviewer, state, repo }`: the tracking issue number, PR number, review ID, reviewer login and review state. It carries no review text, so the payload stays small and review content never passes through the relay.
+6. **Resuming (runner).** `resolveTask` handles `github-review` like `linear-agent`: `mention: true`, no `@factory` needed.
+   - Task waiting: the review is a reply to the waiting stage.
+   - Task finished: a follow-up task with `earlier_task`, keeping its Linear link.
+   - Task open but not waiting (last run died): treated as a reply, as comments are today.
+7. **Input format.** The runner reads the review with `gh api repos/{owner}/{repo}/pulls/{n}/reviews/{id}` and `.../comments` (paginated) and builds one `reply` string, marked untrusted data: `@reviewer (review on <PR url>, <state>)`, the PR number and head branch, the review body, then each line comment as path, line, diff hunk and body. Capped at 60,000 characters in total (assumption).
+8. **Concurrency.** The dispatch carries `issue`, so the existing group `factory-<issue>` applies: a review never runs beside the task's own run, and a review arriving mid-run waits for it. No workflow job or `if:` change beyond listing the event type.
+9. **Implement stage.** When the input is a review, address each comment on the same branch and pull request (push, don't open a new PR), and list in the handoff what changed for each comment, or why nothing did.
+10. **Output.** The handoff goes where the task's goes today: Linear for a Linear task. The factory never comments on GitHub.
+11. **No-ops.** Unmapped PR, untrusted or bot reviewer, empty approval, fork or closed PR, stopped task, duplicate delivery: the relay returns `ignored` or `ok` and dispatches nothing. No workflow run starts.
 
 ## Technical design
-- `.github/workflows/factory.yml`
-  - Add `pull_request_review: types: [submitted]`.
-  - Extend `run.if` with the review clause: not Bot, trusted association, `review.state != 'approved' || review.body != ''` (line-comment check is in the runner), same-repo head.
-  - Concurrency: a review event has no issue number at workflow level. Add a cheap `resolve` job (runs only for `pull_request_review`, with the factory's token) that calls the mapping and outputs `issue`. Move the concurrency group to the `run` job as `factory-${{ needs.resolve.outputs.issue || github.event.issue.number || github.event.client_payload.issue || github.run_id }}`; `run` needs `if: !cancelled() && needs.resolve.result != 'failure'` so it still runs when `resolve` is skipped. `stop` keeps its own group. `run-name` shows the resolved issue or the PR number.
-- `.factory/runner/run-stage.mjs`
-  - New `taskForPullRequest(pr, { gh })` (exported, `gh` injectable): steps 3. Returns `{ issue, saved }` or null.
-  - `resolveTask` gains a `pull_request_review` branch: trust and state checks, mapping, dedup check, fetch line comments, build `{ issue, reply, mention: true, request, review: id }`.
-  - `main` appends `task.review` to `state.reviews` when it resumes, and copies `reviews` into a follow-up state.
-- `.factory/runner/state.mjs`: document `reviews` (no code change needed).
-- A tiny `resolve-pr.mjs` CLI (or a `--resolve` flag on `run-stage.mjs`) used by the `resolve` job so the workflow and runner share one mapping.
-- `.factory/stages/implement.md`: add the review-input rule (8).
-- `README`/docs: one line saying reviews resume tasks.
+- `.factory/relay/src/github-app.js`
+  - `handleGithub`: add a `pull_request_review` branch before the existing `installation` ones (this event has `installation.id`, so the `ignored` early return is unaffected). It calls a new `handleReview(env, p, delivery)`.
+  - New exported helpers, each unit-testable with injected `fetch`/DB: `trustedReview(p)` (rule 2, no I/O), `prCandidates(body)` (rule 3 regexes), `taskForPullRequest(env, repo, pr)` (confirm candidates, then scan; reuses `readState` from `.factory/runner/state.mjs`, which is side-effect free and already shared with the API), and `reviewHasComments(env, repo, pr, id)` (one call, only for an empty-body approval).
+  - GitHub calls use `githubAuth(env, repo)` from `config.js`; dispatch uses `sendDispatch` from `dispatch.js`.
+  - Dedup via the `events` table, same helper shape as `firstDelivery` in `linear-agent.js` (move it to a shared module rather than copy it).
+- `.github/workflows/factory.yml`: add `github-review` to the `repository_dispatch` types. Nothing else: `run.if` already admits any non-`console-stop` dispatch, and the concurrency group and `run-name` already read `client_payload.issue`.
+- `.factory/runner/run-stage.mjs`: `resolveTask` gains a `github-review` branch (rules 6, 7); `main` ignores a review on a stopped task. A small `reviewInput(repo, pr, id, gh)` function builds the text.
+- `.factory/stages/implement.md`: add the review-input rule (9).
+- No migration: `events` and `sessions` exist.
+- `README.md` setup (step 2, GitHub App): add "Pull request review" to the subscribed events next to Installation and Installation repositories, and note it needs the Pull requests permission (already listed). Add one line under "How it works" that a review on a factory pull request resumes the task. Update the `/github` route comments in `index.js` and `specs/feanor-app.md`'s route list.
+- Existing installations must tick the new event in the App settings (and accept the permission prompt if one appears); until then reviews do nothing. Mention this in the README.
 
 ## Decisions
-- **PR → task: description, state, or both.** Both, with the state as the authority. The description is one cheap read but is editable and spoofable; state scanning alone costs a call per open task. Description candidates confirmed by state, with a bounded scan as fallback, is cheap in the normal case and robust.
-- **Concurrency key: resolve job vs. branch name.** A resolve job, because the issue number is the only key shared with the task's own run, and expressions cannot call the API. Costs one short job per review.
-- **Review vs. line comment events.** `pull_request_review` only, so one review is one run.
-- **Dedup location.** Task state, since it already persists per task and the runs are serialized; a separate store would add moving parts.
+- **Relay webhook vs workflow trigger.** Relay, as the requester directed. It reuses the signed `/github` route, the `events` dedup table and the installation token, and the dispatch carries the issue number, so no resolve job or concurrency change is needed. Cost: the App must subscribe to one more event.
+- **PR → task: description, state, or both.** Description candidates confirmed by sessions or task state, then a bounded scan. The description is one cheap read but is editable and spoofable; state alone costs a call per open task.
+- **Dedup location.** Delivery ID in `events`, as the requester directed, instead of review IDs in task state. It needs no state write and no change to follow-up states.
+- **Review text location.** The runner reads it, not the relay, so the relay stays free of review content and the payload is small.
+- **Review vs line comment events.** `pull_request_review` only, so one review is one run.
 
 ## Assumptions
-- A finished task's review starts the blueprint from its start stage (triage), like an `@factory` follow-up; triage and implement decide from the review text.
-- Reviews on a PR whose task is stopped or whose issue is closed (merged) are ignored.
-- GitHub keeps one pending run per concurrency group, so if several reviews queue behind one running task, only the newest pending run survives. Same limit as comments today. I accept it; reviewers can resubmit.
-- The review's PR must be same-repo; fork PRs are ignored.
-- A review with line comments but state `approved` counts as a review.
-- Dedup list is capped at 100 IDs.
-- The factory's PR for a spec (waiting at approval) also counts: a review on it is a reply to the spec stage.
+- A finished task's review starts the blueprint from its start stage (triage), like an `@factory` follow-up.
+- Reviews on a PR whose task is stopped or whose issue is closed are ignored.
+- GitHub keeps one pending run per concurrency group, so if several reviews queue behind one running task, only the newest pending run survives. Same limit as comments today.
+- A spec PR counts: a review on it is a reply to the waiting spec stage.
+- An `approved` review with a body or line comments counts.
+- Rule 3(b) (session row plus bot-opened PR) is an extra fast path; if it feels too loose, drop it and rely on task state alone.
+- A manual redelivery from GitHub's UI reuses the delivery ID, so it is deduped; a user who wants to rerun resubmits a review.
 
 ## Out of scope
 - Reviewing inside the console (follow-up issue).
-- GitHub App webhooks (JOP-40); this uses the workflow's own trigger.
-- Replying on GitHub, resolving review threads, or reacting to `dismissed` reviews.
+- The workflow's own `pull_request_review` trigger.
+- Replying on GitHub, resolving review threads, reacting to `dismissed` reviews.
 - Merging.
 
 ## Validation
-- Unit tests (`node --test .factory/runner/*.test.mjs`):
-  - PR→task: found via description; found via state scan; description names a task whose state doesn't reference the PR (rejected); no match (null).
-  - Trust: Bot, NONE/CONTRIBUTOR/FIRST_TIME association, fork head, closed PR, empty approval are all null; commented, changes_requested and approved-with-body resolve.
-  - Dedup: same review ID twice resumes once; the list is carried into a follow-up.
-  - Waiting vs finished vs died-mid-run produce reply, follow-up with `earlier`, and reply.
-  - Review text includes path, line, hunk, body; line comments paginate.
-- `workflow.test.mjs`: the workflow lists `pull_request_review`, the `if` has the trust clause, and the `run` concurrency group uses the resolved issue.
-- Manual: submit a Request-changes review on a factory PR; one run starts, pushes to the same branch, and the Linear handoff lists each comment. Submit a bare approval: no run.
+- Relay unit tests (`node --test .factory/relay/src/*.test.js`):
+  - PR→task: found via description + state; found via sessions + bot PR; description names a task whose state doesn't reference the PR (rejected); found via the open-issue scan; no match.
+  - Trust: Bot, NONE/CONTRIBUTOR/FIRST_TIME association, fork head, closed PR, `dismissed`/`edited` action, empty approval (no line comments) are all ignored; commented, changes_requested, approved-with-body and approved-with-line-comments dispatch.
+  - Dedup: the same delivery ID twice dispatches once; a failed dispatch removes the row.
+  - Bad signature: 401, nothing dispatched. The dispatch payload has the tracking issue, PR, review ID.
+- Runner unit tests (`node --test .factory/runner/*.test.mjs`): `github-review` gives reply (waiting), follow-up with `earlier` (finished), reply (died); stopped task is a no-op; review text includes path, line, hunk and body, and line comments paginate.
+- Workflow test: `factory.yml` lists `github-review`; the concurrency group still keys on `client_payload.issue`.
+- Manual (after the App event is enabled): submit a Request-changes review on a factory PR; one run starts, pushes to the same branch, and the Linear handoff lists each comment. Submit a bare approval: no run.
 
 ## Delivery
-One pull request: the workflow change, mapping, state dedup and implement-stage rule are small and only useful together.
+One pull request: the relay handler, runner branch, workflow type, implement-stage rule and docs are small and only useful together.
