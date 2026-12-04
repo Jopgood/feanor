@@ -52,3 +52,8 @@ test("github-review is a dispatch type and its group keys on the tracking issue"
 	assert.ok(wf.on.repository_dispatch.types.includes("github-review"));
 	assert.match(wf.concurrency.group, /github\.event\.client_payload\.issue/);
 });
+
+test("the factory workflow doesn't use a personal token", () => {
+	const wf = readFileSync(join(root, ".github/workflows/factory.yml"), "utf8");
+	assert.doesNotMatch(wf, /FACTORY_GH_TOKEN/);
+});

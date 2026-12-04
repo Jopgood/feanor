@@ -1,0 +1,61 @@
+// The factory acts on GitHub as the Feanor GitHub App, not as the workflow's
+// own `github.token`: GitHub starts no workflows for pushes or pull requests
+// made with `github.token`, so CI would never run on a factory pull request.
+// The runner asks the control plane for an installation token (scoped to this
+// repository, authenticated with the job's OIDC token) and uses it for `gh`
+// and `git push`. Installation tokens last an hour, so it is minted again
+// before it gets old. Without FEANOR_RELAY_URL, or if minting fails, the
+// workflow's own token stays in use.
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { oidcToken, relayUrl } from "./report.mjs";
+
+export const MAX_AGE_MS = 30 * 60 * 1000;
+
+let mintedAt = 0;
+
+/** Fetches a fresh installation token from the control plane. Throws on failure. */
+export async function fetchAppToken({ env = process.env, fetchFn = fetch } = {}) {
+	const url = relayUrl(env);
+	const oidc = await oidcToken(url, env, fetchFn);
+	const r = await fetchFn(`${url}/runner/token`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", Authorization: `Bearer ${oidc}` },
+		body: "{}",
+	});
+	if (!r.ok) throw new Error(`relay /runner/token: ${r.status}`);
+	const { token } = await r.json();
+	if (typeof token !== "string" || !token) throw new Error("relay /runner/token returned no token");
+	return token;
+}
+
+/**
+ * Makes `env.GH_TOKEN` an installation token, minting again when the last one is
+ * older than MAX_AGE_MS. Git reads the token from a file through a credential
+ * helper, so a refresh also reaches git processes already running.
+ */
+export async function ensureAppToken({ env = process.env, fetchFn = fetch, now = Date.now(), log = console.log, run = spawnSync } = {}) {
+	if (!relayUrl(env) || env.FACTORY_DRY_RUN === "1") return false;
+	if (mintedAt && now - mintedAt < MAX_AGE_MS) return true;
+	let token;
+	try {
+		token = await fetchAppToken({ env, fetchFn });
+	} catch (e) {
+		log(`::warning::Could not get a GitHub App token (${e.message}); using the workflow's token, so CI may not start on factory pull requests.`);
+		return false;
+	}
+	log(`::add-mask::${token}`);
+	env.GH_TOKEN = token;
+	const dir = env.RUNNER_TEMP;
+	if (dir) {
+		const file = join(dir, "feanor-gh-token");
+		writeFileSync(file, token, { mode: 0o600 });
+		chmodSync(file, 0o600);
+		// Replace checkout's own credential with the App's, read fresh on each push.
+		const helper = `!f() { echo username=x-access-token; echo "password=$(cat '${file}')"; }; f`;
+		run("git", ["config", "--global", "--replace-all", "credential.helper", helper]);
+	}
+	mintedAt = now;
+	return true;
+}

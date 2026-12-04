@@ -234,3 +234,28 @@ test("/runner/sub-issues validates the payload", async (t) => {
 	for (const b of [{}, { issue: "p" }, { issue: "p", steps: [] }, { issue: "p", steps: [{ title: " " }] }, { issue: 5, steps: STEPS }])
 		assert.equal((await post(env, "sub-issues", b, token())).status, 400);
 });
+
+// ---------- /runner/token ----------
+
+test("/runner/token returns an installation token for the calling repository only", async (t) => {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO installations (repo, github_installation_id) VALUES ('o/r', 99)");
+	env.GITHUB_APP_ID = "1";
+	env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs8", format: "pem" });
+	let minted;
+	const base = globalThis.fetch;
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		if (String(url).startsWith("https://api.github.com/app/installations/")) {
+			minted = { url: String(url), body: JSON.parse(init.body) };
+			return Response.json({ token: "ghs_x" });
+		}
+		return base(url, init);
+	});
+	const r = await post(env, "token", {}, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(await r.json(), { token: "ghs_x" });
+	assert.equal(minted.url, "https://api.github.com/app/installations/99/access_tokens");
+	assert.deepEqual(minted.body, { repositories: ["r"] });
+	assert.equal((await post(env, "token", {}, token({ repository: "o/other" }))).status, 404);
+	assert.equal((await post(env, "token", {}, undefined)).status, 401);
+});

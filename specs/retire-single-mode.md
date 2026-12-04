@@ -47,7 +47,7 @@ Feanor keeps one mode: hosted. Single mode (`FEANOR_MODE=single`, personal token
 
 ## Out of scope
 - Multi-repository console UI (JOP-51) and console login.
-- Deleting `feanor-relay`, removing `LINEAR_API_KEY` from `feanor` and `marky`, and removing `FACTORY_GH_TOKEN` (manual, after step 3).
+- Deleting `feanor-relay`, removing `LINEAR_API_KEY` from `feanor` and `marky`, and removing `FACTORY_GH_TOKEN` (manual, after step 3; the factory no longer uses it).
 - Building the docs site.
 
 ## Validation
