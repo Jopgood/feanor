@@ -24,6 +24,7 @@ import { createStepIssues } from "./sub-issues.mjs";
 import { activityFor } from "./activity.mjs";
 import { isMention, mentionConfig } from "./mention.mjs";
 import { readState, writeState } from "./state.mjs";
+import { ensureAppToken } from "./app-token.mjs";
 import { oidcToken, relayUrl, report } from "./report.mjs";
 
 export { isMention, readState, writeState };
@@ -466,6 +467,7 @@ export async function createSubIssues(state, outputs, earlier, create = createSt
 
 export async function main() {
 	const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+	await ensureAppToken();
 	const def = loadFactory();
 	const task = resolveTask(event, process.env.GITHUB_EVENT_NAME, def);
 	if (!task) return console.log("Event does not match a factory automation.");
@@ -546,6 +548,7 @@ export async function main() {
 		if (viaRelay && state.agentSession)
 			await report("state", { issue: task.issue, stage: name, status: "running" }).catch(warnRelay);
 		const worker = stage.worker ?? blueprint.worker;
+		await ensureAppToken();
 		const run = runClaude(
 			buildPrompt(def, name, stage, state, uploads),
 			worker,
