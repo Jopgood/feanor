@@ -22,3 +22,38 @@ test("verifyStandard checks a Standard Webhooks signature", async () => {
 	assert.equal(verifyStandard(secret, "id1", "1800000000", "v1,bad", "{}", now), false);
 	assert.equal(verifyStandard(secret, "id1", "1800000000", `v1,${sig}`, "{}", now + 600_000), false);
 });
+
+test("the console's static build is served only with a console session", async () => {
+	const { consoleCookie } = await import("./console-auth.js");
+	const served = [];
+	const env = {
+		TOKEN_ENCRYPTION_KEY: "k",
+		ASSETS: { fetch: async (r) => (served.push(new URL(r.url).pathname), new Response("<html>console</html>")) },
+	};
+	const at = (path, cookie, method = "GET") =>
+		new Request(`https://relay.example${path}`, { method, headers: cookie ? { cookie } : {} });
+
+	const out = await relay.fetch(at("/tasks?x=1"), env);
+	assert.equal(out.status, 302);
+	assert.equal(out.headers.get("location"), "/console/auth/start?next=%2Ftasks%3Fx%3D1");
+	assert.deepEqual(served, []);
+
+	const forged = await relay.fetch(at("/", "feanor_console=e30.bad"), env);
+	assert.equal(forged.status, 302);
+
+	const cookie = (await consoleCookie(env, { login: "james", id: 7, token: "ghu_x" })).split(";")[0];
+	const page = await relay.fetch(at("/", cookie), env);
+	assert.equal(await page.text(), "<html>console</html>");
+	assert.deepEqual(served, ["/"]);
+
+	// The Worker's own routes are never handed to the assets.
+	const api = await relay.fetch(at("/api/me"), env);
+	assert.equal(api.status, 401);
+	const signedOut = await relay.fetch(at("/console/auth/signedout"), env);
+	assert.match(await signedOut.text(), /signed out/);
+	assert.equal((await relay.fetch(at("/nope", null, "POST"), env)).status, 404);
+	assert.deepEqual(served, ["/"]);
+
+	// Without the binding (no console build), GET still answers.
+	assert.equal(await (await relay.fetch(at("/"), {})).text(), "ok");
+});

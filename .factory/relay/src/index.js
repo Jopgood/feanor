@@ -11,9 +11,11 @@
 //   GET /setup           link a team/project to a repository (see setup.js).
 //   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.js).
 //   /api/*               The console API, behind that sign-in: see api.js.
+//   GET anything else    The console's static build (console/dist), for a signed-in user;
+//                        without a session, a redirect to /console/auth/start.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { handleApi } from "./api.js";
-import { handleConsoleAuth } from "./console-auth.js";
+import { handleConsoleAuth, readConsoleSession } from "./console-auth.js";
 import { sendDispatch } from "./dispatch.js";
 import { handleGithub } from "./github-app.js";
 import { handleAgent, handleInstall } from "./linear-agent.js";
@@ -56,6 +58,20 @@ async function dispatch(env, event_type, client_payload = {}) {
 	});
 }
 
+/**
+ * The console's static build (the ASSETS binding), only with a console session. `run_worker_first`
+ * is on, so the Worker sees every request; without the binding (tests, no build) GET answers "ok".
+ */
+export function serveConsole(request, env) {
+	if (!env.ASSETS) return new Response("ok");
+	if (!readConsoleSession(env, request)) {
+		const { pathname, search } = new URL(request.url);
+		const next = encodeURIComponent(pathname + search);
+		return new Response(null, { status: 302, headers: { Location: `/console/auth/start?next=${next}`, "Cache-Control": "no-store" } });
+	}
+	return env.ASSETS.fetch(request);
+}
+
 export default {
 	async fetch(request, env) {
 		const { pathname } = new URL(request.url);
@@ -66,6 +82,7 @@ export default {
 		if (pathname === "/signin/github") return handleSignin(request, env);
 		if (pathname.startsWith("/setup")) return handleSetup(request, env);
 		if (pathname === "/runner/attachment") return handleRunner(request, env, "");
+		if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 		if (request.method !== "POST") return new Response("ok");
 		const body = await request.text();
 
