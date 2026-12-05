@@ -1,5 +1,7 @@
 ---
 description: Implements a change and hands back what it proved.
+# Triage, spec and implement need real reasoning; the foreman's mechanical stages stay on the default.
+model: opus
 ---
 # Builder
 
