@@ -15,5 +15,5 @@ export default defineConfig({
 			"@": fileURLToPath(new URL("./src", import.meta.url)),
 		},
 	},
-	server: { port: 5173, proxy: { "/api": api } },
+	server: { port: 5173, proxy: { "/api": api, "/console/auth": api } },
 });

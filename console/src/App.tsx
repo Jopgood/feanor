@@ -1,10 +1,11 @@
-import { ChevronsUpDown, Clock, Factory, ListTodo, Plus, Workflow, Zap } from "lucide-react";
+import { ChevronsUpDown, Clock, Factory, ListTodo, LogOut, Plus, Workflow, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import type { ApiFailure, Automation, Blueprint, RunRow, Task } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
+import { SIGN_OUT } from "@/lib/session";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
 	DropdownMenu,
@@ -120,17 +121,29 @@ export default function App() {
 				<SidebarFooter>
 					<SidebarMenu>
 						<SidebarMenuItem>
-							<SidebarMenuButton size="lg" tooltip={user ?? "Not signed in"} className="cursor-default">
-								<div className="flex size-8 items-center justify-center rounded-full bg-sidebar-accent text-xs font-medium">
-									{(user ?? "?")[0]?.toUpperCase()}
-								</div>
-								<div className="grid flex-1 text-left leading-tight">
-									<span className="truncate text-sm font-medium">{user ?? "Not signed in"}</span>
-									<span className="truncate text-xs text-muted-foreground">
-										{user ? "Signed in" : "Sign in to act"}
-									</span>
-								</div>
-							</SidebarMenuButton>
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<SidebarMenuButton size="lg" tooltip={user ?? "Not signed in"}>
+										<div className="flex size-8 items-center justify-center rounded-full bg-sidebar-accent text-xs font-medium">
+											{(user ?? "?")[0]?.toUpperCase()}
+										</div>
+										<div className="grid flex-1 text-left leading-tight">
+											<span className="truncate text-sm font-medium">{user ?? "Not signed in"}</span>
+											<span className="truncate text-xs text-muted-foreground">
+												{user ? "Signed in with GitHub" : "Sign in to act"}
+											</span>
+										</div>
+										<ChevronsUpDown className="ml-auto size-4" />
+									</SidebarMenuButton>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent side="top" align="start" className="min-w-56">
+									<DropdownMenuItem asChild>
+										<a href={SIGN_OUT}>
+											<LogOut className="size-4" /> Sign out
+										</a>
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
 						</SidebarMenuItem>
 					</SidebarMenu>
 				</SidebarFooter>

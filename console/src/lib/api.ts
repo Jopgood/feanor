@@ -1,3 +1,5 @@
+import { signIn } from "./session";
+
 export type Status = "waiting" | "running" | "failed" | "done";
 export type StageStatus = Status | "pending";
 
@@ -129,6 +131,10 @@ export async function sendReview(issue: number) {
 }
 
 async function read<T>(r: Response): Promise<T> {
+	if (r.status === 401) {
+		signIn();
+		throw new ApiFailure("api", "Signing in with GitHub…");
+	}
 	const body = await r.json().catch(() => null);
 	if (!r.ok) throw new ApiFailure("api", body?.error ?? `The API answered ${r.status}.`);
 	return body as T;

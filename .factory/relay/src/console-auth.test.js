@@ -37,4 +37,9 @@ test("callback checks the state, then sets a console session for the GitHub logi
 test("signout clears the console cookie", async () => {
 	const r = await handleConsoleAuth(at("/console/auth/signout"), env);
 	assert.match(r.headers.get("set-cookie"), /^feanor_console=; .*Max-Age=0/);
+	// Not "/": that would sign straight back in, as GitHub skips the prompt for an authorized App.
+	assert.equal(r.headers.get("location"), "/console/auth/signedout");
+	const page = await handleConsoleAuth(at("/console/auth/signedout"), {});
+	assert.equal(page.status, 200);
+	assert.match(await page.text(), /href="\/console\/auth\/start\?next=%2F"/);
 });

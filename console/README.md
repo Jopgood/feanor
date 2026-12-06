@@ -1,11 +1,34 @@
 # Feanor console
 
-A web console for watching and steering the factory: tasks, their threads and gates, the blueprint, automations and runs. Local only for now.
+A web console for watching and steering the factory: tasks, their threads and gates, the blueprint, automations and runs. The relay Worker hosts it, behind "Sign in with GitHub".
 
 - **Data:** task state comes from the hidden state comment on each tracking issue (read with `readState` from `.factory/runner/state.mjs`); runs from the GitHub Actions API. No database.
 - **Actions:** reply, approve, retry and stop send `console-reply`, `console-approve`, `console-retry` and `console-stop` `repository_dispatch` events, which `.github/workflows/factory.yml` and `run-stage.mjs` handle. Stop also cancels the in-flight Actions run.
 - **API:** the relay Worker's `/api` routes. The Worker holds the GitHub credentials; the browser never sees them. Every request needs a console session from "Sign in with GitHub" (`/console/auth/start`). A repository is visible when it is linked, has the App installed and your GitHub account can read it (cached 60 s); routes are `/api/repos`, `/api/repos/:owner/:repo/...` and `/api/tasks?scope=all`, and a hidden repository is a 404. Actions are attributed to your GitHub login. The console UI still calls the old routes until the console UI step of JOP-51 lands.
 - **Polling:** every 10 seconds, paused while the tab is hidden. Websockets are a planned follow-up.
+
+## Hosting
+
+The relay Worker serves the console's build (`console/dist`) as [Worker static assets](https://developers.cloudflare.com/workers/static-assets/), from the same origin as `/api`, so there is no CORS and no second deployment. `run_worker_first` is on: the Worker sees every request, answers its own routes (`/api`, `/console/auth`, `/setup`, `/install`, `/signin`, `/runner`, the webhooks) and hands the rest to the build, with the single-page-app fallback, only when the request has a console session. Without one, a page redirects to `/console/auth/start` and back after sign-in; a 401 from `/api` does the same from inside the page, keeping the address. "Sign out" in the sidebar footer goes to `/console/auth/signout`, which clears the cookie and shows a signed-out page. It doesn't return to the console, since GitHub would sign you straight back in.
+
+Deploy, build first, as `wrangler` uploads whatever is in `console/dist`:
+
+```bash
+pnpm install --dir .factory/runner --no-lockfile
+pnpm install --dir console --frozen-lockfile
+pnpm --dir console build
+cd .factory/relay && npx wrangler deploy
+```
+
+Once, on the GitHub App: add `<worker>/console/auth/callback` as a callback URL, next to `<worker>/install/github`. The console uses the App's own user authorization, the same as `/setup`, so it needs `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and `TOKEN_ENCRYPTION_KEY`, which signs the console cookie and encrypts the GitHub token inside it.
+
+### Self-hosting
+
+- Everything is one Worker: deploy your own from `.factory/relay` with your own GitHub App, D1 database and secrets (the list is in `wrangler.jsonc`). Nothing else needs hosting.
+- Anyone who can sign in with GitHub reaches the page, but sees only repositories that are linked, have your App installed, and that their own GitHub account can read. Everyone else gets an empty list.
+- Rotating `TOKEN_ENCRYPTION_KEY` signs everyone out. Sessions last 7 days; revoked GitHub access stops showing a repository within 60 seconds.
+- On a custom domain, the callback URL on the App must use that domain, because the Worker builds it from the address it was reached on.
+- `wrangler dev` and `wrangler deploy` fail if `console/dist` is missing: build the console first.
 
 ## Run it against real data
 
@@ -16,12 +39,15 @@ pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runne
 cd .factory/relay
 cp .dev.vars.example .dev.vars   # App secrets, TOKEN_ENCRYPTION_KEY
 npx wrangler d1 migrations apply feanor --local   # then link a repo through /setup on `wrangler dev`
-npx wrangler dev                 # API on http://localhost:8787
+pnpm --dir ../../console build  # the Worker serves this build; wrangler needs it to exist
+npx wrangler dev                 # the console and API on http://localhost:8787
 
 cd console
 pnpm install --frozen-lockfile
-pnpm dev                      # http://localhost:5173, proxies /api to the Worker
+pnpm dev                      # http://localhost:5173 with hot reload, proxies /api and /console/auth to the Worker
 ```
+
+Signing in locally needs `http://localhost:8787/console/auth/callback` as a callback URL on the App.
 
 Actions are attributed to the signed-in GitHub login. `pnpm fixtures` signs a fake session for `james` (set `FIXTURE_USER` to change it) in its own script, with no GitHub.
 
@@ -38,7 +64,7 @@ Replying, approving, retrying and stopping all work against the fixtures, which 
 ## Other
 
 - `pnpm build` typechecks and builds; `pnpm test` runs the formatting tests.
-- Not yet: hosting on the Worker behind Cloudflare Access, `CONSOLE_ALLOWED_EMAILS`, toggling automations, creating tasks, websockets, mobile layouts.
+- Not yet: toggling automations, creating tasks, websockets, mobile layouts.
 - "New task", the repo switcher and the "..." menu from the mock are shown but disabled.
 
 ## Design system registry

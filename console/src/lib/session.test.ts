@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { signInUrl } from "./session.ts";
+
+test("a 401 signs in and returns to the same address, hash included", () => {
+	assert.equal(signInUrl({ pathname: "/", search: "", hash: "" }), "/console/auth/start?next=%2F");
+	assert.equal(
+		signInUrl({ pathname: "/", search: "?q=1", hash: "#/Jopgood/feanor/tasks" }),
+		"/console/auth/start?next=%2F%3Fq%3D1%23%2FJopgood%2Ffeanor%2Ftasks",
+	);
+});

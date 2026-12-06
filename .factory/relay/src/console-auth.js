@@ -3,7 +3,7 @@
 //
 //   GET /console/auth/start?next=/path   → GitHub's user authorization (the App's, as /setup uses)
 //   GET /console/auth/callback           → exchanges the code, sets the console cookie
-//   GET /console/auth/signout            → clears it
+//   GET /console/auth/signout            → clears it, then shows /console/auth/signedout
 //
 // The cookie is signed, separate from `feanor_session`, and holds the GitHub login, user id and
 // the user's OAuth token, encrypted. `visibleRepos` is the one function that decides access.
@@ -90,9 +90,20 @@ const redirect = (to, ...cookies) => {
 const text = (body, status) => new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 const clear = (name, path) => `${name}=; HttpOnly; Secure; SameSite=Lax; Path=${path}; Max-Age=0`;
 
+const signedOut = () =>
+	new Response(
+		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Signed out · Feanor</title>
+<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">
+<h1 style="font-size:1.25rem">You're signed out of the Feanor console</h1>
+<p><a href="/console/auth/start?next=%2F">Sign in with GitHub</a></p>`,
+		{ headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+	);
+
 export async function handleConsoleAuth(request, env, fetchImpl = fetch) {
 	const url = new URL(request.url);
-	if (url.pathname === "/console/auth/signout") return redirect("/", clear(COOKIE, "/"));
+	// Not back to "/": that signs in again at once, since GitHub skips the prompt for an authorized App.
+	if (url.pathname === "/console/auth/signout") return redirect("/console/auth/signedout", clear(COOKIE, "/"));
+	if (url.pathname === "/console/auth/signedout") return signedOut();
 	if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_CLIENT_SECRET || !env.TOKEN_ENCRYPTION_KEY)
 		return text("GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY must be set.", 500);
 	const redirectUri = `${url.origin}/console/auth/callback`;

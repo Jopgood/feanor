@@ -3,9 +3,22 @@
 	"main": "src/index.js",
 	"compatibility_date": "2026-11-01",
 	"compatibility_flags": ["nodejs_compat"],
+	// GITHUB_REPO is only where /error-monitor alerts are dispatched; everything else names its repository.
 	"vars": { "GITHUB_REPO": "Jopgood/feanor" },
-	"observability": { "enabled": true }
-	// Console: "Sign in with GitHub" at /console/auth/*; add <worker>/console/auth/callback as a callback URL on the GitHub App.
+	"observability": { "enabled": true },
+	// The console: its static build, served by the Worker to a signed-in user (see serveConsole in
+	// src/index.js). Build it before `wrangler deploy` or `wrangler dev`: `pnpm --dir console build`.
+	// run_worker_first sends every request to the Worker, so the pages need a session too and the
+	// Worker's routes (/api, /setup, /install, /signin, /runner, webhooks) never fall to the assets.
+	"assets": {
+		"directory": "../../console/dist",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": true
+	}
+	// Console sign-in: "Sign in with GitHub" at /console/auth/*; add <worker>/console/auth/callback as a
+	// callback URL on the GitHub App (next to /install/github). It needs GITHUB_APP_CLIENT_ID,
+	// GITHUB_APP_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY. Sign-out is /console/auth/signout.
 	// Secrets (wrangler secret put), with a D1 binding named DB and migrations/ applied: LINEAR_CLIENT_ID,
 	// LINEAR_CLIENT_SECRET, LINEAR_AGENT_WEBHOOK_SECRET, TOKEN_ENCRYPTION_KEY.
 	// GitHub App: GITHUB_APP_ID, GITHUB_WEBHOOK_SECRET and
