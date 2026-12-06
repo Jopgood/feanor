@@ -86,7 +86,7 @@ function fakeGitHub({ runs = [], states = {} } = {}) {
 	const fetchImpl = async (url, init = {}) => {
 		const path = url.replace("https://api.github.com", "");
 		calls.push({ path, method: init.method ?? "GET", body: init.body && JSON.parse(init.body) });
-		if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) return reply({ permissions: { pull: true } });
+		if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) return reply({ permissions: { pull: true, push: true } });
 		if (path === "/graphql") return reply({ data: { repository: { issues: { nodes: issues } } } });
 		if (/^\/repos\/[^/]+\/[^/]+\/actions\/runs\?per_page/.test(path)) return reply({ workflow_runs: runs });
 		if (path.endsWith("/factory.yaml"))
@@ -216,7 +216,7 @@ test("errors never leak the token", async () => {
 	const bad = fakeGitHub();
 	bad.fetchImpl = async (url) =>
 		url.endsWith("/repos/o/r")
-			? { ok: true, status: 200, json: async () => ({}) }
+			? { ok: true, status: 200, json: async () => ({ permissions: { pull: true, push: true } }) }
 			: { ok: false, status: 401, text: async () => '{"message":"Bad credentials"}' };
 	const r = await handleApi(req("/api/repos/o/r/tasks"), env, bad.fetchImpl, devAuth);
 	const body = await r.text();
@@ -228,15 +228,16 @@ test("errors never leak the token", async () => {
 // ---------- console access ----------
 
 // A GitHub where the signed-in user's token can read only `readable`; everything else is `fakeGitHub`.
-function accessGitHub(readable, opts) {
+function accessGitHub(readable, opts, readOnly = []) {
 	const base = fakeGitHub(opts);
 	const checks = [];
 	const fetchImpl = async (url, init) => {
 		const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)$/.exec(url);
 		if (m && init.headers.Authorization === "Bearer user-token") {
 			checks.push(m[1]);
+			if (readOnly.includes(m[1])) return { ok: true, status: 200, json: async () => ({ permissions: { pull: true, push: false } }) };
 			return readable.includes(m[1])
-				? { ok: true, status: 200, json: async () => ({ permissions: { pull: true } }) }
+				? { ok: true, status: 200, json: async () => ({ permissions: { pull: true, push: true } }) }
 				: { ok: false, status: 404, json: async () => ({}) };
 		}
 		return base.fetchImpl(url, init);
@@ -253,6 +254,12 @@ test("visibleRepos: linked and allowed is visible; linked without access and not
 	const e = { ...env, DB: fakeDb(["o/r", "o/secret"]) }; // o/unlinked is never in the list
 	assert.deepEqual(await visibleRepos(e, await sessionOf("james", 1), gh.fetchImpl), ["o/r"]);
 	assert.deepEqual(gh.checks.sort(), ["o/r", "o/secret"]);
+});
+
+test("visibleRepos: a repository the user can only read (any public one) is hidden", async () => {
+	const gh = accessGitHub([], undefined, ["o/r"]);
+	const e = { ...env, DB: fakeDb(["o/r"]) };
+	assert.deepEqual(await visibleRepos(e, await sessionOf("stranger", 99), gh.fetchImpl), []);
 });
 
 test("visibleRepos: cached for 60s per user, then access revoked takes effect", async () => {
@@ -296,11 +303,12 @@ test("/api/me names the login, and /api/repos lists only visible repositories", 
 	assert.deepEqual(await (await handleApi(req("/api/repos"), e, gh.fetchImpl, devAuth)).json(), { repos: ["o/r"] });
 });
 
-test("scoped routes are 404 for hidden and unlinked repositories, reads and actions, without minting a token", async () => {
-	const gh = accessGitHub(["o/r"], { states });
-	const e = { ...env, DB: fakeDb(["o/r", "o/secret"]) };
+test("scoped routes are 404 for hidden, read-only and unlinked repositories, reads and actions, without minting a token", async () => {
+	// o/public: linked, and readable by the user like any public repository, but not writable.
+	const gh = accessGitHub(["o/r"], { states }, ["o/public"]);
+	const e = { ...env, DB: fakeDb(["o/r", "o/secret", "o/public"]) };
 	const auth = async () => assert.fail("no token for a hidden repository");
-	for (const repo of ["o/secret", "o/unlinked", "O/SECRET"]) {
+	for (const repo of ["o/secret", "o/unlinked", "O/SECRET", "o/public"]) {
 		for (const [method, path] of [
 			["GET", "tasks"], ["GET", "tasks/9"], ["GET", "tasks/9/pr"], ["GET", "runs"], ["GET", "blueprint"], ["GET", "automations"],
 			["POST", "tasks/9/reply"], ["POST", "tasks/9/approve"], ["POST", "tasks/9/retry"], ["POST", "tasks/9/stop"], ["POST", "tasks/9/review"],

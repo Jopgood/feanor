@@ -48,7 +48,7 @@ const visible = new Map(); // user id → { at, repos }
 export const clearVisibleCache = () => visible.clear();
 
 /**
- * The linked repositories the user can see: in `links`, with the GitHub App installed, and readable
+ * The linked repositories the user can see: in `links`, with the GitHub App installed, and writable
  * with the user's own token. Cached per user for 60 seconds, so revoked access stops within a minute.
  */
 export async function visibleRepos(env, user, fetchImpl = fetch, now = Date.now()) {
@@ -66,7 +66,10 @@ export async function visibleRepos(env, user, fetchImpl = fetch, now = Date.now(
 				});
 				if (!r.ok) return null;
 				const d = await r.json().catch(() => ({}));
-				return d.permissions && d.permissions.pull === false ? null : repo;
+				// Write access, not just read: a public repository is readable by every GitHub user,
+				// and the console can reply, approve, retry and stop tasks with the App's token.
+				const p = d.permissions ?? {};
+				return p.push || p.maintain || p.admin ? repo : null;
 			} catch {
 				return null;
 			}
