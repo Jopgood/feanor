@@ -1,8 +1,11 @@
 // Fixture API for the console: the real relay API (.factory/relay/src/api.js)
-// running against a fake GitHub with seeded tasks, so every view can be shown
-// and every action tried without a token or real runs.
+// running against a fake GitHub with two linked repositories and seeded tasks, so
+// every view can be shown and every action tried without a token or real runs.
 //
 //   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
+//
+// FIXTURES_EMPTY=1 seeds no tasks or runs, FIXTURES_NO_REPOS=1 links no repositories,
+// FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURE_USER names the fake user.
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -11,12 +14,14 @@ import { handleApi } from "../../.factory/relay/src/api.js";
 import { consoleCookie } from "../../.factory/relay/src/console-auth.js";
 import { writeState } from "../../.factory/runner/state.mjs";
 
-const FACTORY = join(fileURLToPath(import.meta.url), "../../../.factory");
+const FEANOR = "Jopgood/feanor";
+const MARKY = "Jopgood/marky";
+const FACTORY = { [FEANOR]: join(fileURLToPath(import.meta.url), "../../../.factory"), [MARKY]: join(fileURLToPath(import.meta.url), "../marky/.factory") };
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
-const run = (n) => `https://github.com/Jopgood/feanor/actions/runs/${n}`;
+const run = (n, repo = FEANOR) => `https://github.com/${repo}/actions/runs/${n}`;
 
 const state = (o) => ({ outputs: {}, runs: [], thread: [], cost_usd: 1.2, waiting: null, ...o });
-const issues = process.env.FIXTURES_EMPTY ? [] : [
+const feanorIssues = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 9,
 		title: "1px border gap where the tab bar meets the sidebar",
@@ -44,7 +49,7 @@ const issues = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 7, title: "Pasting into the link popover duplicates the autofilled URL", min: 60,
 		state: state({
-			issue: 7, next: "implement", waiting: "implement", request: "author: @ada\ntitle: Pasting into the link popover",
+			issue: 7, next: "implement", waiting: "implement", request: "author: @james\ntitle: Pasting into the link popover",
 			failed: { stage: "implement", error: "The `implement` stage did not finish cleanly. Reply here to retry it.\n\nClaude Code exited with status 1: tests failed in link-popover.test.ts." },
 			outputs: { triage: { goal: "Change" } }, runs: [{ url: run(701), stage: "triage" }, { url: run(702), stage: "implement" }],
 			thread: [{ from: "factory/triage", text: "Reproduced with a failing test." }],
@@ -69,7 +74,7 @@ const issues = process.env.FIXTURES_EMPTY ? [] : [
 	},
 ];
 
-const runs = process.env.FIXTURES_EMPTY ? [] : [
+const feanorRuns = process.env.FIXTURES_EMPTY ? [] : [
 	{ id: 802, name: "factory #8 linear-comment", status: "in_progress", min: 9 },
 	{ id: 902, name: "factory #9 linear-comment", status: "completed", conclusion: "success", min: 14, secs: 148 },
 	{ id: 901, name: "factory #9 linear-issue", status: "completed", conclusion: "success", min: 22, secs: 61 },
@@ -78,15 +83,51 @@ const runs = process.env.FIXTURES_EMPTY ? [] : [
 	{ id: 500, name: "factory #- schedule", status: "completed", conclusion: "skipped", min: 30, secs: 3 },
 ];
 
-const asRun = (r) => ({
+// The second repository: its own blueprint (fixtures/marky/.factory), tasks and runs.
+const markyIssues = process.env.FIXTURES_EMPTY ? [] : [
+	{
+		number: 3, title: "Tables lose their alignment row on export", min: 12,
+		state: state({
+			issue: 3, linear: "l3", next: "implement", waiting: "triage",
+			request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-30/tables\ntitle: JOP-30 Tables lose alignment",
+			runs: [{ url: run(301, MARKY), stage: "triage" }],
+			thread: [{ from: "factory/triage", text: "Is the alignment row meant to survive a **copy as HTML** too, or only Markdown export?" }],
+		}),
+	},
+	{
+		number: 4, title: "Keyboard shortcut for strikethrough", min: 3,
+		state: state({
+			issue: 4, next: "implement", request: "author: @james\ntitle: Keyboard shortcut for strikethrough",
+			outputs: { triage: { goal: "change" } }, runs: [{ url: run(401, MARKY), stage: "triage" }, { url: run(402, MARKY), stage: "implement" }],
+			thread: [{ from: "factory/triage", text: "Small change, going straight to implement." }],
+		}),
+	},
+	{
+		number: 5, title: "Word count in the status bar", min: 4000,
+		state: state({
+			issue: 5, done: true, next: "end", request: "author: @ada",
+			outputs: { triage: { goal: "change" }, handoff: { summary: "Word count shipped." } }, runs: [{ url: run(501, MARKY), stage: "implement" }],
+			thread: [{ from: "factory/handoff", text: "Delivered." }],
+		}),
+	},
+];
+const markyRuns = process.env.FIXTURES_EMPTY ? [] : [
+	{ id: 402, name: "factory #4 github-issues", status: "in_progress", min: 3 },
+	{ id: 301, name: "factory #3 linear-issue", status: "completed", conclusion: "success", min: 13, secs: 95 },
+	{ id: 501, name: "factory #5 linear-comment", status: "completed", conclusion: "success", min: 4010, secs: 610 },
+];
+
+const DATA = { [FEANOR]: { issues: feanorIssues, runs: feanorRuns }, [MARKY]: { issues: markyIssues, runs: markyRuns } };
+
+const asRun = (r, repo) => ({
 	id: r.id, name: r.name, status: r.status, conclusion: r.conclusion ?? null, event: "repository_dispatch",
-	html_url: run(r.id), created_at: ago(r.min), run_started_at: ago(r.min),
+	html_url: run(r.id, repo), created_at: ago(r.min), run_started_at: ago(r.min),
 	updated_at: new Date(Date.now() - r.min * 60_000 + (r.secs ?? 0) * 1000).toISOString(),
 });
 
 const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, text: async () => (typeof data === "string" ? data : JSON.stringify(data)) });
-const file = (p) => readFileSync(join(FACTORY, p), "utf8");
-const ls = (p) => readdirSync(join(FACTORY, p), { withFileTypes: true }).map((d) => ({ name: d.name, type: d.isDirectory() ? "dir" : "file" }));
+const file = (repo, p) => readFileSync(join(FACTORY[repo], p), "utf8");
+const ls = (repo, p) => readdirSync(join(FACTORY[repo], p), { withFileTypes: true }).map((d) => ({ name: d.name, type: d.isDirectory() ? "dir" : "file" }));
 
 
 // Pull requests for the panel: #5 a draft with a held check, #12 ready with review
@@ -128,12 +169,14 @@ function pullRequests(path, url) {
 	}
 	if ((m = /\/commits\/(\w+)\/check-runs$/.exec(path)))
 		return reply({ check_runs: (checkRuns[m[1]] ?? []).map((c, i) => ({ ...c, html_url: `https://github.com/Jopgood/feanor/runs/${i}` })) });
-	if (path.endsWith("/actions/runs")) return reply({ workflow_runs: heldRuns[new URL(url).searchParams.get("head_sha")] ?? [] });
+	const sha = new URL(url).searchParams.get("head_sha");
+	if (path.endsWith("/actions/runs") && sha) return reply({ workflow_runs: heldRuns[sha] ?? [] });
 	return null;
 }
 
 // What the runner would do with each console event, in miniature.
-function dispatched({ event_type, client_payload: p }) {
+function dispatched(repo, { event_type, client_payload: p }) {
+	const { issues, runs } = DATA[repo];
 	const i = issues.find((x) => x.number === p.issue);
 	const s = i.state;
 	if (event_type === "console-stop") { s.stopped = true; return; }
@@ -146,27 +189,36 @@ function dispatched({ event_type, client_payload: p }) {
 
 async function github(url, init = {}) {
 	const path = url.replace("https://api.github.com", "").split("?")[0];
-	if (path === "/repos/Jopgood/feanor") return reply({ permissions: { pull: true } }); // the user's access check
-	if (path === "/graphql" && JSON.parse(init.body).query.includes("reviewThreads"))
-		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: reviewThreads[JSON.parse(init.body).variables.n] ?? [] } } } } });
-	const pr = pullRequests(path, url);
-	if (pr) return pr;
+	const body = init.body ? JSON.parse(init.body) : null;
+	const v = body?.variables;
+	const repo = path === "/graphql" ? `${v.owner}/${v.name}` : /^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1];
+	if (!DATA[repo]) return reply({ message: "Not Found" }, 404);
+	if (path === `/repos/${repo}`) return reply({ permissions: { pull: true, push: true } }); // the user's access check
+	const { issues, runs } = DATA[repo];
+	if (process.env.FIXTURES_BROKEN && repo === MARKY) return reply({ message: "Server Error" }, 502);
+	if (path === "/graphql" && body.query.includes("reviewThreads"))
+		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: (repo === FEANOR && reviewThreads[v.n]) || [] } } } } });
+	if (repo === FEANOR) {
+		const pr = pullRequests(path, url);
+		if (pr) return pr;
+	}
 	if (path === "/graphql")
-		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/Jopgood/feanor/issues/${i.number}`, updatedAt: ago(i.min), comments: { nodes: [{ databaseId: i.number, body: writeState(i.state) }] } })) } } } });
-	if (path.includes("/actions/workflows/")) return reply({ workflow_runs: runs.map(asRun) });
-	if (path.endsWith("/dispatches")) { dispatched(JSON.parse(init.body)); return reply("", 204); }
+		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, updatedAt: ago(i.min), comments: { nodes: [{ databaseId: i.number, body: writeState(i.state) }] } })) } } } });
+	if (path.endsWith("/actions/runs")) return reply({ workflow_runs: runs.map((r) => asRun(r, repo)) });
+	if (path.endsWith("/dispatches")) { dispatched(repo, body); return reply("", 204); }
 	const cancel = /runs\/(\d+)\/cancel$/.exec(path);
 	if (cancel) { const r = runs.find((x) => x.id === Number(cancel[1])); r.status = "completed"; r.conclusion = "cancelled"; return reply("", 202); }
 	const m = /\/contents\/\.factory\/?(.*)$/.exec(path);
-	if (m) return /\.(md|yaml)$/.test(m[1]) ? reply(file(m[1])) : reply(ls(m[1]));
+	if (m) return /\.(md|yaml)$/.test(m[1]) ? reply(file(repo, m[1])) : reply(ls(repo, m[1]));
 	return reply({ message: "not in fixtures" }, 404);
 }
 
-// Hosted-shaped: one linked repository and a fake installation token. No relay, D1 or GitHub
+// Hosted-shaped: two linked repositories and a fake installation token. No relay, D1 or GitHub
 // App is involved. This standalone script is the only place a fake signed-in user exists: it signs
 // a console session for FIXTURE_USER and adds it to every request, so the relay's own checks run.
 const KEY = "fixtures";
-const DB = { prepare: () => ({ all: async () => ({ results: [{ repo: "Jopgood/feanor" }] }) }) };
+const linked = process.env.FIXTURES_NO_REPOS ? [] : [FEANOR, MARKY];
+const DB = { prepare: () => ({ all: async () => ({ results: linked.map((repo) => ({ repo })) }) }) };
 const env = { DB, TOKEN_ENCRYPTION_KEY: KEY };
 const sessionCookie = (await consoleCookie(env, { login: process.env.FIXTURE_USER ?? "james", id: 1, token: "fixture-user" })).split(";")[0];
 const auth = async (_env, repo) => ({ repo, token: "fixture" });

@@ -54,6 +54,13 @@ test("the console's static build is served only with a console session", async (
 	assert.equal((await relay.fetch(at("/nope", null, "POST"), env)).status, 404);
 	assert.deepEqual(served, ["/"]);
 
+	// The manifest and icons load without a session (browsers fetch them without cookies); nothing else does.
+	for (const path of ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon.svg"])
+		assert.equal((await relay.fetch(at(path), env)).status, 200, path);
+	assert.deepEqual(served, ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon.svg"]);
+	for (const path of ["/icons/../index.html", "/icons/a/b.png", "/icons/x.html", "/manifest.webmanifest.js", "/index.html"])
+		assert.equal((await relay.fetch(at(path), env)).status, 302, path);
+
 	// Without the binding (no console build), GET still answers.
 	assert.equal(await (await relay.fetch(at("/"), {})).text(), "ok");
 });

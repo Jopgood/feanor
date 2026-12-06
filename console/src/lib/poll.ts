@@ -3,13 +3,23 @@ import { ApiFailure, get } from "./api";
 
 export const POLL_MS = 10_000;
 
-/** Fetches a path now and every 10 s, pausing while the tab is hidden. Keeps the last data on failure. */
-export function usePoll<T>(path: string) {
+/**
+ * Fetches a path now and every 10 s, pausing while the tab is hidden. Keeps the last data on failure.
+ * A null path fetches nothing. A new path starts empty, so one repository's data never shows under another's.
+ */
+export function usePoll<T>(path: string | null) {
 	const [data, setData] = useState<T | null>(null);
 	const [error, setError] = useState<ApiFailure | null>(null);
 	const alive = useRef(true);
+	const [shown, setShown] = useState(path);
+	if (shown !== path) {
+		setShown(path);
+		setData(null);
+		setError(null);
+	}
 
 	const refresh = useCallback(async () => {
+		if (!path) return;
 		try {
 			const d = await get<T>(path);
 			if (alive.current) {

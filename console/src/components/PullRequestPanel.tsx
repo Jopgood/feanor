@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { sendReview, type ApiFailure, type CheckState, type PullRequestView } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
+import { repoApi } from "@/lib/route";
 
 const PR_STATE = {
 	draft: { label: "Draft", tone: "grey" },
@@ -23,15 +24,17 @@ const CHECK: Record<CheckState, { label: string; tone: Tone }> = {
 
 /** A task's pull request at a glance. Renders nothing until the task has one. */
 export function PullRequestPanel({
+	repo,
 	issue,
 	onError,
 	refreshTask,
 }: {
+	repo: string;
 	issue: number;
 	onError: (e: ApiFailure | null) => void;
 	refreshTask: () => void;
 }) {
-	const { data, error, refresh } = usePoll<PullRequestView>(`/api/tasks/${issue}/pr`);
+	const { data, error, refresh } = usePoll<PullRequestView>(repoApi(repo, "tasks", issue, "pr"));
 	const [busy, setBusy] = useState(false);
 	const [sent, setSent] = useState<number | null>(null);
 
@@ -50,7 +53,7 @@ export function PullRequestPanel({
 		setBusy(true);
 		onError(null);
 		try {
-			await sendReview(issue);
+			await sendReview(repo, issue);
 			setSent(review.id);
 			refreshTask();
 			refresh();
