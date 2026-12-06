@@ -34,6 +34,7 @@ const BAR: Record<StageStatus, string> = {
 };
 
 export function Tasks({
+	repo,
 	tasks,
 	query,
 	refresh,
@@ -41,6 +42,7 @@ export function Tasks({
 	onSelect,
 	onError,
 }: {
+	repo: string;
 	tasks: Task[];
 	query: string;
 	refresh: () => void;
@@ -112,6 +114,7 @@ export function Tasks({
 				{task ? (
 					<Detail
 						key={task.issue}
+						repo={repo}
 						task={task}
 						draft={drafts[task.issue] ?? ""}
 						setDraft={(v) => setDrafts((d) => ({ ...d, [task.issue]: v }))}
@@ -127,12 +130,14 @@ export function Tasks({
 }
 
 function Detail({
+	repo,
 	task,
 	draft,
 	setDraft,
 	refresh,
 	onError,
 }: {
+	repo: string;
 	task: Task;
 	draft: string;
 	setDraft: (v: string) => void;
@@ -145,7 +150,7 @@ function Detail({
 		setBusy(true);
 		onError(null);
 		try {
-			await act(task.issue, action, text);
+			await act(repo, task.issue, action, text);
 			if (action === "reply") setDraft("");
 			refresh();
 		} catch (e) {
@@ -196,7 +201,7 @@ function Detail({
 				</div>
 			</div>
 
-			<PullRequestPanel issue={task.issue} onError={onError} refreshTask={refresh} />
+			<PullRequestPanel repo={repo} issue={task.issue} onError={onError} refreshTask={refresh} />
 
 			<Separator />
 			<div className="flex">

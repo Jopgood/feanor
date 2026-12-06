@@ -48,7 +48,7 @@ A web console for watching and steering the factory, so tasks no longer have to 
 - Tasks are found by listing repo issues that carry a state comment; cap at the 100 most recently updated, one page of comments per issue. Revisit if slow.
 - The run name carries the issue and the trigger, not the stage that is running at the time: `run-name` is evaluated before the runner knows the stage. So the Runs table takes **stage** from the state's `runs` list (run URL to stage recorded by the runner, a small addition to state: `state.runs` entries become `{url, stage}` while old string entries still parse). The run name is `factory #<issue> <event>`; the requester's wording "small run names" is met by the issue number in the name.
 - Access control: `CONSOLE_ALLOWED_EMAILS` is deferred to the hosting change. Locally, the localhost-only guard and `CONSOLE_USER` stand in.
-- The mock's "New task" button, repo switcher and the "..." menu are shown but not wired (disabled). The mock's tabs omit Failed; the brief's tabs (with Failed) win.
+- The mock's "New task" button and the "..." menu are shown but not wired (disabled). The repo switcher works (see `specs/console-all-repositories.md`). The mock's tabs omit Failed; the brief's tabs (with Failed) win.
 - "Retry stage" and "Approve" are available on any waiting or failed task regardless of stage.
 - Desktop layout only (about 1280 px and up).
 - Websockets or push updates are a planned follow-up, not in this change.

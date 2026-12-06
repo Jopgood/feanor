@@ -59,11 +59,20 @@ async function dispatch(env, event_type, client_payload = {}) {
 }
 
 /**
- * The console's static build (the ASSETS binding), only with a console session. `run_worker_first`
- * is on, so the Worker sees every request; without the binding (tests, no build) GET answers "ok".
+ * The web app manifest and its icons: public, because browsers fetch them without cookies.
+ * Nothing in them is private; they make the console installable ("Install", "Add to Home Screen").
+ */
+export const isPublicAsset = (pathname) =>
+	pathname === "/manifest.webmanifest" || /^\/icons\/[\w.-]+\.(png|svg)$/.test(pathname);
+
+/**
+ * The console's static build (the ASSETS binding), only with a console session, except the manifest
+ * and icons. `run_worker_first` is on, so the Worker sees every request; without the binding (tests,
+ * no build) GET answers "ok".
  */
 export function serveConsole(request, env) {
 	if (!env.ASSETS) return new Response("ok");
+	if (isPublicAsset(new URL(request.url).pathname)) return env.ASSETS.fetch(request);
 	if (!readConsoleSession(env, request)) {
 		const { pathname, search } = new URL(request.url);
 		const next = encodeURIComponent(pathname + search);

@@ -1,0 +1,39 @@
+# Fixture blueprint for the second repository in `pnpm fixtures`: shorter than Feanor's own.
+schemaVersion: v1alpha2
+name: Marky
+alias: marky
+agentDefaults:
+  model: sonnet
+blueprint:
+  worker: builder
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: builder
+      inputs: |-
+        request: the requester's ask.
+      outputs: |-
+        goal: answer or change.
+      prompt: Read the request and decide whether it is a question or a change.
+      to:
+        - stage: implement
+          when: The goal is a change.
+        - stage: handoff
+          when: Otherwise.
+    implement:
+      worker: builder
+      inputs: |-
+        triage: the triage outputs.
+      outputs: |-
+        pr: the pull request.
+      prompt: Make the change, run the tests and open a draft pull request.
+      to: handoff
+    handoff:
+      worker: builder
+      inputs: |-
+        implement: the pull request.
+      outputs: |-
+        summary: what was delivered.
+      prompt: Summarise what was delivered for the requester.
+      to: end
