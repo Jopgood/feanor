@@ -24,6 +24,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # No explicit `any` in the TypeScript outside the console app (AGENTS.md). Prints each match.
+      - name: No explicit any
+        run: "! grep -rnE --include='*.ts' --exclude-dir=node_modules --exclude=worker-configuration.d.ts '(:[[:space:]]*any\\b|\\bas[[:space:]]+any\\b|<[[:space:]]*any[[:space:]]*[>,]|,[[:space:]]*any[[:space:]]*>)' .factory console/fixtures"
       - run: pnpm install --dir .factory/runner --no-lockfile --silent
       - run: pnpm --dir .factory/runner typecheck
       - run: node --test .factory/runner/*.test.ts

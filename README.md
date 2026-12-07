@@ -120,7 +120,7 @@ Roll back by moving `v1` to the previous fixed tag: `git tag -f v1 v1.1.0 && git
 
 ## Develop
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks CI runs. To try the console without any tokens, run `pnpm fixtures` and `pnpm dev` in `console/`.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks CI runs. To try the console without any tokens, install the runner and the relay, then run `pnpm fixtures` (`node fixtures/server.ts`, the real `/api` code over a fake GitHub) and `pnpm dev` in `console/`. See [console/README.md](console/README.md#run-it-with-fixtures).
 
 To dry-run locally, set `FACTORY_DRY_RUN=1`, point `FACTORY_CLAUDE_BIN` at a fake `claude`, and set `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH` and `GITHUB_REPOSITORY`.
 

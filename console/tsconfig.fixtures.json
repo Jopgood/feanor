@@ -1,0 +1,9 @@
+{
+	"extends": "../.factory/tsconfig.base.json",
+	"compilerOptions": {
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"types": ["node", "../.factory/relay/worker-configuration.d.ts"]
+	},
+	"include": ["fixtures/*.ts", "fixtures/types/*.ts"]
+}
