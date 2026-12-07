@@ -6,9 +6,8 @@ import { clearCache, handleApi } from "./api.ts";
 import { saveWorkspace } from "./config.ts";
 import { clearVisibleCache, consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
 import { clearManageCache } from "./projects.ts";
-import { d1, header, mockFetch, sentJson } from "./testing.ts";
+import { d1, fakeAuth, header, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
-import type { AuthFn } from "./types/config.ts";
 import type { ProjectState } from "./types/projects.ts";
 
 beforeEach(() => {
@@ -19,7 +18,7 @@ beforeEach(() => {
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const KEY = "k";
-const auth: AuthFn = async (_env, repo) => ({ repo, token: "ghs" });
+const auth = fakeAuth();
 
 async function env(): Promise<TestEnv> {
 	const e: TestEnv = {

@@ -3,11 +3,10 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { StatusError } from "./errors.ts";
 import { mergeBlockers, mergeMethod, mergeSetupPr, openTemplatePr, pointAt, setupPrState, withRelayUrl } from "./setup-pr.ts";
-import { d1, mockFetch, sentJson } from "./testing.ts";
+import { d1, fakeAuth, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
-import type { AuthFn } from "./types/config.ts";
 
-const auth: AuthFn = async (_env, repo) => ({ repo, token: "ghs" });
+const auth = fakeAuth();
 const env = (): TestEnv => ({ DB: d1(), TEMPLATE_TOKEN: "tpl" });
 
 const CALLER = `jobs:
