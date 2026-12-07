@@ -1,0 +1,20 @@
+{
+	"name": "feanor-relay",
+	"private": true,
+	"packageManager": "pnpm@10.34.9",
+	"type": "module",
+	"scripts": {
+		"test": "node --test src/*.test.ts",
+		"types": "wrangler types --include-env=false",
+		"typecheck": "wrangler types --include-env=false && tsc -p .",
+		"deploy": "wrangler deploy"
+	},
+	"dependencies": {
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@types/node": "^22.20.7",
+		"typescript": "^7.0.2",
+		"wrangler": "^4.171.0"
+	}
+}

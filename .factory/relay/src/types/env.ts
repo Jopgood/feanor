@@ -1,0 +1,33 @@
+// The Worker's bindings (wrangler.jsonc): the D1 database, the console's assets,
+// vars and secrets. Vars and secrets a deployment may leave unset are optional.
+
+export interface Env {
+	/** D1, with migrations/ applied. */
+	DB: D1Database;
+	/** The console's static build; absent without a build (and in tests). */
+	ASSETS?: Fetcher;
+
+	/** Where /error-monitor alerts are dispatched (a var). */
+	GITHUB_REPO?: string;
+	AGENT_NAME?: string;
+
+	TOKEN_ENCRYPTION_KEY?: string;
+
+	LINEAR_CLIENT_ID?: string;
+	LINEAR_CLIENT_SECRET?: string;
+	LINEAR_AGENT_WEBHOOK_SECRET?: string;
+
+	GITHUB_APP_ID?: string;
+	GITHUB_APP_SLUG?: string;
+	GITHUB_APP_PRIVATE_KEY?: string;
+	GITHUB_APP_CLIENT_ID?: string;
+	GITHUB_APP_CLIENT_SECRET?: string;
+	GITHUB_WEBHOOK_SECRET?: string;
+
+	TEMPLATE_REPO?: string;
+	TEMPLATE_REF?: string;
+	TEMPLATE_TOKEN?: string;
+
+	/** A Standard Webhooks `whsec_` secret; enables /error-monitor. */
+	MONITOR_WEBHOOK_SECRET?: string;
+}

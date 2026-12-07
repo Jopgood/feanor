@@ -1,0 +1,201 @@
+// `POST /runner/*` (hosted mode): the runner reports stage output here with a
+// GitHub Actions OIDC token. The token is verified against GitHub's JWKS and
+// its `repository` claim picks the Linear agent session to post to; the repo
+// holds no Linear credential.
+//
+//   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
+//   /runner/activity  {issue, type, body}      an activity in the task's agent session
+//   /runner/state     {issue, stage, status}   a progress thought in the session
+//   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
+//   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
+//   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
+import { parse, SchemaError } from "../../runner/schemas/parse.ts";
+import { BodyError, parseBody } from "./body.ts";
+import { agentConfig, installationToken, linkedOrg } from "./config.ts";
+import { all, first } from "./db.ts";
+import { errorText } from "./errors.ts";
+import { gql, postActivity } from "./linear-agent.ts";
+import { AgentSessionRow, OrgRow } from "./schemas/d1.ts";
+import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
+import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
+import type { Jwk } from "./schemas/runner-token.ts";
+import { handleSubIssues } from "./sub-issues.ts";
+import type { Env } from "./types/env.ts";
+
+const ISSUER = "https://token.actions.githubusercontent.com";
+const JWKS_URL = `${ISSUER}/.well-known/jwks`;
+const text = (s: string, status = 200) => new Response(s, { status });
+
+let jwks: { keys: Jwk[]; at: number } = { keys: [], at: 0 };
+async function jwk(kid: string | undefined, now: number): Promise<Jwk | undefined> {
+	if (now - jwks.at > 3_600_000 || !jwks.keys.some((k) => k.kid === kid)) {
+		// Refetch on an unknown kid, but not more than once a minute.
+		if (now - jwks.at > 60_000 || jwks.keys.length === 0) {
+			const r = await fetch(JWKS_URL);
+			if (!r.ok) throw new Error(`JWKS fetch: ${r.status}`);
+			jwks = { keys: parse(Jwks, await r.json(), "GitHub Actions JWKS").keys ?? [], at: now };
+		}
+	}
+	return jwks.keys.find((k) => k.kid === kid);
+}
+
+const part = (s: string): unknown => JSON.parse(Buffer.from(s, "base64url").toString());
+
+/** Verifies an Actions OIDC token for `audience`; returns its claims, or null. */
+export async function verifyOidc(token: string, audience: string, now: number = Date.now()): Promise<OidcClaims | null> {
+	try {
+		const [h, p, s, extra] = String(token).split(".");
+		if (!h || !p || !s || extra !== undefined) return null;
+		// A token that doesn't parse is not valid: no detail before authentication.
+		const header = JwtHeader.safeParse(part(h));
+		if (!header.success || header.data.alg !== "RS256") return null;
+		const key = await jwk(header.data.kid, now);
+		if (!key) return null;
+		const pub = await crypto.subtle.importKey("jwk", { ...key, alg: "RS256" }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+		const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", pub, Buffer.from(s, "base64url"), new TextEncoder().encode(`${h}.${p}`));
+		if (!ok) return null;
+		const claims = OidcClaims.safeParse(part(p));
+		if (!claims.success) return null;
+		const c = claims.data;
+		const sec = now / 1000;
+		if (c.iss !== ISSUER || c.aud !== audience) return null;
+		if (c.exp <= sec || (c.nbf && c.nbf > sec + 60)) return null;
+		return c;
+	} catch (e) {
+		// A bad JWKS response is GitHub's, not the caller's: logged, and the token is refused.
+		if (e instanceof SchemaError) console.log(e.message);
+		return null;
+	}
+}
+
+/** The Linear workspace a repo is linked to, else the only workspace there is. */
+async function workspaceFor(env: Env, repo: string): Promise<string | null> {
+	const link = await linkedOrg(env, repo);
+	if (link) return link.linear_org_id;
+	const orgs = await all(OrgRow, env.DB.prepare("SELECT linear_org_id FROM workspaces LIMIT 2"), "workspaces");
+	return orgs.length === 1 ? (orgs[0]?.linear_org_id ?? null) : null;
+}
+
+const UPLOADS = "https://uploads.linear.app/";
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+async function handleAttachment(request: Request, env: Env, repo: string): Promise<Response> {
+	const url = new URL(request.url).searchParams.get("url") ?? "";
+	let u: URL;
+	try {
+		u = new URL(url);
+	} catch {
+		return text("bad request", 400);
+	}
+	if (!url.startsWith(UPLOADS) || u.origin !== "https://uploads.linear.app" || u.username || u.password)
+		return text("only Linear upload URLs are fetched", 400);
+	const link = await linkedOrg(env, repo);
+	const cfg = link && (await agentConfig(env, link.linear_org_id));
+	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 403);
+	let r: Response;
+	try {
+		r = await fetch(u, { headers: { Authorization: `Bearer ${cfg.appToken}` } });
+	} catch (e) {
+		console.log(`runner attachment ${repo}: ${errorText(e)}`);
+		return text("linear fetch failed", 502);
+	}
+	if (!r.ok) return text(`linear returned ${r.status}`, r.status === 404 ? 404 : 502);
+	const declared = Number(r.headers.get("content-length"));
+	if (declared > MAX_ATTACHMENT_BYTES) {
+		await r.body?.cancel();
+		return text("attachment too large", 413);
+	}
+	// Without a declared length, stop the stream once it passes the cap.
+	let seen = 0;
+	const cap = new TransformStream<Uint8Array, Uint8Array>({
+		transform(chunk, ctl) {
+			seen += chunk.byteLength;
+			if (seen > MAX_ATTACHMENT_BYTES) ctl.error(new Error("attachment too large"));
+			else ctl.enqueue(chunk);
+		},
+	});
+	return new Response(r.body?.pipeThrough(cap) ?? null, {
+		headers: { "content-type": r.headers.get("content-type") ?? "application/octet-stream" },
+	});
+}
+
+/** The repository of a request's verified OIDC token, lowercased; null without one. */
+async function callerRepo(request: Request): Promise<string | null> {
+	const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+	const claims = bearer && (await verifyOidc(bearer, new URL(request.url).origin));
+	return claims ? claims.repository.toLowerCase() : null;
+}
+
+export async function handleRunner(request: Request, env: Env, body: string): Promise<Response> {
+	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
+	if (route === "attachment") {
+		if (request.method !== "GET") return text("method not allowed", 405);
+		const repo = await callerRepo(request);
+		if (!repo) return text("unauthorized", 401);
+		return handleAttachment(request, env, repo);
+	}
+	if (route === "sub-issues") {
+		if (request.method !== "POST") return text("method not allowed", 405);
+		const repo = await callerRepo(request);
+		if (!repo) return text("unauthorized", 401);
+		return handleSubIssues(env, repo, body);
+	}
+	if (route === "token") {
+		if (request.method !== "POST") return text("method not allowed", 405);
+		const repo = await callerRepo(request);
+		if (!repo) return text("unauthorized", 401);
+		try {
+			// Scoped to the token's own repository; never logged.
+			return Response.json({ token: await installationToken(env, repo) }, { headers: { "cache-control": "no-store" } });
+		} catch (e) {
+			console.log(`runner token ${repo}: ${errorText(e)}`);
+			return text("no installation token for this repository", 404);
+		}
+	}
+	if (!["message", "activity", "state"].includes(route)) return text("not found", 404);
+	const repo = await callerRepo(request);
+	if (!repo) return text("unauthorized", 401);
+
+	let json: unknown;
+	try {
+		json = JSON.parse(body);
+	} catch {
+		return text("bad request", 400);
+	}
+	const issue = Number(parseBody(RunnerBody, json, `runner ${route}`).issue);
+	// The token's repository decides the session: a task in another repo is not found.
+	const session = issue
+		? await first(
+				AgentSessionRow,
+				env.DB.prepare("SELECT linear_issue_id, agent_session_id FROM sessions WHERE repo = ? AND tracking_issue = ?").bind(repo, issue),
+				"sessions",
+			)
+		: null;
+	if (!session) return text("no session for this repository and issue", 404);
+	const cfg = await agentConfig(env, await workspaceFor(env, repo));
+	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 404);
+
+	try {
+		if (route === "message") {
+			const p = parseBody(RunnerMessage, json, "runner message");
+			await gql(cfg.appToken, "mutation($i:CommentCreateInput!){commentCreate(input:$i){success}}", {
+				i: { issueId: session.linear_issue_id, body: p.text.slice(0, 60000), ...(p.thread && { parentId: String(p.thread) }) },
+			});
+			return text("ok");
+		}
+		if (!session.agent_session_id) return text("no agent session", 404);
+		if (route === "activity") {
+			const p = parseBody(RunnerActivity, json, "runner activity");
+			await postActivity(cfg.appToken, session.agent_session_id, { type: p.type, body: p.body.slice(0, 9500) });
+		} else {
+			const stage = String(parseBody(RunnerState, json, "runner state").stage ?? "").slice(0, 60);
+			if (!stage) return text("bad request", 400);
+			await postActivity(cfg.appToken, session.agent_session_id, { type: "thought", body: `Running \`${stage}\`…` });
+		}
+		return text("ok");
+	} catch (e) {
+		if (e instanceof BodyError) throw e;
+		console.log(`runner ${route} ${repo}#${issue}: ${errorText(e)}`);
+		return text("linear post failed", 502);
+	}
+}

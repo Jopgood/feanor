@@ -1,0 +1,19 @@
+{
+	"action": "added",
+	"installation": {
+		"id": 99000001,
+		"account": { "login": "Jopgood", "id": 12345678, "type": "User" },
+		"repository_selection": "selected",
+		"app_id": 1000001,
+		"app_slug": "feanor-factory",
+		"target_type": "User",
+		"events": ["installation", "installation_repositories", "pull_request_review"]
+	},
+	"repository_selection": "selected",
+	"repositories_added": [
+		{ "id": 1000000001, "node_id": "R_kgDOAAAAAQ", "name": "feanor", "full_name": "Jopgood/feanor", "private": false }
+	],
+	"repositories_removed": [],
+	"requester": null,
+	"sender": { "login": "Jopgood", "id": 12345678, "type": "User" }
+}

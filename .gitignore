@@ -4,3 +4,4 @@ dist/
 .wrangler/
 
 console/public/r/
+worker-configuration.d.ts

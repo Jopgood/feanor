@@ -17,6 +17,7 @@ Deploy, build first, as `wrangler` uploads whatever is in `console/dist`:
 
 ```bash
 pnpm install --dir .factory/runner --no-lockfile
+pnpm install --dir .factory/relay --frozen-lockfile
 pnpm install --dir console --frozen-lockfile
 pnpm --dir console build
 cd .factory/relay && npx wrangler deploy
@@ -37,7 +38,8 @@ Once, on the GitHub App: add `<worker>/console/auth/callback` as a callback URL,
 The console reads the relay's data: a local D1 with your `links` and `installations`, and GitHub App secrets that mint installation tokens. There is no token-only shortcut.
 
 ```bash
-pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runner's yaml
+pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runner's state and yaml
+pnpm install --dir .factory/relay --frozen-lockfile
 cd .factory/relay
 cp .dev.vars.example .dev.vars   # App secrets, TOKEN_ENCRYPTION_KEY
 npx wrangler d1 migrations apply feanor --local   # then link a repo through /setup on `wrangler dev`
@@ -56,6 +58,8 @@ Actions are attributed to the signed-in GitHub login. `pnpm fixtures` signs a fa
 ## Run it with fixtures
 
 ```bash
+pnpm install --dir .factory/runner --no-lockfile   # the API code's dependencies (zod, yaml), no relay setup
+pnpm install --dir .factory/relay --frozen-lockfile
 cd console
 pnpm fixtures                 # the real API code over a fake GitHub and two linked repositories, port 8787; no relay needed
 pnpm dev

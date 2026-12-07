@@ -1,0 +1,106 @@
+// What the console API (api.ts) builds and sends back. The console reads these.
+import type { StageOutputs, ThreadEntry } from "../../../runner/schemas/state.ts";
+
+export type TaskStatus = "done" | "running" | "failed" | "waiting";
+
+export interface StageSegment {
+	stage: string;
+	status: "done" | "pending" | "failed" | "running" | "waiting";
+}
+
+export interface TaskView {
+	issue: number;
+	title: string;
+	url: string;
+	updatedAt: string;
+	status: TaskStatus;
+	error: string | undefined;
+	stage: string | undefined;
+	source: "Linear" | "GitHub";
+	requester: string | null;
+	linearUrl: string | null;
+	thread: ThreadEntry[];
+	question: string | null;
+	outputs: Record<string, StageOutputs>;
+	runs: { url: string; stage: string | null }[];
+	costUsd: number;
+	progress: StageSegment[];
+}
+
+/** The fields `taskView` reads from a GitHub issue. */
+export interface IssueSummary {
+	number: number;
+	title: string;
+	url: string;
+	updatedAt: string;
+}
+
+export interface AutomationView {
+	id: string;
+	name: string;
+	provider: string | null;
+	event: string | null;
+	enabled: boolean;
+	description: string;
+}
+
+export interface BlueprintView {
+	name: string | undefined;
+	start: string | undefined;
+	defaultWorker: string | undefined;
+	stages: {
+		name: string;
+		worker: string | undefined;
+		inputs: string;
+		outputs: string;
+		routes: { stage: string; when: string }[];
+		instructions: string;
+	}[];
+	workers: { name: string; model: string | null; description: string; instructions: string }[];
+}
+
+export interface RunView {
+	id: number | undefined;
+	url: string | undefined;
+	status: string;
+	issue: number | null;
+	event: string | undefined;
+	stage: string | null;
+	startedAt: string | null | undefined;
+	durationSec: number;
+}
+
+export interface PullRequestPanel {
+	pr: {
+		number: number;
+		title: string;
+		url: string;
+		state: "merged" | "closed" | "draft" | "ready";
+		head: string | null;
+		fork: boolean;
+		files: number;
+		additions: number;
+		deletions: number;
+	} | null;
+	checks?: { name: string; state: "pending" | "held" | "passed" | "failed"; url: string | null }[];
+	held?: number;
+	threads?: {
+		open: number;
+		latest: { author: string; body: string; path: string | null; line: number | null; url: string }[];
+	};
+	review?: { id: number; reviewer: string; state: string; submittedAt: string | null | undefined; url: string | undefined } | null;
+}
+
+/** A GitHub API call's options. */
+export interface CallOptions {
+	method?: string;
+	body?: unknown;
+	accept?: string;
+}
+
+/** The GitHub client: `json` gives the parsed body for the caller's schema to check. */
+export interface GitHubClient {
+	json: (path: string, opts?: CallOptions) => Promise<unknown>;
+	text: (path: string) => Promise<string>;
+	send: (path: string, opts?: CallOptions) => Promise<Response>;
+}

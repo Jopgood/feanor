@@ -8,7 +8,9 @@ Run these before pushing. CI (`.github/workflows/ci.yml`) runs the same ones on 
 pnpm install --dir .factory/runner --no-lockfile
 pnpm --dir .factory/runner typecheck
 node --test .factory/runner/*.test.ts
-node --test .factory/relay/src/*.test.js
+pnpm install --dir .factory/relay --frozen-lockfile
+pnpm --dir .factory/relay typecheck
+node --test .factory/relay/src/*.test.ts
 pnpm install --dir console --frozen-lockfile
 pnpm --dir console build   # typecheck and build
 pnpm --dir console test
@@ -18,16 +20,19 @@ Pass the test files, not the folders: Node 22 reads a folder path as a file.
 
 ## TypeScript
 
-The runner (`.factory/runner/`) and `.factory/migrate.ts` are strict TypeScript. Node 22 runs the `.ts` files directly by stripping types, so there is no build step and no `dist/`. `tsc` only checks them, with the shared settings in `.factory/tsconfig.base.json`. The relay is still JavaScript and imports the runner's `.ts` files.
+The runner (`.factory/runner/`), the relay Worker (`.factory/relay/src/`) and `.factory/migrate.ts` are strict TypeScript. Node 22 runs the `.ts` files directly by stripping types, and Wrangler bundles the relay from `src/index.ts`, so there is no build step and no `dist/`. `tsc` only checks them, with the shared settings in `.factory/tsconfig.base.json`. The relay imports the runner's `.ts` files (`state`, `yaml`, `mention`, `activity`, `schemas/parse.ts`, `schemas/state.ts`), so the state shape and the error format are defined once.
+
+The relay's typecheck runs `wrangler types --include-env=false` first. That writes the Workers runtime types to `worker-configuration.d.ts`, which is generated and not committed. The `Env` bindings are hand-written in `src/types/env.ts`; add a binding there when you add one to `wrangler.jsonc`.
 
 - **Erasable syntax only:** no `enum`, `namespace` or parameter properties. Relative imports name the `.ts` file. `tsc` enforces both.
 - **No `any`:** outside data is `unknown` until a schema parses it. A cast (`as`) needs a one-line comment saying why it is safe.
-- **Check every boundary with zod:** the event file, `gh api` and relay responses, `claude`'s result line and result block, parsed `factory.yaml` and frontmatter, and the stored task state. Use `parse(schema, data, source)` from `schemas/parse.ts`: it throws a `SchemaError` naming the source and each failing path. Schemas use `z.looseObject`, declare only the fields the code reads, and keep a field optional when the code treats it as optional.
-- **Types live in their own files:** schemas for outside data in `schemas/`, one file per source, each exporting the schema and `export type X = z.infer<typeof X>`. Internal types (definitions, option bags, test fakes) go in `types/`. Logic files import them with `import type`.
+- **Check every boundary with zod:** the event file, `gh api` and relay responses, `claude`'s result line and result block, parsed `factory.yaml` and frontmatter, and the stored task state. In the relay: webhook, runner and `/api` request bodies (after authentication), GitHub, Linear and OAuth responses, cookie payloads, OIDC token claims and the JWKS, and D1 rows (`first`/`all` in `src/db.ts`). Use `parse(schema, data, source)` from `schemas/parse.ts`: it throws a `SchemaError` naming the source and each failing path. Schemas use `z.looseObject`, declare only the fields the code reads, and keep a field optional when the code treats it as optional.
+- **Relay errors:** parse a request body with `parseBody` from `src/body.ts`. Its `BodyError` becomes `400` with the error text (`index.ts` for webhooks, `api.ts` for `/api`). Every other `SchemaError` is a bad upstream response: log it and keep the route's existing error response. A cookie or token that doesn't parse reads as signed out, with no detail.
+- **Types live in their own files:** schemas for outside data in `schemas/` (`.factory/relay/src/schemas/` for the relay), one file per source, each exporting the schema and `export type X = z.infer<typeof X>`. Internal types (definitions, the relay's `Env`, option bags) go in `types/`. Logic files import them with `import type`. The relay's shared test fakes are in `src/testing.ts`.
 
 ## Console
 
-`console/` is the web console (Vite, React, Tailwind). Its API is the relay Worker's `/api` routes (`.factory/relay/src/api.js`). Run it with `pnpm fixtures` and `pnpm dev` in `console/` for seeded data, or see `console/README.md` for the real repo.
+`console/` is the web console (Vite, React, Tailwind). Its API is the relay Worker's `/api` routes (`.factory/relay/src/api.ts`). Run it with `pnpm fixtures` and `pnpm dev` in `console/` for seeded data, or see `console/README.md` for the real repo.
 
 ### shadcn/ui
 
