@@ -1,0 +1,26 @@
+{
+  "action": "linear-agent",
+  "client_payload": {
+    "action": "created",
+    "author": "James Hopgood",
+    "issue": 96,
+    "linear": {
+      "creator": "James Hopgood",
+      "description": "Step 1 of 3 of JOP-72.",
+      "id": "971ff8ac-6aaf-4b7e-84f5-f0c46baa74c2",
+      "identifier": "JOP-94",
+      "title": "Add shared strict settings and migrate the runner to TypeScript",
+      "url": "https://linear.app/jopgood/issue/JOP-94/add-shared-strict-settings-and-migrate-the-runner-to-typescript"
+    },
+    "reply": "@feanor implement step 1",
+    "session": "1f3f509f-4169-4f3d-b317-a948735ba62f"
+  },
+  "repository": {
+    "full_name": "Jopgood/feanor",
+    "private": false
+  },
+  "sender": {
+    "login": "feanor-factory[bot]",
+    "type": "Bot"
+  }
+}

@@ -9,14 +9,17 @@
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { oidcToken, relayUrl } from "./report.mjs";
+import { oidcToken, relayUrl } from "./report.ts";
+import { parse } from "./schemas/parse.ts";
+import { AppTokenResponse } from "./schemas/relay.ts";
+import type { AppTokenOptions, RelayOptions } from "./types/io.ts";
 
 export const MAX_AGE_MS = 30 * 60 * 1000;
 
 let mintedAt = 0;
 
 /** Fetches a fresh installation token from the control plane. Throws on failure. */
-export async function fetchAppToken({ env = process.env, fetchFn = fetch } = {}) {
+export async function fetchAppToken({ env = process.env, fetchFn = fetch }: RelayOptions = {}): Promise<string> {
 	const url = relayUrl(env);
 	const oidc = await oidcToken(url, env, fetchFn);
 	const r = await fetchFn(`${url}/runner/token`, {
@@ -25,9 +28,7 @@ export async function fetchAppToken({ env = process.env, fetchFn = fetch } = {})
 		body: "{}",
 	});
 	if (!r.ok) throw new Error(`relay /runner/token: ${r.status}`);
-	const { token } = await r.json();
-	if (typeof token !== "string" || !token) throw new Error("relay /runner/token returned no token");
-	return token;
+	return parse(AppTokenResponse, await r.json(), "relay /runner/token response").token;
 }
 
 /**
@@ -35,14 +36,21 @@ export async function fetchAppToken({ env = process.env, fetchFn = fetch } = {})
  * older than MAX_AGE_MS. Git reads the token from a file through a credential
  * helper, so a refresh also reaches git processes already running.
  */
-export async function ensureAppToken({ env = process.env, fetchFn = fetch, now = Date.now(), log = console.log, run = spawnSync } = {}) {
+export async function ensureAppToken({
+	env = process.env,
+	fetchFn = fetch,
+	now = Date.now(),
+	log = console.log,
+	run = spawnSync,
+}: AppTokenOptions = {}): Promise<boolean> {
 	if (!relayUrl(env) || env.FACTORY_DRY_RUN === "1") return false;
 	if (mintedAt && now - mintedAt < MAX_AGE_MS) return true;
-	let token;
+	let token: string;
 	try {
 		token = await fetchAppToken({ env, fetchFn });
 	} catch (e) {
-		log(`::warning::Could not get a GitHub App token (${e.message}); using the workflow's token, so CI may not start on factory pull requests.`);
+		const why = e instanceof Error ? e.message : String(e);
+		log(`::warning::Could not get a GitHub App token (${why}); using the workflow's token, so CI may not start on factory pull requests.`);
 		return false;
 	}
 	log(`::add-mask::${token}`);

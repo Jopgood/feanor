@@ -14,7 +14,8 @@ You need Node 22 and pnpm 10. The checks are the same ones CI runs, listed in [A
 
 ```bash
 pnpm install --dir .factory/runner --no-lockfile
-node --test .factory/runner/*.test.mjs
+pnpm --dir .factory/runner typecheck
+node --test .factory/runner/*.test.ts
 node --test .factory/relay/src/*.test.js
 pnpm install --dir console --frozen-lockfile
 pnpm --dir console build

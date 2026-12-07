@@ -1,0 +1,9 @@
+{
+	"extends": "../tsconfig.base.json",
+	"compilerOptions": {
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"types": ["node"]
+	},
+	"include": ["*.ts", "schemas/*.ts", "types/*.ts", "../migrate.ts"]
+}

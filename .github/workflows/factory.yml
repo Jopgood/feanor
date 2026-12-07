@@ -2,7 +2,7 @@
 # A repository's own factory.yml calls this at a version tag
 # (<owner>/feanor/.github/workflows/factory.yml@v1). Triggers, run-name and
 # permissions live in the caller: a called workflow can't set them.
-# Each event runs run-stage.mjs, which walks the blueprint in factory.yaml with
+# Each event runs run-stage.ts, which walks the blueprint in factory.yaml with
 # headless Claude Code workers. The calling repository is the workspace root;
 # Feanor's own files are checked out at the called version into .feanor/.
 name: factory
@@ -76,8 +76,8 @@ jobs:
         with:
           node-version: 22
       - run: |
-          pnpm install --dir "$FEANOR_DIR/.factory/runner" --ignore-workspace --no-lockfile --silent
-          node "$FEANOR_DIR/.factory/runner/run-stage.mjs"
+          pnpm install --dir "$FEANOR_DIR/.factory/runner" --ignore-workspace --no-lockfile --prod --silent
+          node "$FEANOR_DIR/.factory/runner/run-stage.ts"
 
   run:
     # Cheap pre-filter; the runner re-checks everything.
@@ -96,7 +96,7 @@ jobs:
       cancel-in-progress: false
     env:
       # The runner swaps this for the Feanor GitHub App's installation token
-      # (see .factory/runner/app-token.mjs): pushes and pull requests made with
+      # (see .factory/runner/app-token.ts): pushes and pull requests made with
       # github.token start no CI. This stays the fallback if minting fails.
       GH_TOKEN: ${{ github.token }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -165,7 +165,7 @@ jobs:
         run: |
           # The project's own dependencies, so workers can build and test.
           if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; fi
-          pnpm install --dir "$FEANOR_DIR/.factory/runner" --ignore-workspace --no-lockfile --silent
+          pnpm install --dir "$FEANOR_DIR/.factory/runner" --ignore-workspace --no-lockfile --prod --silent
           npm install -g @anthropic-ai/claude-code
           # GitHub credits commits by email. This is the Actions bot's own
           # address; feanor@users.noreply.github.com would credit a real
@@ -178,7 +178,7 @@ jobs:
       - name: Run factory
         env:
           FACTORY_ARTIFACTS: ${{ runner.temp }}/factory-artifacts
-        run: node "$FEANOR_DIR/.factory/runner/run-stage.mjs"
+        run: node "$FEANOR_DIR/.factory/runner/run-stage.ts"
 
       - name: Upload run artifacts
         if: always()

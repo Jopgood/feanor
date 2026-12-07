@@ -6,7 +6,7 @@
 // Task state lives in one hidden comment on the tracking issue, so a human
 // reply to a gated stage (spec, unclear triage) resumes the task later.
 //
-//   node .factory/runner/run-stage.mjs            # in Actions
+//   node .factory/runner/run-stage.ts             # in Actions
 //   FACTORY_DRY_RUN=1 FACTORY_CLAUDE_BIN=./fake-claude node ...   # locally
 import { spawnSync } from "node:child_process";
 import {
@@ -20,12 +20,42 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { createStepIssues } from "./sub-issues.mjs";
-import { activityFor } from "./activity.mjs";
-import { isMention, mentionConfig } from "./mention.mjs";
-import { readState, writeState } from "./state.mjs";
-import { ensureAppToken } from "./app-token.mjs";
-import { oidcToken, relayUrl, report } from "./report.mjs";
+import { createStepIssues } from "./sub-issues.ts";
+import { activityFor } from "./activity.ts";
+import { isMention, mentionConfig } from "./mention.ts";
+import { readState, writeState } from "./state.ts";
+import { ensureAppToken } from "./app-token.ts";
+import { oidcToken, relayUrl, report } from "./report.ts";
+import {
+	AutomationMeta,
+	ErrorMonitorTrigger,
+	FactoryFile,
+	Frontmatter,
+	IssuesTrigger,
+	RunnableBlueprint,
+	WorkerMeta,
+	type Stage,
+} from "./schemas/blueprint.ts";
+import { ResultBlock, ResultLine, StreamLine } from "./schemas/claude.ts";
+import {
+	ConsolePayload,
+	CreatedComment,
+	ErrorMonitorAlert,
+	GitHubEvent,
+	GitHubReviewPayload,
+	IssueCommentEvent,
+	IssueCommentPages,
+	IssuesLabeledEvent,
+	LinearAgentPayload,
+	PullRequest,
+	Review,
+	ReviewCommentPages,
+} from "./schemas/github.ts";
+import { parse, parseOrNull } from "./schemas/parse.ts";
+import type { StageOutputs, TaskState } from "./schemas/state.ts";
+import type { Definition, NormalRoute, ParsedFrontmatter } from "./types/definition.ts";
+import type { GhFn, Log, UploadOptions } from "./types/io.ts";
+import type { ClaudeRun, CreateStepIssues, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
 
 export { isMention, readState, writeState };
 
@@ -37,62 +67,71 @@ const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MAX_STAGES_PER_RUN = 8;
 const DRY = process.env.FACTORY_DRY_RUN === "1";
 
-// ---------- pure helpers (covered by run-stage.test.mjs) ----------
+// ---------- pure helpers (covered by run-stage.test.ts) ----------
 
-export function parseFrontmatter(text) {
+export function parseFrontmatter(text: string, source = "frontmatter"): ParsedFrontmatter {
 	const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
 	return m
-		? { meta: parseYaml(m[1]) ?? {}, body: m[2].trim() }
+		? { meta: parse(Frontmatter, parseYaml(m[1] ?? "") ?? {}, source), body: (m[2] ?? "").trim() }
 		: { meta: {}, body: text.trim() };
 }
 
 /** Normalizes a stage's `to` into [{ stage, when }]. */
-export function routes(stage) {
+export function routes(stage: Pick<Stage, "to">): NormalRoute[] {
 	if (typeof stage.to === "string") return [{ stage: stage.to, when: "" }];
 	return stage.to ?? [{ stage: "end", when: "" }];
 }
 
-/** Pulls the last ```json block from a worker's final reply. */
 /** Linear upload URLs (attached images and files) in some text, deduplicated. */
-export function linearUploads(text) {
+export function linearUploads(text: string): string[] {
 	return [...new Set(text.match(/https:\/\/uploads\.linear\.app\/[^\s)"'<>\]]+/g))];
 }
 
 // The result block ends the reply, and its message can hold its own code fences,
 // so it runs to the last ``` and starts at whichever ```json opener parses.
-export function extractResult(text) {
+// A block that parses but doesn't match the result schema gives null, and the
+// log says which field was wrong.
+export function extractResult(text: string, log: Log = console.log): ResultBlock | null {
 	const end = text.lastIndexOf("```");
 	const openers = [...text.matchAll(/```json\s*\n/g)].reverse();
 	for (const m of openers) {
 		const start = m.index + m[0].length;
 		if (start > end) continue;
+		let data: unknown;
 		try {
-			return JSON.parse(text.slice(start, end));
-		} catch {}
+			data = JSON.parse(text.slice(start, end));
+		} catch {
+			continue;
+		}
+		return parseOrNull(ResultBlock, data, "worker result block", log);
 	}
 	return null;
 }
 
 /** Validates the worker's chosen route; anything off-blueprint waits on a human. */
-export function chooseNext(stage, result) {
+export function chooseNext(stage: Pick<Stage, "to">, result: { next?: string } | null): string {
 	const allowed = routes(stage).map((r) => r.stage);
-	if (result?.next === "wait" || allowed.includes(result?.next)) {
-		return result.next;
+	const next = result?.next;
+	if (next !== undefined && (next === "wait" || allowed.includes(next))) {
+		return next;
 	}
-	return allowed.length === 1 && !result?.next ? allowed[0] : "wait";
+	return allowed.length === 1 && !next ? (allowed[0] ?? "wait") : "wait";
 }
 
-export function matchesFilter(filter = {}, value = {}) {
+export function matchesFilter(
+	filter: Record<string, string | string[]> = {},
+	value: Record<string, unknown> = {},
+): boolean {
 	return Object.entries(filter).every(([k, allowed]) =>
-		[].concat(allowed).includes(value[k]),
+		(Array.isArray(allowed) ? allowed : [allowed]).some((a) => a === value[k]),
 	);
 }
 
 // ---------- GitHub I/O ----------
 
-const repo = process.env.GITHUB_REPOSITORY;
+const repo = process.env.GITHUB_REPOSITORY ?? "";
 
-function gh(args, input) {
+function gh(args: string[], input?: string): string {
 	if (DRY) {
 		console.log(`[dry] gh ${args.join(" ")}${input ? `\n${input}` : ""}`);
 		return args[0] === "api" && args.includes("--paginate") ? "[]" : "{}";
@@ -102,22 +141,26 @@ function gh(args, input) {
 	return r.stdout;
 }
 
-const ghJson = (args, body) =>
+const ghJson = (args: string[], body?: string): unknown =>
 	JSON.parse(gh([...args, ...(body ? ["--input", "-"] : [])], body) || "{}");
 
-function loadState(issue) {
-	const comments = JSON.parse(
-		gh([
-			"api",
-			"--paginate",
-			"--slurp",
-			`repos/${repo}/issues/${issue}/comments`,
-		]),
-	).flat();
-	return readState(comments);
+function loadState(issue: number): SavedState | null {
+	const pages = parse(
+		IssueCommentPages,
+		JSON.parse(
+			gh([
+				"api",
+				"--paginate",
+				"--slurp",
+				`repos/${repo}/issues/${issue}/comments`,
+			]),
+		),
+		`GitHub comments on #${issue}`,
+	);
+	return readState(pages.flat());
 }
 
-function saveState(issue, saved, state) {
+function saveState(issue: number, saved: SavedState | null, state: TaskState): SavedState {
 	const body = JSON.stringify({ body: writeState(state) });
 	if (saved?.commentId) {
 		ghJson(
@@ -131,14 +174,15 @@ function saveState(issue, saved, state) {
 		);
 		return saved;
 	}
-	const c = ghJson(
-		["api", "-X", "POST", `repos/${repo}/issues/${issue}/comments`],
-		body,
+	const c = parse(
+		CreatedComment,
+		ghJson(["api", "-X", "POST", `repos/${repo}/issues/${issue}/comments`], body),
+		"GitHub created comment",
 	);
 	return { commentId: c.id, state };
 }
 
-const comment = (issue, text) =>
+const comment = (issue: number, text: string) =>
 	gh(
 		["issue", "comment", String(issue), "--repo", repo, "--body-file", "-"],
 		text,
@@ -147,7 +191,7 @@ const comment = (issue, text) =>
 // ---------- factory definition ----------
 
 /** Finds a definition file: the repository's wins, then Feanor's default. */
-export function makeResolver(repo, defaults) {
+export function makeResolver(repo: string, defaults: string): (path: string) => string {
 	return (path) => {
 		const mine = join(repo, path);
 		return existsSync(mine) ? mine : join(defaults, path);
@@ -155,25 +199,35 @@ export function makeResolver(repo, defaults) {
 }
 
 /** Repository `factory.yaml` over the default, per top-level key; the repository's key wins whole. */
-export function mergeFactory(defaults, mine) {
+export function mergeFactory<T extends object>(defaults: T, mine: T): T {
 	return { ...defaults, ...mine };
 }
 
-export function loadFactory(repo = repoDir, defaults = defaultsDir) {
+export function loadFactory(repo: string = repoDir, defaults: string = defaultsDir): Definition {
 	const resolve = makeResolver(repo, defaults);
 	if (!existsSync(join(repo, "factory.yaml")))
 		throw new Error(
 			`No factory.yaml in ${repo}: every repository needs one (name, repositories).`,
 		);
-	const factory = mergeFactory(
-		parseYaml(readFileSync(join(defaults, "factory.yaml"), "utf8")) ?? {},
-		parseYaml(readFileSync(join(repo, "factory.yaml"), "utf8")) ?? {},
-	);
-	const read = (p) => parseFrontmatter(readFileSync(resolve(p), "utf8"));
-	const automation = (name) => read(`automations/${name}/automation.md`);
-	const worker = (name) => read(`workers/${name}/worker.md`);
-	const prompt = (stage) =>
-		stage.prompt?.file
+	const yamlFile = (dir: string) => {
+		const path = join(dir, "factory.yaml");
+		return parse(FactoryFile, parseYaml(readFileSync(path, "utf8")) ?? {}, path);
+	};
+	const factory = mergeFactory(yamlFile(defaults), yamlFile(repo));
+	const read = (p: string) => {
+		const path = resolve(p);
+		return parseFrontmatter(readFileSync(path, "utf8"), `${path} frontmatter`);
+	};
+	const automation = (name: string) => {
+		const { meta, body } = read(`automations/${name}/automation.md`);
+		return { meta: parse(AutomationMeta, meta, `automations/${name}/automation.md frontmatter`), body };
+	};
+	const worker = (name: string) => {
+		const { meta, body } = read(`workers/${name}/worker.md`);
+		return { meta: parse(WorkerMeta, meta, `workers/${name}/worker.md frontmatter`), body };
+	};
+	const prompt = (stage: Stage) =>
+		typeof stage.prompt === "object"
 			? readFileSync(resolve(stage.prompt.file), "utf8")
 			: (stage.prompt ?? "");
 	return { factory, automation, worker, prompt };
@@ -182,7 +236,7 @@ export function loadFactory(repo = repoDir, defaults = defaultsDir) {
 // ---------- event → task ----------
 
 /** An automation runs unless its frontmatter says `enabled: false`. */
-export function isEnabled(meta) {
+export function isEnabled(meta: { enabled?: unknown } | undefined): boolean {
 	return meta?.enabled !== false;
 }
 
@@ -194,7 +248,7 @@ export const CONSOLE_EVENTS = [
 	"console-stop",
 ];
 
-export function consoleTask(action, payload = {}) {
+export function consoleTask(action: string, payload: ConsolePayload = {}): Task | null {
 	const issue = Number(payload.issue);
 	const actor = String(payload.actor ?? "").trim();
 	if (!issue || !actor) return null;
@@ -213,13 +267,21 @@ const REVIEW_LIMIT = 60000;
  * A pull request review as one untrusted-data string: summary, then each line
  * comment with its file, line and diff hunk. `ghFn` is injectable for tests.
  */
-export function reviewInput({ pr, review, reviewer, state, repo: slug = repo }, ghFn = gh) {
-	const page = (path) => JSON.parse(ghFn(["api", "--paginate", "--slurp", path]) || "[]").flat();
+export function reviewInput(
+	{ pr, review, reviewer, state, repo: slug = repo }: ReviewInputArgs,
+	ghFn: GhFn = gh,
+): string {
 	const base = `repos/${slug}/pulls/${pr}`;
-	const pull = JSON.parse(ghFn(["api", `${base}`]) || "{}");
-	const r = JSON.parse(ghFn(["api", `${base}/reviews/${review}`]) || "{}");
+	const json = (args: string[], empty: string): unknown => JSON.parse(ghFn(args) || empty);
+	const pull = parse(PullRequest, json(["api", `${base}`], "{}"), `GitHub pull request ${slug}#${pr}`);
+	const r = parse(Review, json(["api", `${base}/reviews/${review}`], "{}"), `GitHub review ${review} on ${slug}#${pr}`);
 	const url = pull.html_url ?? `https://github.com/${slug}/pull/${pr}`;
-	const lines = page(`${base}/reviews/${review}/comments?per_page=100`).map((c) =>
+	const comments = parse(
+		ReviewCommentPages,
+		json(["api", "--paginate", "--slurp", `${base}/reviews/${review}/comments?per_page=100`], "[]"),
+		`GitHub review comments of review ${review}`,
+	).flat();
+	const lines = comments.map((c) =>
 		[`- ${c.path}:${c.line ?? c.original_line ?? "?"} (@${c.user?.login ?? reviewer})`, "  ```diff", c.diff_hunk ?? "", "  ```", `  ${c.body ?? ""}`].join("\n"));
 	const out = [
 		`@${reviewer} (review on ${url}, ${state})`,
@@ -230,13 +292,19 @@ export function reviewInput({ pr, review, reviewer, state, repo: slug = repo }, 
 	return out.length > REVIEW_LIMIT ? `${out.slice(0, REVIEW_LIMIT)}\n[truncated]` : out;
 }
 
-export function resolveTask(event, name, def, ghFn = gh) {
+export function resolveTask(
+	event: GitHubEvent,
+	name: string | undefined,
+	def: Pick<Definition, "automation">,
+	ghFn: GhFn = gh,
+): Task | null {
 	if (name === "issues" && event.action === "labeled") {
 		const { meta, body } = def.automation("github-issues");
 		if (!isEnabled(meta)) return null;
-		const filter = meta.triggers[0].filter;
-		if (!filter.labels.includes(event.label?.name)) return null;
-		const i = event.issue;
+		const { filter } = parse(IssuesTrigger, meta.triggers?.[0], "automations/github-issues trigger");
+		const e = parse(IssuesLabeledEvent, event, "GitHub issues event");
+		if (!filter.labels.includes(e.label?.name ?? "")) return null;
+		const i = e.issue;
 		return {
 			issue: i.number,
 			request: `${body}\n\nauthor: @${i.user.login}\nURL: ${i.html_url}\ntitle: ${i.title}\nbody:\n${i.body ?? ""}`,
@@ -244,10 +312,11 @@ export function resolveTask(event, name, def, ghFn = gh) {
 	}
 
 	if (name === "issue_comment" && event.action === "created") {
-		const c = event.comment;
+		const e = parse(IssueCommentEvent, event, "GitHub issue_comment event");
+		const c = e.comment;
 		if (c.user.type === "Bot" || !TRUSTED.has(c.author_association))
 			return null;
-		const i = event.issue;
+		const i = e.issue;
 		return {
 			issue: i.number,
 			reply: `@${c.user.login}: ${c.body}`,
@@ -258,7 +327,11 @@ export function resolveTask(event, name, def, ghFn = gh) {
 
 	if (name === "repository_dispatch" && event.action === "linear-agent") {
 		// An agent session from the relay's /linear-agent route (hosted mode).
-		const { issue, session, author, reply, linear: l } = event.client_payload;
+		const { issue, session, author, reply, linear: l } = parse(
+			LinearAgentPayload,
+			event.client_payload,
+			"repository_dispatch linear-agent payload",
+		);
 		const request = `Requested by ${author} in a Linear agent session:\n\n${reply || l.description}`;
 		return {
 			issue,
@@ -275,10 +348,10 @@ export function resolveTask(event, name, def, ghFn = gh) {
 
 	if (name === "repository_dispatch" && event.action === "github-review") {
 		// A review on a factory pull request, from the relay's /github route.
-		const p = event.client_payload ?? {};
+		const p = parse(GitHubReviewPayload, event.client_payload ?? {}, "repository_dispatch github-review payload");
 		const issue = Number(p.issue);
 		if (!issue || !p.pr || !p.review || !p.reviewer) return null;
-		const reply = reviewInput(p, ghFn);
+		const reply = reviewInput({ pr: p.pr, review: p.review, reviewer: p.reviewer, state: p.state, repo: p.repo }, ghFn);
 		return {
 			issue,
 			review: true,
@@ -289,15 +362,18 @@ export function resolveTask(event, name, def, ghFn = gh) {
 		};
 	}
 
-	if (name === "repository_dispatch" && CONSOLE_EVENTS.includes(event.action))
-		return consoleTask(event.action, event.client_payload);
+	if (name === "repository_dispatch" && event.action && CONSOLE_EVENTS.includes(event.action))
+		return consoleTask(
+			event.action,
+			parse(ConsolePayload, event.client_payload ?? {}, `repository_dispatch ${event.action} payload`),
+		);
 
 	if (name === "repository_dispatch") {
 		const { meta, body } = def.automation("error-monitor");
 		if (!isEnabled(meta)) return null;
-		const { filter } = meta.triggers[0];
-		const alert = event.client_payload ?? {};
-		if (!filter.webhook_ids.includes(event.action)) return null;
+		const { filter } = parse(ErrorMonitorTrigger, meta.triggers?.[0], "automations/error-monitor trigger");
+		if (!filter.webhook_ids.includes(event.action ?? "")) return null;
+		const alert = parse(ErrorMonitorAlert, event.client_payload ?? {}, `repository_dispatch ${event.action} payload`);
 		if (!matchesFilter(filter.payload, alert)) return null;
 		const url = gh(
 			[
@@ -325,13 +401,16 @@ export function resolveTask(event, name, def, ghFn = gh) {
 // Linear uploads need credentials, so workers can't open them from a link.
 // Download them once per run and tell workers where they are. With a relay the
 // bytes come through it (it holds the app token). Without a relay there is nothing to fetch with.
-export async function fetchLinearUploads(state, { env = process.env, fetchFn = fetch, dry = DRY } = {}) {
+export async function fetchLinearUploads(
+	state: Pick<TaskState, "linear" | "request" | "thread">,
+	{ env = process.env, fetchFn = fetch, dry = DRY }: UploadOptions = {},
+): Promise<Upload[]> {
 	const via = relayUrl(env);
 	if (!state.linear || !via || dry) return [];
 	const urls = linearUploads(JSON.stringify([state.request, state.thread]));
 	const dir = join(env.RUNNER_TEMP ?? tmpdir(), "linear-uploads");
-	const files = [];
-	const download = async (url) => {
+	const files: Upload[] = [];
+	const download = async (url: string) => {
 		const token = await oidcToken(via, env, fetchFn);
 		const r = await fetchFn(`${via}/runner/attachment?url=${encodeURIComponent(url)}`, {
 			headers: { Authorization: `Bearer ${token}` },
@@ -343,19 +422,19 @@ export async function fetchLinearUploads(state, { env = process.env, fetchFn = f
 		try {
 			const r = await download(url);
 			const type = r.headers.get("content-type") ?? "";
-			const ext = type.split(";")[0].split("/")[1]?.replace("jpeg", "jpg");
+			const ext = type.split(";")[0]?.split("/")[1]?.replace("jpeg", "jpg");
 			const path = join(dir, `upload-${i + 1}${ext ? `.${ext}` : ""}`);
 			mkdirSync(dir, { recursive: true });
 			writeFileSync(path, Buffer.from(await r.arrayBuffer()));
 			files.push({ url, path });
 		} catch (e) {
-			console.log(`::warning::Linear upload ${url} failed: ${e.message}`);
+			console.log(`::warning::Linear upload ${url} failed: ${errorText(e)}`);
 		}
 	}
 	return files;
 }
 
-function buildPrompt(def, stageName, stage, state, uploads = []) {
+function buildPrompt(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[] = []): string {
 	const routeLines = routes(stage)
 		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}`)
 		.join("\n");
@@ -398,7 +477,7 @@ ${(stage.outputs ?? "report: what you did, and links.").trim()}
 ${routeLines}`;
 }
 
-function runClaude(prompt, workerName, def, stageName) {
+function runClaude(prompt: string, workerName: string, def: Definition, stageName: string): ClaudeRun {
 	const { meta, body } = def.worker(workerName);
 	const model = meta.model ?? def.factory.agentDefaults?.model ?? "sonnet";
 	const bin = process.env.FACTORY_CLAUDE_BIN ?? "claude";
@@ -428,40 +507,47 @@ function runClaude(prompt, workerName, def, stageName) {
 		mkdirSync(join(dir, "transcripts"), { recursive: true });
 		appendFileSync(join(dir, "transcripts", `${stageName}.jsonl`), out);
 	}
-	const final = out
+	const last = out
 		.split("\n")
 		.filter(Boolean)
-		.map((l) => {
+		.map((l): unknown => {
 			try {
 				return JSON.parse(l);
 			} catch {
 				return null;
 			}
 		})
-		.findLast((e) => e?.type === "result");
+		.findLast((e) => StreamLine.safeParse(e).data?.type === "result");
+	const final = last === undefined ? undefined : parse(ResultLine, last, "claude stream-json result line");
 	return {
 		text: final?.result ?? "",
 		cost: final?.total_cost_usd ?? 0,
-		failed: r.status !== 0 || !final || final.is_error,
+		failed: r.status !== 0 || !final || Boolean(final.is_error),
 	};
 }
 
 // A stage marked `creates: linear-sub-issues` turns its `steps` output into
 // sub-issues of the task's Linear issue, once per task: a rerun keeps the
 // ones it made. A GitHub-only task gets none, and its handoff lists the steps.
-export async function createSubIssues(state, outputs, earlier, create = createStepIssues) {
+export async function createSubIssues(
+	state: Pick<TaskState, "linear">,
+	outputs: StageOutputs | undefined,
+	earlier: unknown,
+	create: CreateStepIssues = createStepIssues,
+): Promise<unknown[] | { error: string } | undefined> {
 	if (Array.isArray(earlier) && earlier.length) return earlier;
-	const steps = (Array.isArray(outputs?.steps) ? outputs.steps : []).filter(
-		(s) => typeof s?.title === "string" && s.title.trim(),
-	);
+	const steps = (Array.isArray(outputs?.steps) ? outputs.steps : []).filter(isStep);
 	if (steps.length < 2 || !state.linear || DRY) return undefined;
 	try {
-		return await create(state.linear, steps, outputs.spec);
+		return await create(state.linear, steps, outputs?.spec);
 	} catch (e) {
-		console.log(`::warning::Creating Linear sub-issues failed: ${e.message}`);
-		return { error: e.message };
+		console.log(`::warning::Creating Linear sub-issues failed: ${errorText(e)}`);
+		return { error: errorText(e) };
 	}
 }
+
+const isStep = (s: unknown): s is StepInput =>
+	typeof s === "object" && s !== null && "title" in s && typeof s.title === "string" && Boolean(s.title.trim());
 
 // ---------- main ----------
 
@@ -471,17 +557,20 @@ export async function createSubIssues(state, outputs, earlier, create = createSt
  * review, a console action) keeps the task's session, so its messages stay in
  * that session instead of becoming plain comments on the issue.
  */
-export const agentSessionFor = (task, saved) => task.agentSession ?? saved?.state?.agentSession ?? null;
+export const agentSessionFor = (
+	task: Partial<Task>,
+	saved: { state: Pick<TaskState, "agentSession"> } | null | undefined,
+): string | null => task.agentSession ?? saved?.state?.agentSession ?? null;
 
-export async function main() {
-	const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? ""): Promise<void> {
+	const event = parse(GitHubEvent, JSON.parse(readFileSync(eventPath, "utf8")), `GitHub ${process.env.GITHUB_EVENT_NAME} event`);
 	await ensureAppToken();
 	const def = loadFactory();
 	const task = resolveTask(event, process.env.GITHUB_EVENT_NAME, def);
 	if (!task) return console.log("Event does not match a factory automation.");
 
 	let saved = loadState(task.issue);
-	let state;
+	let state: TaskState;
 	if (task.stop) {
 		if (!saved || saved.state.done) return console.log("Nothing to stop.");
 		saved.state.stopped = true;
@@ -500,7 +589,7 @@ export async function main() {
 			return console.log("Comment is not for the factory.");
 		}
 		state = saved.state;
-		state.thread.push({ from: "requester", text: task.reply });
+		(state.thread ??= []).push({ from: "requester", text: task.reply });
 		// Retry re-runs the failed stage; a reply resumes the waiting one.
 		state.next = (task.retry && state.failed?.stage) || (state.waiting ?? state.next);
 		state.waiting = null;
@@ -518,7 +607,7 @@ export async function main() {
 			...(saved && {
 				earlier: { request: saved.state.request, outputs: saved.state.outputs },
 			}),
-			next: def.factory.blueprint.start.to,
+			next: parse(RunnableBlueprint, def.factory.blueprint, "factory.yaml blueprint").start.to,
 			waiting: null,
 			outputs: {},
 			thread: [],
@@ -533,7 +622,11 @@ export async function main() {
 	// An agent session gets activities instead of comments.
 	state.agentSession = agentSessionFor(task, saved);
 
-	const { blueprint } = def.factory;
+	const blueprint = parse(RunnableBlueprint, def.factory.blueprint, "factory.yaml blueprint");
+	const thread = (state.thread ??= []);
+	const runs = (state.runs ??= []);
+	const outputs = (state.outputs ??= {});
+	state.cost_usd ??= 0;
 	const uploads = await fetchLinearUploads(state);
 	// Linear output goes through the control plane; with FEANOR_RELAY_URL unset the runner doesn't post.
 	const viaRelay = Boolean(relayUrl()) && !DRY;
@@ -541,7 +634,7 @@ export async function main() {
 		console.log(
 			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Set the FEANOR_RELAY_URL repository variable to the relay's URL.",
 		);
-	const warnRelay = (e) => console.log(`::warning::Relay report failed: ${e.message}`);
+	const warnRelay = (e: unknown) => console.log(`::warning::Relay report failed: ${errorText(e)}`);
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
 		// A stop from the console lands in state while this job runs.
 		if (i > 0 && loadState(task.issue)?.state.stopped) {
@@ -549,13 +642,14 @@ export async function main() {
 			saved = saveState(task.issue, saved, state);
 			break;
 		}
-		const name = state.next;
+		const name = state.next ?? "";
 		const stage = blueprint.stages[name];
-		state.runs.push({ url: runUrl, stage: name });
+		runs.push({ url: runUrl, stage: name });
 		if (!stage) throw new Error(`Blueprint has no stage "${name}"`);
 		if (viaRelay && state.agentSession)
 			await report("state", { issue: task.issue, stage: name, status: "running" }).catch(warnRelay);
 		const worker = stage.worker ?? blueprint.worker;
+		if (!worker) throw new Error(`Stage "${name}" has no worker, and the blueprint names none`);
 		await ensureAppToken();
 		const run = runClaude(
 			buildPrompt(def, name, stage, state, uploads),
@@ -563,7 +657,7 @@ export async function main() {
 			def,
 			name,
 		);
-		state.cost_usd += run.cost;
+		state.cost_usd = (state.cost_usd ?? 0) + run.cost;
 		const result = extractResult(run.text);
 		const next = run.failed ? "wait" : chooseNext(stage, result);
 		const message =
@@ -572,11 +666,12 @@ export async function main() {
 				? `The \`${name}\` stage did not finish cleanly. Reply here to retry it. Run: ${runUrl}`
 				: "");
 
-		const earlier = state.outputs[name]?.sub_issues;
-		state.outputs[name] = result?.outputs ?? {};
+		const earlier = outputs[name]?.sub_issues;
+		const stageOutputs: StageOutputs = result?.outputs ?? {};
+		outputs[name] = stageOutputs;
 		if (stage.creates === "linear-sub-issues" && !run.failed) {
-			const sub = await createSubIssues(state, state.outputs[name], earlier);
-			if (sub) state.outputs[name].sub_issues = sub;
+			const sub = await createSubIssues(state, stageOutputs, earlier);
+			if (sub) stageOutputs.sub_issues = sub;
 		}
 		if (message) {
 			const text = `**Feanor · ${name}**\n\n${message}`;
@@ -585,13 +680,13 @@ export async function main() {
 			const posted = !state.linear || next === "wait" || next === "end";
 			if (!state.linear) comment(task.issue, text);
 			else if (viaRelay) {
-				const act = activityFor({ failed: run.failed, next, message, outputs: state.outputs[name] });
+				const act = activityFor({ failed: run.failed, next, message, outputs: stageOutputs });
 				await (state.agentSession
 					? report("activity", { issue: task.issue, ...act })
 					: report("message", { issue: task.issue, text, thread: state.linearThread })
 				).catch(warnRelay);
 			}
-			state.thread.push({
+			thread.push({
 				from: `factory/${name}`,
 				text: message,
 				...(posted ? {} : { unposted: true }),
@@ -606,13 +701,13 @@ export async function main() {
 		if (state.waiting) break;
 	}
 	console.log(
-		`Task #${task.issue}: ${state.done ? "done" : `waiting at ${state.waiting ?? state.next}`}, $${state.cost_usd.toFixed(2)} so far.`,
+		`Task #${task.issue}: ${state.done ? "done" : `waiting at ${state.waiting ?? state.next}`}, $${(state.cost_usd ?? 0).toFixed(2)} so far.`,
 	);
 }
 
-if (
-	process.argv[1] === fileURLToPath(import.meta.url) &&
-	existsSync(process.env.GITHUB_EVENT_PATH ?? "")
-) {
-	await main();
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+const eventPath = process.env.GITHUB_EVENT_PATH ?? "";
+if (process.argv[1] === fileURLToPath(import.meta.url) && existsSync(eventPath)) {
+	await main(eventPath);
 }

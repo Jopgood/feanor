@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isMention } from "./mention.mjs";
+import { isMention } from "./mention.ts";
 
 test("plain @feanor and @factory match, case-insensitively", () => {
 	assert.ok(isMention("hi @feanor please"));
