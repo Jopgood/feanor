@@ -13,7 +13,7 @@ A web console for watching and steering the factory: tasks, their threads and ga
 
 The relay Worker serves the console's build (`console/dist`) as [Worker static assets](https://developers.cloudflare.com/workers/static-assets/), from the same origin as `/api`, so there is no CORS and no second deployment. `run_worker_first` is on: the Worker sees every request, answers its own routes (`/api`, `/console/auth`, `/setup`, `/install`, `/signin`, `/runner`, the webhooks) and hands the rest to the build, with the single-page-app fallback, only when the request has a console session. Without one, a page redirects to `/console/auth/start` and back after sign-in; a 401 from `/api` does the same from inside the page, keeping the address. "Sign out" in the sidebar footer goes to `/console/auth/signout`, which clears the cookie and shows a signed-out page. It doesn't return to the console, since GitHub would sign you straight back in.
 
-Deploy, build first, as `wrangler` uploads whatever is in `console/dist`:
+Deploy, build first, as `wrangler` uploads whatever is in `console/dist`. The build also typechecks the fixtures server, which reads the runner's and the relay's source, so install both first:
 
 ```bash
 pnpm install --dir .factory/runner --no-lockfile
@@ -61,9 +61,11 @@ Actions are attributed to the signed-in GitHub login. `pnpm fixtures` signs a fa
 pnpm install --dir .factory/runner --no-lockfile   # the API code's dependencies (zod, yaml), no relay setup
 pnpm install --dir .factory/relay --frozen-lockfile
 cd console
-pnpm fixtures                 # the real API code over a fake GitHub and two linked repositories, port 8787; no relay needed
+pnpm fixtures                 # node fixtures/server.ts: the real API code over a fake GitHub and two linked repositories, port 8787; no relay running
 pnpm dev
 ```
+
+`fixtures/server.ts` is strict TypeScript, run by Node directly and typechecked by `pnpm build` with `tsconfig.fixtures.json` (`pnpm typecheck:fixtures` on its own; it runs `wrangler types` in the relay first). Its types are in `fixtures/types/`.
 
 The two repositories are `Jopgood/feanor` (this repository's own `.factory/`) and `Jopgood/marky` (`fixtures/marky/.factory/`, a shorter blueprint with other automations). The fake user exists only in this script, which is never deployed. `FIXTURES_EMPTY=1` seeds no tasks, `FIXTURES_NO_REPOS=1` links no repositories (the empty list), and `FIXTURES_BROKEN=1` makes `Jopgood/marky` fail to load (the retry note in the all view).
 
@@ -71,7 +73,7 @@ Replying, approving, retrying and stopping all work against the fixtures, which 
 
 ## Other
 
-- `pnpm build` typechecks and builds; `pnpm test` runs the formatting, session and router tests.
+- `pnpm build` typechecks the console and the fixtures server, then builds; `pnpm test` runs the formatting, session and router tests.
 - Not yet: toggling automations, creating tasks, websockets, mobile layouts.
 - "New task" and the "..." menu from the mock are shown but disabled.
 

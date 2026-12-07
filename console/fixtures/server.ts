@@ -13,15 +13,19 @@ import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.ts";
 import { consoleCookie } from "../../.factory/relay/src/console-auth.ts";
 import { writeState } from "../../.factory/runner/state.ts";
+import type { TaskState } from "../../.factory/runner/schemas/state.ts";
+import type { Env } from "../../.factory/relay/src/types/env.ts";
+import type { AuthFn } from "../../.factory/relay/src/types/config.ts";
+import type { Dispatch, FixtureIssue, FixturePull, FixtureRepo, FixtureRun, GitHubBody } from "./types/fixtures.ts";
 
 const FEANOR = "Jopgood/feanor";
 const MARKY = "Jopgood/marky";
-const FACTORY = { [FEANOR]: join(fileURLToPath(import.meta.url), "../../../.factory"), [MARKY]: join(fileURLToPath(import.meta.url), "../marky/.factory") };
-const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
-const run = (n, repo = FEANOR) => `https://github.com/${repo}/actions/runs/${n}`;
+const FACTORY: Record<string, string> = { [FEANOR]: join(fileURLToPath(import.meta.url), "../../../.factory"), [MARKY]: join(fileURLToPath(import.meta.url), "../marky/.factory") };
+const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
+const run = (n: number, repo: string = FEANOR): string => `https://github.com/${repo}/actions/runs/${n}`;
 
-const state = (o) => ({ outputs: {}, runs: [], thread: [], cost_usd: 1.2, waiting: null, ...o });
-const feanorIssues = process.env.FIXTURES_EMPTY ? [] : [
+const state = (o: TaskState): TaskState => ({ outputs: {}, runs: [], thread: [], cost_usd: 1.2, waiting: null, ...o });
+const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 9,
 		title: "1px border gap where the tab bar meets the sidebar",
@@ -74,7 +78,7 @@ const feanorIssues = process.env.FIXTURES_EMPTY ? [] : [
 	},
 ];
 
-const feanorRuns = process.env.FIXTURES_EMPTY ? [] : [
+const feanorRuns: FixtureRun[] = process.env.FIXTURES_EMPTY ? [] : [
 	{ id: 802, name: "factory #8 linear-comment", status: "in_progress", min: 9 },
 	{ id: 902, name: "factory #9 linear-comment", status: "completed", conclusion: "success", min: 14, secs: 148 },
 	{ id: 901, name: "factory #9 linear-issue", status: "completed", conclusion: "success", min: 22, secs: 61 },
@@ -84,7 +88,7 @@ const feanorRuns = process.env.FIXTURES_EMPTY ? [] : [
 ];
 
 // The second repository: its own blueprint (fixtures/marky/.factory), tasks and runs.
-const markyIssues = process.env.FIXTURES_EMPTY ? [] : [
+const markyIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 3, title: "Tables lose their alignment row on export", min: 12,
 		state: state({
@@ -111,35 +115,42 @@ const markyIssues = process.env.FIXTURES_EMPTY ? [] : [
 		}),
 	},
 ];
-const markyRuns = process.env.FIXTURES_EMPTY ? [] : [
+const markyRuns: FixtureRun[] = process.env.FIXTURES_EMPTY ? [] : [
 	{ id: 402, name: "factory #4 github-issues", status: "in_progress", min: 3 },
 	{ id: 301, name: "factory #3 linear-issue", status: "completed", conclusion: "success", min: 13, secs: 95 },
 	{ id: 501, name: "factory #5 linear-comment", status: "completed", conclusion: "success", min: 4010, secs: 610 },
 ];
 
-const DATA = { [FEANOR]: { issues: feanorIssues, runs: feanorRuns }, [MARKY]: { issues: markyIssues, runs: markyRuns } };
+const DATA: Record<string, FixtureRepo> = { [FEANOR]: { issues: feanorIssues, runs: feanorRuns }, [MARKY]: { issues: markyIssues, runs: markyRuns } };
 
-const asRun = (r, repo) => ({
+const asRun = (r: FixtureRun, repo: string) => ({
 	id: r.id, name: r.name, status: r.status, conclusion: r.conclusion ?? null, event: "repository_dispatch",
 	html_url: run(r.id, repo), created_at: ago(r.min), run_started_at: ago(r.min),
 	updated_at: new Date(Date.now() - r.min * 60_000 + (r.secs ?? 0) * 1000).toISOString(),
 });
 
-const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, text: async () => (typeof data === "string" ? data : JSON.stringify(data)) });
-const file = (repo, p) => readFileSync(join(FACTORY[repo], p), "utf8");
-const ls = (repo, p) => readdirSync(join(FACTORY[repo], p), { withFileTypes: true }).map((d) => ({ name: d.name, type: d.isDirectory() ? "dir" : "file" }));
+// A string is sent raw (file contents, empty bodies); anything else as JSON.
+const reply = (data: unknown, status = 200): Response =>
+	new Response(data === "" ? null : typeof data === "string" ? data : JSON.stringify(data), { status });
+const root = (repo: string): string => {
+	const dir = FACTORY[repo];
+	if (!dir) throw new Error(`No fixture .factory for ${repo}`);
+	return dir;
+};
+const file = (repo: string, p: string): string => readFileSync(join(root(repo), p), "utf8");
+const ls = (repo: string, p: string) => readdirSync(join(root(repo), p), { withFileTypes: true }).map((d) => ({ name: d.name, type: d.isDirectory() ? "dir" : "file" }));
 
 
 // Pull requests for the panel: #5 a draft with a held check, #12 ready with review
 // threads, #13 merged. Tasks with no pull request (7, 8) show no panel.
 const PULL = "https://github.com/Jopgood/feanor/pull";
-const at = (min) => ago(min);
-const pulls = {
+const at = (min: number): string => ago(min);
+const pulls: Record<string, FixturePull> = {
 	5: { title: "Spec: border gap between tab bar and sidebar", draft: true, state: "open", changed_files: 1, additions: 64, deletions: 0, sha: "s5" },
 	12: { title: "JOP-10 Opening a comment thread keeps the note", draft: false, state: "open", changed_files: 6, additions: 148, deletions: 31, sha: "s12" },
 	13: { title: "Add Copy folder path to sidebar folder menus", draft: false, state: "closed", merged: true, changed_files: 3, additions: 42, deletions: 4, sha: "s13" },
 };
-const checkRuns = {
+const checkRuns: Record<string, { name: string; status: string; conclusion: string | null }[]> = {
 	s5: [{ name: "relay tests", status: "queued", conclusion: null }],
 	s12: [
 		{ name: "runner tests", status: "completed", conclusion: "success" },
@@ -148,56 +159,58 @@ const checkRuns = {
 	],
 	s13: [{ name: "relay tests", status: "completed", conclusion: "success" }],
 };
-const heldRuns = { s5: [{ name: "CI", conclusion: "action_required", html_url: run(555) }] };
-const reviewThreads = {
+const heldRuns: Record<string, { name: string; conclusion: string; html_url: string }[]> = { s5: [{ name: "CI", conclusion: "action_required", html_url: run(555) }] };
+const reviewThreads: Record<string, unknown[]> = {
 	12: [
 		{ isResolved: false, comments: { nodes: [{ author: { login: "James" }, body: "This swallows the error. Show it in the note instead.", path: "console/src/views/Tasks.tsx", line: 212, url: `${PULL}/12#discussion_r1`, createdAt: at(50), pullRequestReview: { databaseId: 31 } }] } },
 		{ isResolved: false, comments: { nodes: [{ author: { login: "James" }, body: "Can this reuse the existing `Value` component?", path: "console/src/lib/format.ts", line: 40, url: `${PULL}/12#discussion_r2`, createdAt: at(49), pullRequestReview: { databaseId: 31 } }] } },
 		{ isResolved: true, comments: { nodes: [{ author: { login: "James" }, body: "Nit: rename.", path: "README.md", line: 3, url: `${PULL}/12#discussion_r3`, createdAt: at(80), pullRequestReview: { databaseId: 30 } }] } },
 	],
 };
-const reviewsOf = { 12: [{ id: 31, user: { login: "James", type: "User" }, author_association: "OWNER", state: "CHANGES_REQUESTED", body: "Two things to fix.", submitted_at: at(48), html_url: `${PULL}/12#pullrequestreview-31` }] };
+const reviewsOf: Record<string, unknown[]> = { 12: [{ id: 31, user: { login: "James", type: "User" }, author_association: "OWNER", state: "CHANGES_REQUESTED", body: "Two things to fix.", submitted_at: at(48), html_url: `${PULL}/12#pullrequestreview-31` }] };
 
-function pullRequests(path, url) {
-	let m;
-	if ((m = /\/pulls\/(\d+)\/reviews$/.exec(path))) return reply(reviewsOf[m[1]] ?? []);
+function pullRequests(path: string, url: string): Response | null {
+	let m: RegExpExecArray | null;
+	if ((m = /\/pulls\/(\d+)\/reviews$/.exec(path))) return reply(reviewsOf[m[1] ?? ""] ?? []);
 	if ((m = /\/pulls\/(\d+)$/.exec(path))) {
-		const p = pulls[m[1]];
+		const p = pulls[m[1] ?? ""];
 		if (!p) return reply({ message: "Not Found" }, 404);
 		const repo = { full_name: "Jopgood/feanor" };
 		return reply({ ...p, html_url: `${PULL}/${m[1]}`, merged: p.merged ?? false, head: { sha: p.sha, ref: `factory/${m[1]}`, repo }, base: { repo } });
 	}
 	if ((m = /\/commits\/(\w+)\/check-runs$/.exec(path)))
-		return reply({ check_runs: (checkRuns[m[1]] ?? []).map((c, i) => ({ ...c, html_url: `https://github.com/Jopgood/feanor/runs/${i}` })) });
+		return reply({ check_runs: (checkRuns[m[1] ?? ""] ?? []).map((c, i) => ({ ...c, html_url: `https://github.com/Jopgood/feanor/runs/${i}` })) });
 	const sha = new URL(url).searchParams.get("head_sha");
 	if (path.endsWith("/actions/runs") && sha) return reply({ workflow_runs: heldRuns[sha] ?? [] });
 	return null;
 }
 
 // What the runner would do with each console event, in miniature.
-function dispatched(repo, { event_type, client_payload: p }) {
-	const { issues, runs } = DATA[repo];
+function dispatched({ issues, runs }: FixtureRepo, { event_type, client_payload: p }: Dispatch): void {
 	const i = issues.find((x) => x.number === p.issue);
+	if (!i) throw new Error(`No fixture issue #${p.issue}`);
 	const s = i.state;
 	if (event_type === "console-stop") { s.stopped = true; return; }
 	if (event_type === "github-review") p.text = `review ${p.review} on PR #${p.pr} from ${p.reviewer}`;
-	s.thread.push({ from: "requester", text: `${p.actor ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${event_type === "console-approve" ? "approved" : (p.text ?? "retry")}` });
+	(s.thread ??= []).push({ from: "requester", text: `${p.actor ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${event_type === "console-approve" ? "approved" : (p.text ?? "retry")}` });
 	s.waiting = null; s.failed = null; s.stopped = false;
 	i.min = 0;
 	runs.unshift({ id: 9000 + runs.length, name: `factory #${p.issue} ${event_type}`, status: "in_progress", min: 0 });
 }
 
-async function github(url, init = {}) {
-	const path = url.replace("https://api.github.com", "").split("?")[0];
-	const body = init.body ? JSON.parse(init.body) : null;
+async function github(url: string, init: RequestInit = {}): Promise<Response> {
+	const path = url.replace("https://api.github.com", "").split("?")[0] ?? "";
+	// api.ts sends these bodies itself (a dispatch or a GraphQL query), always as a JSON string.
+	const body: GitHubBody | null = typeof init.body === "string" ? (JSON.parse(init.body) as GitHubBody) : null;
 	const v = body?.variables;
-	const repo = path === "/graphql" ? `${v.owner}/${v.name}` : /^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1];
-	if (!DATA[repo]) return reply({ message: "Not Found" }, 404);
+	const repo = path === "/graphql" ? `${v?.owner}/${v?.name}` : /^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1];
+	const data = repo === undefined ? undefined : DATA[repo];
+	if (repo === undefined || !data) return reply({ message: "Not Found" }, 404);
 	if (path === `/repos/${repo}`) return reply({ permissions: { pull: true, push: true } }); // the user's access check
-	const { issues, runs } = DATA[repo];
+	const { issues, runs } = data;
 	if (process.env.FIXTURES_BROKEN && repo === MARKY) return reply({ message: "Server Error" }, 502);
-	if (path === "/graphql" && body.query.includes("reviewThreads"))
-		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: (repo === FEANOR && reviewThreads[v.n]) || [] } } } } });
+	if (path === "/graphql" && body?.query?.includes("reviewThreads"))
+		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: (repo === FEANOR && reviewThreads[String(v?.n)]) || [] } } } } });
 	if (repo === FEANOR) {
 		const pr = pullRequests(path, url);
 		if (pr) return pr;
@@ -205,11 +218,23 @@ async function github(url, init = {}) {
 	if (path === "/graphql")
 		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, updatedAt: ago(i.min), comments: { nodes: [{ databaseId: i.number, body: writeState(i.state) }] } })) } } } });
 	if (path.endsWith("/actions/runs")) return reply({ workflow_runs: runs.map((r) => asRun(r, repo)) });
-	if (path.endsWith("/dispatches")) { dispatched(repo, body); return reply("", 204); }
+	if (path.endsWith("/dispatches")) {
+		// A dispatch body always has event_type and client_payload (api.ts).
+		dispatched(data, body as Dispatch);
+		return reply("", 204);
+	}
 	const cancel = /runs\/(\d+)\/cancel$/.exec(path);
-	if (cancel) { const r = runs.find((x) => x.id === Number(cancel[1])); r.status = "completed"; r.conclusion = "cancelled"; return reply("", 202); }
+	if (cancel) {
+		const r = runs.find((x) => x.id === Number(cancel[1]));
+		if (!r) return reply({ message: "Not Found" }, 404);
+		r.status = "completed"; r.conclusion = "cancelled";
+		return reply("", 202);
+	}
 	const m = /\/contents\/\.factory\/?(.*)$/.exec(path);
-	if (m) return /\.(md|yaml)$/.test(m[1]) ? reply(file(repo, m[1])) : reply(ls(repo, m[1]));
+	if (m) {
+		const rel = m[1] ?? "";
+		return /\.(md|yaml)$/.test(rel) ? reply(file(repo, rel)) : reply(ls(repo, rel));
+	}
 	return reply({ message: "not in fixtures" }, 404);
 }
 
@@ -218,16 +243,20 @@ async function github(url, init = {}) {
 // a console session for FIXTURE_USER and adds it to every request, so the relay's own checks run.
 const KEY = "fixtures";
 const linked = process.env.FIXTURES_NO_REPOS ? [] : [FEANOR, MARKY];
-const DB = { prepare: () => ({ all: async () => ({ results: linked.map((repo) => ({ repo })) }) }) };
-const env = { DB, TOKEN_ENCRYPTION_KEY: KEY };
-const sessionCookie = (await consoleCookie(env, { login: process.env.FIXTURE_USER ?? "james", id: 1, token: "fixture-user" })).split(";")[0];
-const auth = async (_env, repo) => ({ repo, token: "fixture" });
+const linkedDb = { prepare: () => ({ all: async () => ({ results: linked.map((repo) => ({ repo })) }) }) };
+// The /api routes only list linked repositories: prepare().all(), which linkedDb answers.
+const env: Env = { DB: linkedDb as unknown as D1Database, TOKEN_ENCRYPTION_KEY: KEY };
+const sessionCookie = (await consoleCookie(env, { login: process.env.FIXTURE_USER ?? "james", id: 1, token: "fixture-user" })).split(";")[0] ?? "";
+const auth: AuthFn = async (_env, repo) => ({ repo, token: "fixture" });
 const port = Number(process.env.PORT ?? 8787);
 createServer(async (req, res) => {
-	const chunks = [];
-	for await (const c of req) chunks.push(c);
-	const body = chunks.length ? Buffer.concat(chunks) : undefined;
-	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: { ...req.headers, cookie: sessionCookie }, body }), env, github, auth);
+	const chunks: Buffer[] = [];
+	for await (const c of req) chunks.push(c as Buffer); // a request without setEncoding yields Buffers
+	const body = chunks.length ? new Uint8Array(Buffer.concat(chunks)) : undefined;
+	const headers = new Headers();
+	for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
+	headers.set("cookie", sessionCookie);
+	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body }), env, github, auth);
 	res.writeHead(r.status, Object.fromEntries(r.headers));
 	res.end(await r.text());
 }).listen(port, () => console.log(`Fixture API on http://localhost:${port}`));

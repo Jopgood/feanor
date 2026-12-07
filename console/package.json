@@ -6,11 +6,12 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"build": "tsc --noEmit && vite build",
+		"build": "tsc --noEmit && pnpm typecheck:fixtures && vite build",
 		"typecheck": "tsc --noEmit",
 		"test": "node --test src/lib/*.test.ts registry/*.test.ts",
-		"fixtures": "node fixtures/server.mjs",
-		"registry:build": "shadcn build"
+		"fixtures": "node fixtures/server.ts",
+		"registry:build": "shadcn build",
+		"typecheck:fixtures": "pnpm --dir ../.factory/relay types && tsc -p tsconfig.fixtures.json"
 	},
 	"dependencies": {
 		"@fontsource-variable/geist": "^5.3.0",

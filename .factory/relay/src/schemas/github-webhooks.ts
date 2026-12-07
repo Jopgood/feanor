@@ -21,7 +21,7 @@ export type InstallationEvent = z.infer<typeof InstallationEvent>;
 
 const RepoRef = z.looseObject({ repo: z.looseObject({ full_name: z.string().optional() }).nullish() }).nullish();
 
-/** `pull_request_review`, as far as the ignore rule reads it: any action, from anyone. */
+/** `pull_request_review`, as far as the ignore rule reads it (any action, from anyone). */
 export const PullRequestReviewEvent = z.looseObject({
 	action: z.string().optional(),
 	review: z

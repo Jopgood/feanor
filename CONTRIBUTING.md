@@ -13,6 +13,7 @@ Thanks for helping. This page covers how to set up and what a good pull request 
 You need Node 22 and pnpm 10. The checks are the same ones CI runs, listed in [AGENTS.md](AGENTS.md):
 
 ```bash
+! grep -rnE --include='*.ts' --exclude-dir=node_modules --exclude=worker-configuration.d.ts '(:[[:space:]]*any\b|\bas[[:space:]]+any\b|<[[:space:]]*any[[:space:]]*[>,]|,[[:space:]]*any[[:space:]]*>)' .factory console/fixtures   # no explicit any
 pnpm install --dir .factory/runner --no-lockfile
 pnpm --dir .factory/runner typecheck
 node --test .factory/runner/*.test.ts
@@ -20,11 +21,11 @@ pnpm install --dir .factory/relay --frozen-lockfile
 pnpm --dir .factory/relay typecheck
 node --test .factory/relay/src/*.test.ts
 pnpm install --dir console --frozen-lockfile
-pnpm --dir console build
+pnpm --dir console build   # typechecks the console and fixtures/server.ts, then builds
 pnpm --dir console test
 ```
 
-To try the console without any tokens, run `pnpm fixtures` and `pnpm dev` in `console/`. See [console/README.md](console/README.md).
+To try the console without any tokens, install the runner and the relay as above, then run `pnpm fixtures` (`node fixtures/server.ts`) and `pnpm dev` in `console/`. See [console/README.md](console/README.md).
 
 ## Pull requests
 
