@@ -1,14 +1,17 @@
 import { Check } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useLoad } from "@/hooks/use-load";
 import { saveLink, type LinearTeams, type ProjectState } from "@/lib/api";
 import { Loading } from "./Loading";
 import { errorText } from "./status";
 import { StepError } from "./StepError";
+
+/** The Project select's value for "The whole team": Radix select items can't have an empty value, and saving sends no project. */
+const WHOLE_TEAM = "whole-team";
 
 /** Step 2 (behavior 5): connect Linear, then link a team or one of its projects. Moving a link asks first. */
 export function LinkStep({ repo, state, onSaved }: { repo: string; state: ProjectState; onSaved: () => Promise<void> }) {
@@ -19,6 +22,7 @@ export function LinkStep({ repo, state, onSaved }: { repo: string; state: Projec
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [move, setMove] = useState<string | null>(null);
+	const id = useId();
 
 	if (!org)
 		return (
@@ -83,28 +87,43 @@ export function LinkStep({ repo, state, onSaved }: { repo: string; state: Projec
 				<p className="text-sm text-muted-foreground">Pick the Linear team, or one of its projects, whose issues go to {repo}.</p>
 			)}
 			<div className="flex flex-wrap items-end gap-2">
-				<label className="grid gap-1 text-xs text-muted-foreground">
-					Team
-					<NativeSelect size="sm" className="min-w-48" value={team} onChange={(e) => { setTeam(e.target.value); setProject(""); }}>
-						<NativeSelectOption value="">Choose a team</NativeSelectOption>
-						{t.teams.map((x) => (
-							<NativeSelectOption key={x.id} value={x.id}>
-								{x.name} ({x.key})
-							</NativeSelectOption>
-						))}
-					</NativeSelect>
-				</label>
-				<label className="grid gap-1 text-xs text-muted-foreground">
-					Project
-					<NativeSelect size="sm" className="min-w-48" value={project} onChange={(e) => setProject(e.target.value)} disabled={!chosen}>
-						<NativeSelectOption value="">The whole team</NativeSelectOption>
-						{chosen?.projects.map((p) => (
-							<NativeSelectOption key={p.id} value={p.id}>
-								{p.name}
-							</NativeSelectOption>
-						))}
-					</NativeSelect>
-				</label>
+				<div className="grid gap-1 text-xs text-muted-foreground">
+					<label htmlFor={`${id}-team`}>Team</label>
+					<Select
+						value={team}
+						onValueChange={(v) => {
+							setTeam(v);
+							setProject("");
+						}}
+					>
+						<SelectTrigger id={`${id}-team`} size="sm" className="min-w-48">
+							<SelectValue placeholder="Choose a team" />
+						</SelectTrigger>
+						<SelectContent>
+							{t.teams.map((x) => (
+								<SelectItem key={x.id} value={x.id}>
+									{x.name} ({x.key})
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+				<div className="grid gap-1 text-xs text-muted-foreground">
+					<label htmlFor={`${id}-project`}>Project</label>
+					<Select value={project || WHOLE_TEAM} onValueChange={(v) => setProject(v === WHOLE_TEAM ? "" : v)} disabled={!chosen}>
+						<SelectTrigger id={`${id}-project`} size="sm" className="min-w-48">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value={WHOLE_TEAM}>The whole team</SelectItem>
+							{chosen?.projects.map((p) => (
+								<SelectItem key={p.id} value={p.id}>
+									{p.name}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
 				<Button size="sm" disabled={!team || busy} onClick={() => save(false)}>
 					{busy && <Spinner />} {state.links.length ? "Add link" : "Save link"}
 				</Button>

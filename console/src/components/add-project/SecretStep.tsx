@@ -1,9 +1,9 @@
 import { Check, CircleAlert } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { failed, putSecret, secretKey, type PermissionGaps, type SecretState, type Step } from "@/lib/api";
 import { SECRET_NAMES, sealedSecret, type SecretName } from "@/lib/seal";
@@ -64,6 +64,7 @@ function SecretForm({ repo, name, onName, onSaved }: { repo: string; name: Secre
 	const [value, setValue] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const id = useId();
 
 	async function save() {
 		setBusy(true);
@@ -86,14 +87,21 @@ function SecretForm({ repo, name, onName, onSaved }: { repo: string; name: Secre
 				Paste a Claude token. Your browser seals it with the repository's public key, so the Feanor Worker only sees ciphertext.
 			</p>
 			<div className="flex flex-wrap items-end gap-2">
-				<label className="grid gap-1 text-xs text-muted-foreground">
-					Name
-					<NativeSelect size="sm" className="min-w-48" value={name} onChange={(e) => onName(e.target.value as SecretName /* the options are SECRET_NAMES */)}>
-						{SECRET_NAMES.map((n) => (
-							<NativeSelectOption key={n}>{n}</NativeSelectOption>
-						))}
-					</NativeSelect>
-				</label>
+				<div className="grid gap-1 text-xs text-muted-foreground">
+					<label htmlFor={`${id}-name`}>Name</label>
+					<Select value={name} onValueChange={(v) => onName(v as SecretName /* the items are SECRET_NAMES */)}>
+						<SelectTrigger id={`${id}-name`} size="sm" className="min-w-48">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{SECRET_NAMES.map((n) => (
+								<SelectItem key={n} value={n}>
+									{n}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
 				<label className="grid min-w-64 flex-1 gap-1 text-xs text-muted-foreground">
 					Value
 					<Input type="password" autoComplete="off" spellCheck={false} value={value} onChange={(e) => setValue(e.target.value)} placeholder="sk-ant-…" />
