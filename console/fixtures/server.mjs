@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.js";
 import { consoleCookie } from "../../.factory/relay/src/console-auth.js";
-import { writeState } from "../../.factory/runner/state.mjs";
+import { writeState } from "../../.factory/runner/state.ts";
 
 const FEANOR = "Jopgood/feanor";
 const MARKY = "Jopgood/marky";

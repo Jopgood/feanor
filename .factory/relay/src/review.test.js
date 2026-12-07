@@ -3,7 +3,7 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { writeState } from "../../runner/state.mjs";
+import { writeState } from "../../runner/state.ts";
 import relay from "./index.js";
 import { ignoreReview, prCandidates } from "./review.js";
 

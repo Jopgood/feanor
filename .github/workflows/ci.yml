@@ -25,7 +25,8 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --dir .factory/runner --no-lockfile --silent
-      - run: node --test .factory/runner/*.test.mjs
+      - run: pnpm --dir .factory/runner typecheck
+      - run: node --test .factory/runner/*.test.ts
       - run: node --test .factory/relay/src/*.test.js
       - run: pnpm install --dir console --frozen-lockfile
       - run: pnpm --dir console build

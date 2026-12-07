@@ -6,7 +6,8 @@ Run these before pushing. CI (`.github/workflows/ci.yml`) runs the same ones on 
 
 ```bash
 pnpm install --dir .factory/runner --no-lockfile
-node --test .factory/runner/*.test.mjs
+pnpm --dir .factory/runner typecheck
+node --test .factory/runner/*.test.ts
 node --test .factory/relay/src/*.test.js
 pnpm install --dir console --frozen-lockfile
 pnpm --dir console build   # typecheck and build
@@ -14,6 +15,15 @@ pnpm --dir console test
 ```
 
 Pass the test files, not the folders: Node 22 reads a folder path as a file.
+
+## TypeScript
+
+The runner (`.factory/runner/`) and `.factory/migrate.ts` are strict TypeScript. Node 22 runs the `.ts` files directly by stripping types, so there is no build step and no `dist/`. `tsc` only checks them, with the shared settings in `.factory/tsconfig.base.json`. The relay is still JavaScript and imports the runner's `.ts` files.
+
+- **Erasable syntax only:** no `enum`, `namespace` or parameter properties. Relative imports name the `.ts` file. `tsc` enforces both.
+- **No `any`:** outside data is `unknown` until a schema parses it. A cast (`as`) needs a one-line comment saying why it is safe.
+- **Check every boundary with zod:** the event file, `gh api` and relay responses, `claude`'s result line and result block, parsed `factory.yaml` and frontmatter, and the stored task state. Use `parse(schema, data, source)` from `schemas/parse.ts`: it throws a `SchemaError` naming the source and each failing path. Schemas use `z.looseObject`, declare only the fields the code reads, and keep a field optional when the code treats it as optional.
+- **Types live in their own files:** schemas for outside data in `schemas/`, one file per source, each exporting the schema and `export type X = z.infer<typeof X>`. Internal types (definitions, option bags, test fakes) go in `types/`. Logic files import them with `import type`.
 
 ## Console
 

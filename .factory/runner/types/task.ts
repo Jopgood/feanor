@@ -1,0 +1,74 @@
+// What one GitHub Actions event asks the runner to do, and the state it works on.
+import type { TaskState } from "../schemas/state.ts";
+
+export interface Task {
+	issue: number;
+	request?: string;
+	reply?: string;
+	mention?: boolean;
+	stop?: boolean;
+	retry?: boolean;
+	review?: boolean;
+	actor?: string;
+	linear?: string;
+	agentSession?: string;
+	linearThread?: string | null;
+}
+
+/** A task's state and the id of the comment holding it. */
+export interface SavedState {
+	commentId: number | undefined;
+	state: TaskState;
+}
+
+/** The fields of a comment `readState` looks at. */
+export interface StateComment {
+	id?: number;
+	body?: string | null;
+}
+
+export interface ClaudeRun {
+	text: string;
+	cost: number;
+	failed: boolean;
+}
+
+export interface Upload {
+	url: string;
+	path: string;
+}
+
+/** What a stage's result maps to in Linear (activity.ts). */
+export interface StageReport {
+	failed?: boolean;
+	next?: string;
+	message?: string;
+	outputs?: Record<string, unknown>;
+}
+
+export interface Activity {
+	type: "error" | "elicitation" | "response" | "thought";
+	body: string;
+}
+
+export interface MentionConfig {
+	names?: string[];
+	appUserId?: string | undefined;
+}
+
+export interface StepInput {
+	title: string;
+	description?: unknown;
+}
+
+/** `createStepIssues`, injectable for tests. */
+export type CreateStepIssues = (parentId: string, steps: StepInput[], spec: unknown) => Promise<unknown[]>;
+
+/** What `reviewInput` needs from a `github-review` dispatch. */
+export interface ReviewInputArgs {
+	pr: number | string;
+	review: number | string;
+	reviewer: string;
+	state?: string | undefined;
+	repo?: string | undefined;
+}

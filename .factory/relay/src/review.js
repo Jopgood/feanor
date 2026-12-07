@@ -1,7 +1,7 @@
 // A pull request review on a factory pull request resumes that task: this
 // maps the review (from the GitHub App's `pull_request_review` webhook) to a
 // tracking issue and dispatches `github-review`. The runner reads the review.
-import { readState } from "../../runner/state.mjs";
+import { readState } from "../../runner/state.ts";
 import { githubAuth } from "./config.js";
 import { firstDelivery, forgetDelivery } from "./deliveries.js";
 import { sendDispatch } from "./dispatch.js";

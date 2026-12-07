@@ -4,10 +4,10 @@
 // Every request needs a console session (console-auth.js). Repositories live under
 // `/api/repos/:owner/:repo/...`; each request first asks `visibleRepos`, and a repository the
 // user can't see is a 404, for reads and actions alike. `/api/tasks?scope=all` fans out.
-import { parse as parseYaml } from "../../runner/yaml.mjs";
+import { parse as parseYaml } from "../../runner/yaml.ts";
 import { githubAuth } from "./config.js";
 import { readConsoleSession, visibleRepos } from "./console-auth.js";
-import { readState, runEntries } from "../../runner/state.mjs";
+import { readState, runEntries } from "../../runner/state.ts";
 
 const WORKFLOW_NAME = "factory";
 const ACTIVE = new Set(["queued", "in_progress", "waiting", "pending", "requested"]);

@@ -28,7 +28,7 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
 | Piece        | Where                                                                    |
 | ------------ | ------------------------------------------------------------------------ |
 | Trigger      | `.github/workflows/factory.yml`, a reusable workflow; each repository calls it |
-| Runner       | `.factory/runner/run-stage.mjs`                                          |
+| Runner       | `.factory/runner/run-stage.ts`                                           |
 | Definition   | `.factory/`: `factory.yaml`, workers, stages, skills, automations         |
 | Task state   | One hidden comment on the tracking issue                                 |
 | Webhooks     | `.factory/relay/`: a Cloudflare Worker that verifies webhooks and dispatches |
@@ -66,7 +66,7 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
 3. **Create the D1 database and apply the migrations** in `.factory/relay/migrations/`, then bind it as `DB` in `wrangler.jsonc`:
 
 ```sh
-pnpm install --dir .factory/runner --no-lockfile   # the relay bundles the runner's yaml
+pnpm install --dir .factory/runner --no-lockfile   # the relay bundles the runner's yaml and zod
 cd .factory/relay
 npx wrangler d1 create feanor
 npx wrangler d1 migrations apply feanor --remote
@@ -100,7 +100,7 @@ Feanor's machinery lives in this repository, under version tags. A repository th
 A repository set up before the reusable workflow holds a full copy of `.factory/`. Check it out, then from a checkout of Feanor:
 
 ```bash
-node .factory/migrate.mjs <path to the repository> v1
+node .factory/migrate.ts <path to the repository> v1
 ```
 
 The script clones Feanor at the tag (or use `--feanor-dir <checkout>`), deletes the `.factory/` files that are byte-identical to Feanor's, and keeps `factory.yaml`, files you changed and files Feanor doesn't have. It prints a warning for each kept file that differs from a default (it is an override from now on), replaces `.github/workflows/factory.yml` with the short caller, and opens a draft pull request. Use `--no-pr` to only change the working tree. Merge the pull request after the tag exists.

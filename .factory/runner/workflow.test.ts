@@ -3,10 +3,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
+import { parse as parseYaml } from "yaml";
+import { parse } from "./schemas/parse.ts";
+import { Workflow } from "./schemas/workflow.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const load = (f) => parse(readFileSync(join(root, f), "utf8"));
+const load = (f: string): Workflow => parse(Workflow, parseYaml(readFileSync(join(root, f), "utf8")), f);
 
 const callerTemplate = ".factory/templates/factory-caller.yml";
 
@@ -24,16 +26,16 @@ test("both jobs check out Feanor from the workflow's own repository and commit, 
 	for (const [name, job] of Object.entries(wf.jobs)) {
 		const locate = job.steps.find((s) => s.name === "Locate Feanor");
 		assert.ok(locate, `${name} locates Feanor`);
-		assert.match(locate.env.WF_REPO, /job\.workflow_repository/);
-		assert.match(locate.env.WF_REF, /github\.job_workflow_ref/);
-		assert.match(locate.env.WF_SHA, /job\.workflow_sha/);
-		assert.match(locate.env.WF_SHA, /github\.job_workflow_sha/);
-		assert.match(locate.run, /= "\$GITHUB_REPOSITORY"/);
+		assert.match(locate.env?.WF_REPO ?? "", /job\.workflow_repository/);
+		assert.match(locate.env?.WF_REF ?? "", /github\.job_workflow_ref/);
+		assert.match(locate.env?.WF_SHA ?? "", /job\.workflow_sha/);
+		assert.match(locate.env?.WF_SHA ?? "", /github\.job_workflow_sha/);
+		assert.match(locate.run ?? "", /= "\$GITHUB_REPOSITORY"/);
 		const co = job.steps.find((s) => s.uses?.startsWith("actions/checkout") && s.with?.path === ".feanor");
 		assert.ok(co, `${name} has the second checkout`);
-		assert.equal(co.with.repository, "${{ env.FEANOR_REPO }}");
-		assert.equal(co.with.ref, "${{ env.FEANOR_SHA }}");
-		assert.match(co.with["sparse-checkout"], /!\.factory\/relay/);
+		assert.equal(co.with?.repository, "${{ env.FEANOR_REPO }}");
+		assert.equal(co.with?.ref, "${{ env.FEANOR_SHA }}");
+		assert.match(String(co.with?.["sparse-checkout"]), /!\.factory\/relay/);
 		assert.equal(co.if, "env.FEANOR_DIR != '.'");
 		assert.ok(job.steps.indexOf(locate) < job.steps.indexOf(co));
 		assert.ok(job.steps.some((s) => /\.feanor\/.*info\/exclude/.test(s.run ?? "")), `${name} excludes .feanor/`);
@@ -48,23 +50,24 @@ test("factory.yml names no repository, so a fork runs its own code", () => {
 
 test("the runner runs from the checked-out Feanor, not the repository", () => {
 	const src = readFileSync(join(root, ".github/workflows/factory.yml"), "utf8");
-	assert.match(src, /node "\$FEANOR_DIR\/\.factory\/runner\/run-stage\.mjs"/);
+	const runs = src.match(/node "\$FEANOR_DIR\/\.factory\/runner\/run-stage\.ts"/g) ?? [];
+	assert.equal(runs.length, 2, "both jobs run run-stage.ts");
 	assert.doesNotMatch(src, /node \.factory\/runner/);
 });
 
 test("concurrency is per job: one task per issue, console-stop in its own group", () => {
 	const wf = load(".github/workflows/factory.yml");
 	assert.equal(wf.concurrency, undefined);
-	const run = wf.jobs.run.concurrency;
-	assert.match(run.group, /github\.event\.issue\.number/);
-	assert.match(run.group, /github\.event\.client_payload\.issue/);
-	assert.equal(run["cancel-in-progress"], false);
-	const stop = wf.jobs.stop.concurrency;
-	assert.match(stop.group, /github\.run_id/);
-	assert.notEqual(stop.group.split("-$")[0], run.group.split("-$")[0]);
-	assert.equal(stop["cancel-in-progress"], false);
-	assert.match(wf.jobs.run.if, /action != 'console-stop'/);
-	assert.match(wf.jobs.stop.if, /action == 'console-stop'/);
+	const run = wf.jobs.run?.concurrency;
+	assert.match(run?.group ?? "", /github\.event\.issue\.number/);
+	assert.match(run?.group ?? "", /github\.event\.client_payload\.issue/);
+	assert.equal(run?.["cancel-in-progress"], false);
+	const stop = wf.jobs.stop?.concurrency;
+	assert.match(stop?.group ?? "", /github\.run_id/);
+	assert.notEqual(stop?.group.split("-$")[0], run?.group.split("-$")[0]);
+	assert.equal(stop?.["cancel-in-progress"], false);
+	assert.match(wf.jobs.run?.if ?? "", /action != 'console-stop'/);
+	assert.match(wf.jobs.stop?.if ?? "", /action == 'console-stop'/);
 });
 
 test("the factory workflow takes pnpm's version from one package.json, never a pinned one", () => {
@@ -82,6 +85,8 @@ test("the factory workflow installs the runner outside any pnpm workspace", () =
 	const installs = wf.match(/pnpm install --dir "\$FEANOR_DIR[^\n]*/g) ?? [];
 	assert.ok(installs.length > 0);
 	for (const line of installs) assert.match(line, /--ignore-workspace/);
+	// Callers get the runner's dependencies only, not TypeScript.
+	for (const line of installs) assert.match(line, /--prod/);
 });
 
 test("the factory workflow doesn't use a personal token", () => {
@@ -101,22 +106,22 @@ test("the caller template and Feanor's own caller share triggers and permissions
 		});
 		const jobs = Object.values(c.jobs);
 		assert.equal(jobs.length, 1);
-		assert.equal(jobs[0].secrets, "inherit");
+		assert.equal(jobs[0]?.secrets, "inherit");
 	}
-	assert.equal(Object.values(tpl.jobs)[0].uses, "Jopgood/feanor/.github/workflows/factory.yml@v1");
-	assert.equal(Object.values(self.jobs)[0].uses, "./.github/workflows/factory.yml");
+	assert.equal(Object.values(tpl.jobs)[0]?.uses, "Jopgood/feanor/.github/workflows/factory.yml@v1");
+	assert.equal(Object.values(self.jobs)[0]?.uses, "./.github/workflows/factory.yml");
 	assert.equal(tpl["run-name"], self["run-name"]);
 });
 
 // Every repository_dispatch type the relay and runner send. The caller has no
 // types list, so any of them starts a run; the runner filters on the action.
 test("the runner knows every dispatch type the code sends", () => {
-	const types = new Set();
+	const types = new Set<string>();
 	for (const dir of [".factory/relay/src", ".factory/runner"])
 		for (const f of readdirSync(join(root, dir))) {
-			if (!/\.m?js$/.test(f) || f.includes(".test.")) continue;
+			if (!/\.(m?js|ts)$/.test(f) || f.includes(".test.")) continue;
 			const src = readFileSync(join(root, dir, f), "utf8");
-			for (const m of src.matchAll(/(?:[dD]ispatch\(env, |event_type: )"([a-z-]+)"/g)) types.add(m[1]);
+			for (const m of src.matchAll(/(?:[dD]ispatch\(env, |event_type: )"([a-z-]+)"/g)) if (m[1]) types.add(m[1]);
 		}
 	assert.ok(types.has("linear-agent"));
 });

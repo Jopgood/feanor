@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Moves a repository that carries a copy of Feanor's `.factory/` onto the reusable workflow.
 //
-//   node .factory/migrate.mjs <repository checkout> <feanor tag> [--feanor-dir <dir>] [--no-pr]
+//   node .factory/migrate.ts <repository checkout> <feanor tag> [--feanor-dir <dir>] [--no-pr]
 //
 // Deletes `.factory/` files byte-identical to Feanor's at that tag, keeps `factory.yaml`, changed
 // files and extra files, writes the slim caller `.github/workflows/factory.yml`, and warns about
@@ -12,11 +12,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Plan } from "./runner/types/migrate.ts";
 
 const FEANOR = "https://github.com/Jopgood/feanor.git";
 const CALLER = ".github/workflows/factory.yml";
 
-const walk = (dir, base = dir) =>
+const walk = (dir: string, base: string = dir): string[] =>
 	!existsSync(dir) ? [] : readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
 		e.isDirectory() ? walk(join(dir, e.name), base) : [relative(base, join(dir, e.name))]);
 
@@ -25,10 +26,10 @@ const walk = (dir, base = dir) =>
  * `delete`: identical to a default. `changed`: same path as a default, different bytes (kept, warned).
  * `extra`: no default (kept). `factory.yaml` is always kept and never listed.
  */
-export function plan(repoDir, feanorDir) {
+export function plan(repoDir: string, feanorDir: string): Plan {
 	const own = join(repoDir, ".factory");
 	const defaults = join(feanorDir, ".factory");
-	const out = { delete: [], changed: [], extra: [] };
+	const out: Plan = { delete: [], changed: [], extra: [] };
 	for (const path of walk(own).sort()) {
 		if (path === "factory.yaml") continue;
 		const theirs = join(defaults, path);
@@ -40,7 +41,7 @@ export function plan(repoDir, feanorDir) {
 }
 
 /** Applies the plan and writes the slim caller. Returns the warnings. */
-export function migrate(repoDir, feanorDir) {
+export function migrate(repoDir: string, feanorDir: string): Plan & { warnings: string[] } {
 	const p = plan(repoDir, feanorDir);
 	const own = join(repoDir, ".factory");
 	for (const path of p.delete) rmSync(join(own, path));
@@ -57,19 +58,19 @@ export function migrate(repoDir, feanorDir) {
 	};
 }
 
-function sh(cmd, args, cwd) {
+function sh(cmd: string, args: string[], cwd?: string): string {
 	return execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 }
 
-function main(argv) {
+function main(argv: string[]): void {
 	const args = argv.slice(2);
-	const flag = (n) => { const i = args.indexOf(n); return i < 0 ? null : args.splice(i, 2)[1]; };
+	const flag = (n: string) => { const i = args.indexOf(n); return i < 0 ? null : (args.splice(i, 2)[1] ?? null); };
 	const noPr = args.includes("--no-pr");
 	if (noPr) args.splice(args.indexOf("--no-pr"), 1);
 	let feanorDir = flag("--feanor-dir");
 	const [repoArg, tag] = args;
 	if (!repoArg || !tag) {
-		console.error("usage: node .factory/migrate.mjs <repository checkout> <feanor tag> [--feanor-dir <dir>] [--no-pr]");
+		console.error("usage: node .factory/migrate.ts <repository checkout> <feanor tag> [--feanor-dir <dir>] [--no-pr]");
 		process.exit(2);
 	}
 	const repoDir = resolve(repoArg);
@@ -88,7 +89,7 @@ function main(argv) {
 	for (const w of r.warnings) console.warn(`warning: ${w}`);
 	if (noPr) return;
 
-	const note = (title, xs) => (xs.length ? `\n**${title}**\n${xs.map((x) => `- \`.factory/${x}\``).join("\n")}\n` : "");
+	const note = (title: string, xs: string[]) => (xs.length ? `\n**${title}**\n${xs.map((x) => `- \`.factory/${x}\``).join("\n")}\n` : "");
 	const body = `Moves this repository onto Feanor's reusable workflow, at \`${tag}\`. Moving the tag upgrades it; nothing is copied here any more.
 
 - Replaces \`.github/workflows/factory.yml\` with the short caller (\`Jopgood/feanor/.github/workflows/factory.yml@v1\`).

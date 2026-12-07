@@ -1,0 +1,19 @@
+{
+  "url": "https://api.github.com/repos/Jopgood/feanor/pulls/95",
+  "html_url": "https://github.com/Jopgood/feanor/pull/95",
+  "number": 95,
+  "state": "closed",
+  "title": "Spec: migrate Feanor to strict TypeScript with runtime-checked boundaries",
+  "head": {
+    "ref": "spec/typescript-migration",
+    "sha": "75b33e9ef70362a645de7c285dc7ea781b3f469b"
+  },
+  "base": {
+    "ref": "main"
+  },
+  "draft": false,
+  "user": {
+    "login": "feanor-factory[bot]",
+    "type": "Bot"
+  }
+}

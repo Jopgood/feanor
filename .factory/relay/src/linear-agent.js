@@ -4,8 +4,8 @@
 // Payload shapes follow Linear's agent docs and are not yet verified against a
 // live workspace: agentSession.{id,issue,comment,creator}, agentActivity,
 // organizationId, appUserId, and the `Linear-Delivery` header.
-import { isMention } from "../../runner/mention.mjs";
-import { activityFor } from "../../runner/activity.mjs";
+import { isMention } from "../../runner/mention.ts";
+import { activityFor } from "../../runner/activity.ts";
 import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.js";
 import { firstDelivery } from "./deliveries.js";
 import { sendDispatch } from "./dispatch.js";

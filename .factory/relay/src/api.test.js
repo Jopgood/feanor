@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { clearVisibleCache, consoleCookie, readConsoleSession, visibleRepos } from "./console-auth.js";
-import { writeState } from "../../runner/state.mjs";
+import { writeState } from "../../runner/state.ts";
 import {
 	clearCache,
 	deriveStatus,

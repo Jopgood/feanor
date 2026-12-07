@@ -1,23 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ensureAppToken } from "./app-token.mjs";
+import { ensureAppToken } from "./app-token.ts";
+import type { Env } from "./types/io.ts";
+
+const authorization = (init?: RequestInit) => new Headers(init?.headers).get("Authorization");
 
 test("ensureAppToken mints an App token, masks it, and mints again only once it is old", async () => {
-	const calls = [];
-	const fetchFn = async (url, init) => {
+	const calls: string[] = [];
+	const fetchFn = async (url: string, init?: RequestInit) => {
 		calls.push(url);
 		if (url.includes("token?audience")) return Response.json({ value: "oidc" });
-		assert.equal(init.headers.Authorization, "Bearer oidc");
+		assert.equal(authorization(init), "Bearer oidc");
 		return Response.json({ token: `ghs_${calls.length}` });
 	};
-	const env = {
+	const env: Env = {
 		FEANOR_RELAY_URL: "https://relay.example/",
 		ACTIONS_ID_TOKEN_REQUEST_URL: "https://actions.example/token",
 		ACTIONS_ID_TOKEN_REQUEST_TOKEN: "t",
 		GH_TOKEN: "github-token",
 	};
-	const logs = [];
-	const opts = { env, fetchFn, log: (l) => logs.push(l), run: () => {} };
+	const logs: string[] = [];
+	const opts = { env, fetchFn, log: (l: string) => logs.push(l), run: () => {} };
 	assert.equal(await ensureAppToken({ ...opts, now: 1_000_000 }), true);
 	assert.equal(env.GH_TOKEN, "ghs_2");
 	assert.ok(logs.includes("::add-mask::ghs_2"));
@@ -28,10 +31,10 @@ test("ensureAppToken mints an App token, masks it, and mints again only once it 
 });
 
 test("ensureAppToken keeps the workflow's token when the relay can't mint one", async () => {
-	const env = { FEANOR_RELAY_URL: "https://relay.example", GH_TOKEN: "github-token" };
-	const logs = [];
-	assert.equal(await ensureAppToken({ env, fetchFn: async () => Response.json({}, { status: 500 }), log: (l) => logs.push(l) }), false);
+	const env: Env = { FEANOR_RELAY_URL: "https://relay.example", GH_TOKEN: "github-token" };
+	const logs: string[] = [];
+	assert.equal(await ensureAppToken({ env, fetchFn: async () => Response.json({}, { status: 500 }), log: (l: string) => logs.push(l) }), false);
 	assert.equal(env.GH_TOKEN, "github-token");
-	assert.match(logs[0], /::warning::/);
+	assert.match(logs[0] ?? "", /::warning::/);
 	assert.equal(await ensureAppToken({ env: { GH_TOKEN: "x" } }), false);
 });

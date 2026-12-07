@@ -1,0 +1,107 @@
+// GitHub data the runner reads: the Actions event file (`GITHUB_EVENT_PATH`),
+// `gh api` responses and the Actions OIDC token response.
+import * as z from "zod";
+
+const Id = z.union([z.number(), z.string()]);
+const User = z.looseObject({ login: z.string() });
+
+/** Any event file. Each event the runner handles is parsed again with its own schema. */
+export const GitHubEvent = z.looseObject({
+	action: z.string().optional(),
+	client_payload: z.unknown().optional(),
+});
+export type GitHubEvent = z.infer<typeof GitHubEvent>;
+
+/** `issues` with action `labeled`. */
+export const IssuesLabeledEvent = z.looseObject({
+	label: z.looseObject({ name: z.string().optional() }).optional(),
+	issue: z.looseObject({
+		number: z.number(),
+		user: User,
+		html_url: z.string(),
+		title: z.string(),
+		body: z.string().nullish(),
+	}),
+});
+
+/** `issue_comment` with action `created`. */
+export const IssueCommentEvent = z.looseObject({
+	comment: z.looseObject({
+		user: User.extend({ type: z.string() }),
+		author_association: z.string(),
+		body: z.string(),
+	}),
+	issue: z.looseObject({ number: z.number(), html_url: z.string(), title: z.string() }),
+});
+
+/** `repository_dispatch` `linear-agent`, sent by the relay's `/linear-agent` route. */
+export const LinearAgentPayload = z.looseObject({
+	issue: z.number(),
+	session: z.string().optional(),
+	author: z.string(),
+	reply: z.string().optional(),
+	linear: z.looseObject({
+		id: z.string(),
+		identifier: z.string(),
+		url: z.string(),
+		title: z.string(),
+		description: z.string(),
+	}),
+});
+
+/** `repository_dispatch` `github-review`, sent by the relay's `/github` route. */
+export const GitHubReviewPayload = z.looseObject({
+	issue: Id.optional(),
+	pr: Id.optional(),
+	review: Id.optional(),
+	reviewer: z.string().optional(),
+	state: z.string().optional(),
+	repo: z.string().optional(),
+});
+
+/** `repository_dispatch` `console-*`, sent by the relay's `/api` and Linear stop. */
+export const ConsolePayload = z.looseObject({
+	issue: Id.optional(),
+	actor: z.string().optional(),
+	text: z.string().optional(),
+});
+export type ConsolePayload = z.infer<typeof ConsolePayload>;
+
+/** Any other `repository_dispatch`: an error monitor alert, forwarded whole. */
+export const ErrorMonitorAlert = z.looseObject({
+	type: z.string().optional(),
+	issue: z.looseObject({ title: z.string().optional() }).optional(),
+});
+
+/** `gh api --paginate --slurp repos/…/issues/N/comments`: one array per page. */
+export const IssueComment = z.looseObject({ id: z.number(), body: z.string().nullish() });
+export const IssueCommentPages = z.array(z.array(IssueComment));
+
+/** `gh api -X POST repos/…/issues/N/comments`. `{}` in a dry run. */
+export const CreatedComment = z.looseObject({ id: z.number().optional() });
+
+/** `gh api repos/…/pulls/N`. */
+export const PullRequest = z.looseObject({
+	html_url: z.string().optional(),
+	head: z.looseObject({ ref: z.string().optional() }).optional(),
+});
+
+/** `gh api repos/…/pulls/N/reviews/M`. */
+export const Review = z.looseObject({ body: z.string().nullish() });
+
+/** `gh api --paginate --slurp repos/…/pulls/N/reviews/M/comments`. */
+export const ReviewCommentPages = z.array(
+	z.array(
+		z.looseObject({
+			path: z.string(),
+			line: z.number().nullish(),
+			original_line: z.number().nullish(),
+			user: z.looseObject({ login: z.string().optional() }).nullish(),
+			diff_hunk: z.string().nullish(),
+			body: z.string().nullish(),
+		}),
+	),
+);
+
+/** The Actions OIDC token endpoint (`ACTIONS_ID_TOKEN_REQUEST_URL`). */
+export const OidcTokenResponse = z.looseObject({ value: z.string() });

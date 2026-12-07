@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { migrate, plan } from "../migrate.mjs";
+import { migrate, plan } from "../migrate.ts";
 
-const put = (root, files) => {
+const put = (root: string, files: Record<string, string>) => {
 	for (const [p, c] of Object.entries(files)) {
 		mkdirSync(dirname(join(root, p)), { recursive: true });
 		writeFileSync(join(root, p), c);
@@ -51,7 +51,7 @@ test("migrate deletes identical files, keeps changed and extra, and leaves facto
 	assert.equal(readFileSync(join(repo, ".factory/factory.yaml"), "utf8"), "name: Marky\nalias: marky\n");
 	assert.equal(readFileSync(join(repo, ".github/workflows/factory.yml"), "utf8"), "caller @v1\n");
 	assert.equal(r.warnings.length, 1);
-	assert.match(r.warnings[0], /stages\/implement\.md/);
+	assert.match(r.warnings[0] ?? "", /stages\/implement\.md/);
 });
 
 test("running migrate twice deletes nothing the second time", () => {
