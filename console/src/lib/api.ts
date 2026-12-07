@@ -1,4 +1,5 @@
-import { repoApi } from "./route";
+import { projectApi, repoApi } from "./route";
+import type { PublicKey, SealedSecret } from "./seal";
 import { signIn } from "./session";
 
 export type Status = "waiting" | "running" | "failed" | "done";
@@ -93,12 +94,105 @@ export interface Automation {
 	description: string;
 }
 
+// ---------- Add a project (the relay's projects.ts) ----------
+
+/** A repository in the Add a project list. */
+export interface ProjectRepo {
+	repo: string;
+	installationId: number;
+	admin: boolean;
+	linked: boolean;
+}
+
+/** `GET /api/projects`: the user's installations and their repositories. */
+export interface ProjectList {
+	installations: { id: number; account: string | null; settingsUrl: string }[];
+	repos: ProjectRepo[];
+	/** The App's "install on more repositories" page, when the relay knows the App's slug. */
+	installUrl: string | null;
+}
+
+/** A step that failed to load; the other steps still render. */
+export type Step<T> = T | { error: string };
+
+export const failed = <T,>(s: Step<T>): s is { error: string } => typeof s === "object" && s !== null && "error" in s;
+
+/** What the installation lacks, as labels like "Issues (write)". */
+export interface PermissionGaps {
+	missing: string[];
+	optional: string[];
+	events: string[];
+	secrets: { read: boolean; write: boolean };
+	settingsUrl: string;
+}
+
+export interface SetupFile {
+	path: string;
+	exists: boolean;
+	/** The default branch's version, shown read-only. */
+	content: string | null;
+	/** The template's version, beside an existing file. */
+	template: string | null;
+}
+
+export interface SetupPullRequest {
+	number: number;
+	title: string;
+	url: string;
+	branch: string;
+	mergeableState: string;
+	files: { path: string; status: string; content: string | null }[];
+	/** Why the merge is blocked; empty when it can merge. */
+	blockers: string[];
+}
+
+export interface SetupState {
+	done: boolean;
+	defaultBranch: string;
+	files: SetupFile[];
+	pr: SetupPullRequest | null;
+}
+
+export interface SecretState {
+	readable: boolean;
+	writable: boolean;
+	present: string[];
+	done: boolean;
+}
+
+/** A Linear link: a team, or one project in it (`project` is "" for the whole team). */
+export interface Link {
+	team: string;
+	project: string;
+}
+
+/** `GET /api/projects/:owner/:repo`: every step's state, from live data. */
+export interface ProjectState {
+	repo: string;
+	installationId: number;
+	permissions: Step<PermissionGaps>;
+	linear: { org: string | null };
+	links: Link[];
+	otherOrgLinks: number;
+	setup: Step<SetupState>;
+	secret: Step<SecretState>;
+}
+
+/** `GET /api/linear/teams`: the console session's Linear workspace. */
+export interface LinearTeams {
+	org: string | null;
+	installed: boolean;
+	teams: { id: string; name: string; key: string; projects: { id: string; name: string }[] }[];
+}
+
 /** `offline`: the API didn't answer. `api`: it answered with an error (`status`, when it said one). */
 export class ApiFailure extends Error {
 	constructor(
 		public kind: "offline" | "api",
 		message: string,
 		public status?: number,
+		/** The error body's other fields, such as `linkedTo` on a link that would move. */
+		public body?: Record<string, unknown>,
 	) {
 		super(message);
 	}
@@ -141,12 +235,59 @@ export async function sendReview(repo: string, issue: number) {
 	return read<{ ok: true; review: number }>(r);
 }
 
+/** A JSON request to the API; the answer is checked like a GET's. */
+async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+	let r: Response;
+	try {
+		r = await fetch(path, {
+			method,
+			headers: { "Content-Type": "application/json" },
+			body: body === undefined ? undefined : JSON.stringify(body),
+		});
+	} catch {
+		throw new ApiFailure("offline", "Can't reach the console API.");
+	}
+	return read<T>(r);
+}
+
+/**
+ * Links the repository to a Linear team or project. A team or project linked to another repository
+ * comes back as `{ linkedTo }`, and is only moved when called again with `confirm`.
+ */
+export async function saveLink(repo: string, link: { team: string; project?: string; confirm?: boolean }) {
+	try {
+		return await send<{ links: Link[]; moved: string | null }>("PUT", projectApi(repo, "link"), link);
+	} catch (e) {
+		const linkedTo = e instanceof ApiFailure && e.status === 409 ? e.body?.linkedTo : undefined;
+		if (typeof linkedTo === "string") return { linkedTo };
+		throw e;
+	}
+}
+
+/** Remove a project: deletes its links in the session's Linear workspace. */
+export const removeLinks = (repo: string) => send<{ deleted: number; otherOrgLinks: number }>("DELETE", projectApi(repo, "link"));
+
+export const openSetupPr = (repo: string) => send<{ pr: { url: string; number: number } | null }>("POST", projectApi(repo, "setup-pr"));
+
+export const mergeSetupPr = (repo: string, number: number) =>
+	send<{ merged: true; sha: string | null }>("POST", projectApi(repo, "setup-pr", "merge"), { number });
+
+export const secretKey = (repo: string) => get<PublicKey>(projectApi(repo, "secret-key"));
+
+/** Sends a secret sealed by `seal.ts`: the type allows only its three fields, none of them plain. */
+export const putSecret = (repo: string, sealed: SealedSecret) =>
+	send<{ ok: true; name: string }>("PUT", projectApi(repo, "secret"), {
+		name: sealed.name,
+		encrypted_value: sealed.encrypted_value,
+		key_id: sealed.key_id,
+	});
+
 async function read<T>(r: Response): Promise<T> {
 	if (r.status === 401) {
 		signIn();
 		throw new ApiFailure("api", "Signing in with GitHub…");
 	}
 	const body = await r.json().catch(() => null);
-	if (!r.ok) throw new ApiFailure("api", body?.error ?? `The API answered ${r.status}.`, r.status);
+	if (!r.ok) throw new ApiFailure("api", body?.error ?? `The API answered ${r.status}.`, r.status, body ?? undefined);
 	return body as T;
 }

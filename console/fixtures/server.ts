@@ -1,22 +1,26 @@
 // Fixture API for the console: the real relay API (.factory/relay/src/api.ts)
 // running against a fake GitHub with two linked repositories and seeded tasks, so
-// every view can be shown and every action tried without a token or real runs.
+// every view can be shown and every action tried without a token or real runs. Add a
+// project runs the relay's real `/api/projects/*` routes over the world in projects.ts.
 //
 //   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
 //
 // FIXTURES_EMPTY=1 seeds no tasks or runs, FIXTURES_NO_REPOS=1 links no repositories,
-// FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURE_USER names the fake user.
+// FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURES_NO_LINEAR=1 leaves the
+// session without a Linear workspace (Connect Linear), FIXTURE_USER names the fake user.
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.ts";
-import { consoleCookie } from "../../.factory/relay/src/console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-auth.ts";
+import { d1 } from "../../.factory/relay/src/testing.ts";
 import { writeState } from "../../.factory/runner/state.ts";
 import type { TaskState } from "../../.factory/runner/schemas/state.ts";
 import type { Env } from "../../.factory/relay/src/types/env.ts";
 import type { AuthFn } from "../../.factory/relay/src/types/config.ts";
-import type { Dispatch, FixtureIssue, FixturePull, FixtureRepo, FixtureRun, GitHubBody } from "./types/fixtures.ts";
+import { appPrivateKey, isProject, linear, ORG, projectsGitHub, secretBodyProblem, seedProjects } from "./projects.ts";
+import type { Dispatch, FixtureIssue, FixturePull, FixtureRepo, FixtureRun, GitHubBody, ProjectBody } from "./types/fixtures.ts";
 
 const FEANOR = "Jopgood/feanor";
 const MARKY = "Jopgood/marky";
@@ -200,13 +204,17 @@ function dispatched({ issues, runs }: FixtureRepo, { event_type, client_payload:
 
 async function github(url: string, init: RequestInit = {}): Promise<Response> {
 	const path = url.replace("https://api.github.com", "").split("?")[0] ?? "";
-	// api.ts sends these bodies itself (a dispatch or a GraphQL query), always as a JSON string.
+	// api.ts, projects.ts and setup-pr.ts send these bodies themselves, always as a JSON string.
 	const body: GitHubBody | null = typeof init.body === "string" ? (JSON.parse(init.body) as GitHubBody) : null;
+	const project = projectsGitHub(url, init, body as ProjectBody | null); // the same JSON, read for other fields
+	if (project) return project;
 	const v = body?.variables;
-	const repo = path === "/graphql" ? `${v?.owner}/${v?.name}` : /^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1];
+	const named = path === "/graphql" ? `${v?.owner}/${v?.name}` : /^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1];
+	// Owner and name match without case, as on GitHub; a repository added through the flow has no tasks.
+	const repo = Object.keys(DATA).find((k) => k.toLowerCase() === named?.toLowerCase()) ?? named;
+	if (repo !== undefined && !DATA[repo] && isProject(repo)) DATA[repo] = { issues: [], runs: [] };
 	const data = repo === undefined ? undefined : DATA[repo];
 	if (repo === undefined || !data) return reply({ message: "Not Found" }, 404);
-	if (path === `/repos/${repo}`) return reply({ permissions: { pull: true, push: true } }); // the user's access check
 	const { issues, runs } = data;
 	if (process.env.FIXTURES_BROKEN && repo === MARKY) return reply({ message: "Server Error" }, 502);
 	if (path === "/graphql" && body?.query?.includes("reviewThreads"))
@@ -238,21 +246,50 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 	return reply({ message: "not in fixtures" }, 404);
 }
 
-// Hosted-shaped: two linked repositories and a fake installation token. No relay, D1 or GitHub
-// App is involved. This standalone script is the only place a fake signed-in user exists: it signs
-// a console session for FIXTURE_USER and adds it to every request, so the relay's own checks run.
+// Hosted-shaped: linked repositories in an in-memory D1 (the relay's migrations over node:sqlite)
+// and a fake installation token. No relay, Cloudflare or GitHub App is involved. This standalone
+// script is the only place a fake signed-in user exists: it signs a console session for
+// FIXTURE_USER and adds it to every request, so the relay's own checks run.
 const KEY = "fixtures";
-const linked = process.env.FIXTURES_NO_REPOS ? [] : [FEANOR, MARKY];
-const linkedDb = { prepare: () => ({ all: async () => ({ results: linked.map((repo) => ({ repo })) }) }) };
-// The /api routes only list linked repositories: prepare().all(), which linkedDb answers.
-const env: Env = { DB: linkedDb as unknown as D1Database, TOKEN_ENCRYPTION_KEY: KEY };
-const sessionCookie = (await consoleCookie(env, { login: process.env.FIXTURE_USER ?? "james", id: 1, token: "fixture-user" })).split(";")[0] ?? "";
+const DB = d1();
+await seedProjects(DB.raw, KEY, !process.env.FIXTURES_NO_REPOS);
+const env: Env = {
+	DB,
+	TOKEN_ENCRYPTION_KEY: KEY,
+	GITHUB_APP_ID: "1",
+	GITHUB_APP_SLUG: "feanor-fixtures",
+	GITHUB_APP_PRIVATE_KEY: appPrivateKey(),
+	TEMPLATE_TOKEN: "fixture",
+};
+const signedIn = (await consoleCookie(env, { login: process.env.FIXTURE_USER ?? "james", id: 1, token: "fixture-user" })).split(";")[0] ?? "";
+const session = readConsoleSession(env, new Request("http://fixtures/", { headers: { cookie: signedIn } }));
+if (!session) throw new Error("The fixture session didn't verify.");
+const sessionCookie = process.env.FIXTURES_NO_LINEAR ? signedIn : (consoleCookieWithOrg(env, session, ORG).split(";")[0] ?? "");
+
+// setup-pr.ts and the Linear client call the global fetch: send GitHub and Linear to the fakes.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+	const url = input instanceof Request ? input.url : String(input);
+	if (url.startsWith("https://api.github.com/")) return github(url, init);
+	if (url.startsWith("https://api.linear.app/")) return linear();
+	return realFetch(input, init);
+};
 const auth: AuthFn = async (_env, repo) => ({ repo, token: "fixture" });
 const port = Number(process.env.PORT ?? 8787);
 createServer(async (req, res) => {
 	const chunks: Buffer[] = [];
 	for await (const c of req) chunks.push(c as Buffer); // a request without setEncoding yields Buffers
 	const body = chunks.length ? new Uint8Array(Buffer.concat(chunks)) : undefined;
+	// The fixtures' own check: the secret route gets only the sealed body's three fields.
+	if (req.method === "PUT" && /^\/api\/projects\/[^/]+\/[^/]+\/secret$/.test(req.url ?? "")) {
+		const problem = secretBodyProblem(body ? Buffer.from(body).toString("utf8") : "");
+		if (problem) {
+			console.error(`fixtures: FAILED CHECK: ${problem}`);
+			res.writeHead(400, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ error: `Fixture check failed: ${problem}.` }));
+			return;
+		}
+	}
 	const headers = new Headers();
 	for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
 	headers.set("cookie", sessionCookie);

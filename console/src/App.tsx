@@ -1,11 +1,11 @@
-import { ChevronsUpDown, Clock, Factory, LayoutList, ListTodo, LogOut, Plus, Workflow, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronsUpDown, Clock, Factory, FolderPlus, LayoutList, ListTodo, LogOut, Plus, Workflow, Zap } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import type { AllTasks, ApiFailure, Automation, Blueprint, RunRow, Task } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
-import { ALL, formatHash, pageFor, parseHash, repoApi, switchTo, visibleRepo, type Route, type View } from "@/lib/route";
+import { ADD, ALL, formatHash, pageFor, parseHash, repoApi, switchTo, visibleRepo, type Route, type View } from "@/lib/route";
 import { SIGN_OUT } from "@/lib/session";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -38,6 +38,9 @@ import {
 import { AllRepos, NoAccess, NoRepos } from "@/views/AllRepos";
 import { Search_, Tasks } from "@/views/Tasks";
 import { Automations, BlueprintView, Runs } from "@/views/Tables";
+
+// Add a project loads on its own, with libsodium, so the other views' bundle doesn't grow.
+const AddProject = lazy(() => import("@/views/AddProject"));
 
 const NAV: { id: View; label: string; icon: typeof ListTodo }[] = [
 	{ id: "tasks", label: "Tasks", icon: ListTodo },
@@ -101,9 +104,9 @@ export default function App() {
 	const waiting = tasks.data?.tasks.filter((t) => t.status === "waiting").length ?? 0;
 	const user = me.data?.user;
 	const issue = route.kind === "repo" ? route.issue : null;
-	const where = page === "all" ? "All repositories" : (repo ?? (route.kind === "repo" ? route.repo : "Not found"));
+	const where = page === "all" ? "All repositories" : page === "add" ? "Add a project" : (repo ?? (route.kind === "repo" ? route.repo : "Not found"));
 	const crumb = page === "repo" ? NAV.find((n) => n.id === view)?.label : null;
-	const loading = page === "loading" || (!active.data && !active.error);
+	const loading = page !== "add" && (page === "loading" || (!active.data && !active.error));
 
 	return (
 		<TooltipProvider>
@@ -148,8 +151,8 @@ export default function App() {
 									)}
 									<DropdownMenuSeparator />
 									<DropdownMenuItem asChild>
-										<a href="/setup">
-											<Plus className="size-4" /> Link a repository
+										<a href={formatHash(ADD)}>
+											<Plus className="size-4" /> Add a project
 										</a>
 									</DropdownMenuItem>
 								</DropdownMenuContent>
@@ -166,6 +169,14 @@ export default function App() {
 										<a href={formatHash(ALL)}>
 											<LayoutList />
 											<span>All repositories</span>
+										</a>
+									</SidebarMenuButton>
+								</SidebarMenuItem>
+								<SidebarMenuItem>
+									<SidebarMenuButton asChild isActive={page === "add"} tooltip="Add a project">
+										<a href={formatHash(ADD)}>
+											<FolderPlus />
+											<span>Add a project</span>
 										</a>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
@@ -258,12 +269,23 @@ export default function App() {
 					</div>
 				)}
 
-				{banner && page !== "no-access" && (
+				{banner && page !== "no-access" && page !== "add" && (
 					<Alert variant="destructive" className="mx-6 mt-4 w-auto border-status-red-line bg-status-red-wash text-status-red-foreground">
 						<AlertDescription className="text-status-red-foreground">{banner.message}</AlertDescription>
 					</Alert>
 				)}
 
+				{page === "add" && route.kind === "add" && (
+					<Suspense
+						fallback={
+							<div className="flex items-center gap-2 p-6 text-muted-foreground">
+								<Spinner /> Loading…
+							</div>
+						}
+					>
+						<AddProject repo={route.repo} onChanged={list.refresh} />
+					</Suspense>
+				)}
 				{page === "no-access" && <NoAccess repo={route.kind === "repo" ? route.repo : null} />}
 				{page === "all" && all.data && repos && <AllRepos data={all.data} repos={repos} refresh={all.refresh} />}
 				{page === "all" && repos?.length === 0 && !all.data && (
