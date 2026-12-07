@@ -24,7 +24,14 @@
 	// GitHub App: GITHUB_APP_ID, GITHUB_WEBHOOK_SECRET and
 	// GITHUB_APP_PRIVATE_KEY, which must be PKCS#8 ("BEGIN PRIVATE KEY"). GitHub downloads PKCS#1:
 	// convert with `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
-	// App webhook URL: <worker>/github, events: Installation, Installation repositories.
+	// App webhook URL: <worker>/github, events: Installation repositories and Pull request review
+	// (Installation is always delivered).
+	// App permissions, which Add a project in the console checks: Contents, Pull requests, Issues,
+	// Workflows and Actions write, Metadata read. Secrets write is optional: with it the console sets
+	// the Claude secret (sealed in the browser), without it the user runs `gh secret set`.
+	// Turn on "Redirect on update", so adding repositories on GitHub returns to /install/github.
+	// Connect Linear (Add a project): add <worker>/console/auth/linear/callback as a callback URL on
+	// the Linear app.
 	// Setup page: the GitHub App needs "Request user authorization (OAuth) during
 	// installation" on, with callback <worker>/install/github and setup URL <worker>/install/github.
 	// Vars/secrets: GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET. The template PR needs

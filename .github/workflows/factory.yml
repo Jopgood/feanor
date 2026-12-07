@@ -9,6 +9,14 @@ name: factory
 
 on:
   workflow_call:
+    inputs:
+      # The Feanor control plane's URL. "Add a project" in the console writes it into the caller.
+      # A FEANOR_RELAY_URL repository variable wins, so repositories that set one don't change.
+      relay-url:
+        description: The Feanor Worker's URL, used when the FEANOR_RELAY_URL variable is unset.
+        type: string
+        required: false
+        default: ""
 
 jobs:
   # Writes `stopped` into the task state; the console cancels the Actions run itself.
@@ -101,8 +109,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      # The control plane's URL (a repository variable). The runner posts to Linear only through it.
-      FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL }}
+      # The control plane's URL: the repository variable, else the caller's relay-url input.
+      # The runner posts to Linear only through it.
+      FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL || inputs.relay-url }}
       FACTORY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       # Which repository holds this workflow, and at which commit: taken from the

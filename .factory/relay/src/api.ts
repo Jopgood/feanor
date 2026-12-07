@@ -10,9 +10,10 @@ import type { TaskState } from "../../runner/schemas/state.ts";
 import { readState, runEntries } from "../../runner/state.ts";
 import { parse as parseYaml } from "../../runner/yaml.ts";
 import { BodyError, parseBody } from "./body.ts";
-import { githubAuth } from "./config.ts";
 import { readConsoleSession, visibleRepos } from "./console-auth.ts";
-import { errorText } from "./errors.ts";
+import { appJwt, githubAuth } from "./config.ts";
+import { errorText, StatusError } from "./errors.ts";
+import { handleProjects } from "./projects.ts";
 import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import {
 	CheckRuns,
@@ -49,13 +50,8 @@ const TASK_TTL_MS = 8_000;
 const FILE_TTL_MS = 60_000;
 const TOKEN_TTL_MS = 30 * 60_000; // installation tokens last an hour
 
-export class ApiError extends Error {
-	readonly status: number;
-	constructor(status: number, message: string) {
-		super(message);
-		this.status = status;
-	}
-}
+/** An answer with a status and a message for the console. projects.ts throws the base class. */
+export class ApiError extends StatusError {}
 
 // ---------- pure helpers (covered by api.test.ts) ----------
 
@@ -606,6 +602,9 @@ export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn =
 		if (get && parts[0] === "tasks" && parts.length === 1 && searchParams.get("scope") === "all")
 			return json(await tasksForAll(env, await repos(), login, fetchImpl, auth));
 
+		if (parts[0] === "projects" || (parts[0] === "linear" && parts[1] === "teams" && parts.length === 2))
+			return await handleProjects(request, env, session, parts, { fetch: fetchImpl, auth, jwt: appJwt });
+
 		if (parts[0] !== "repos" || parts.length < 4) throw new ApiError(404, "Not found.");
 		const want = `${parts[1]}/${parts[2]}`.toLowerCase();
 		const repo = (await repos()).find((r) => r.toLowerCase() === want);
@@ -646,7 +645,7 @@ export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn =
 		}
 		throw new ApiError(404, "Not found.");
 	} catch (e) {
-		if (e instanceof ApiError) return json({ error: e.message }, e.status);
+		if (e instanceof StatusError) return json({ error: e.message }, e.status);
 		if (e instanceof BodyError) return json({ error: e.message }, 400);
 		console.log(`api error: ${errorText(e)}`);
 		return json({ error: "Unexpected error in the console API." }, 500);

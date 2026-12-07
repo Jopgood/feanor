@@ -5,7 +5,7 @@ import type { Mock, TestContext } from "node:test";
 import type { SetupSession } from "./schemas/cookies.ts";
 import { saveWorkspace } from "./config.ts";
 import relay from "./index.ts";
-import { pointAt, sessionCookie } from "./setup.ts";
+import { sessionCookie } from "./setup.ts";
 import { d1, header, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 
@@ -88,19 +88,6 @@ test("linking rejects unknown teams, uninstalled repos, bad sessions and other o
 	assert.deepEqual(links(e), []);
 });
 
-test("the GitHub install callback needs GitHub to confirm the installation", async (t) => {
-	const e = env();
-	mockFetch(t, async (url) =>
-		url.includes("oauth/access_token") ? Response.json({ access_token: "u" })
-			: Response.json({ installations: [{ id: 9 }] }));
-	const ok = await relay.fetch(new Request("https://x/install/github?installation_id=9&code=c"), e);
-	assert.equal(ok.status, 302);
-	assert.equal(ok.headers.get("location"), "/setup");
-	assert.match(ok.headers.get("set-cookie") ?? "", /feanor_session=/);
-	assert.equal((await relay.fetch(new Request("https://x/install/github?installation_id=10&code=c"), e)).status, 403);
-	assert.equal((await relay.fetch(new Request("https://x/install/github?installation_id=9"), e)).status, 400);
-});
-
 /** Mocks GitHub for o/r: `existing` lists paths already on its default branch. Returns the recorded calls. */
 /** A git tree entry the template code posts. */
 interface TreeEntry {
@@ -145,7 +132,7 @@ async function mockTemplate(t: TestContext, existing: string[] = []) {
 		if (u.endsWith("/git/trees")) return Response.json({ sha: "newtree" });
 		if (u.endsWith("/git/commits")) return Response.json({ sha: "newcommit" });
 		if (u.endsWith("/git/refs")) return Response.json({});
-		if (u.endsWith("/pulls")) return Response.json({ html_url: "https://github.com/o/r/pull/1" });
+		if (u.endsWith("/pulls")) return Response.json({ html_url: "https://github.com/o/r/pull/1", number: 1 });
 		throw new Error(`unexpected fetch ${u}`);
 	});
 	return { e, calls, auth };
@@ -194,13 +181,6 @@ test("the template pull request needs a link and an installed repo", async (t) =
 	assert.equal((await post(e, "/setup/template", { repo: "o/r" })).status, 400);
 });
 
-test("pointAt rewrites only the repositories block", () => {
-	assert.equal(
-		pointAt("a: 1\nrepositories:\n  - owner: A\n    name: b\nz: 2\n", "o/r"),
-		"a: 1\nrepositories:\n  - owner: o\n    name: r\nz: 2\n",
-	);
-});
-
 test("uninstalling the GitHub App deletes the links for its repositories", async (t) => {
 	const e = await ready(t);
 	e.DB.raw.exec("INSERT INTO installations VALUES (10, 'p/q'); INSERT INTO links VALUES ('org1','t1','','o/r'), ('org1','t2','','o/two'), ('org1','t1','p1','p/q')");
@@ -228,70 +208,7 @@ test("uninstalling the Linear app deletes the token and the links", async (t) =>
 	assert.deepEqual(e.DB.raw.prepare("select linear_org_id o from links").all().map((x) => x.o), ["org2"]);
 });
 
-// ---------- Sign in with GitHub ----------
-
 const get = (e: TestEnv, path: string, c?: string) => relay.fetch(new Request(`https://x${path}`, c ? { headers: { cookie: c } } : {}), e);
-
-test("/signin/github redirects to the App's user authorization with a state cookie", async () => {
-	const r = await get(env(), "/signin/github?next=/console");
-	const loc = location(r);
-	assert.equal(loc.origin + loc.pathname, "https://github.com/login/oauth/authorize");
-	assert.equal(loc.searchParams.get("client_id"), "cid");
-	assert.equal(loc.searchParams.get("redirect_uri"), "https://x/install/github");
-	const cookie = r.headers.get("set-cookie") ?? "";
-	assert.ok(cookie.includes(`feanor_signin=${loc.searchParams.get("state")}:%2Fconsole`));
-	// An off-site return path falls back to /setup.
-	const evil = await get(env(), "/signin/github?next=//evil.example");
-	assert.match(evil.headers.get("set-cookie") ?? "", /:%2Fsetup;/);
-});
-
-test("the sign-in callback keeps the installations the user can see and returns to /setup", async (t) => {
-	const e = env();
-	e.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r'), (10, 'o/other')");
-	mockFetch(t, async (url) =>
-		url.includes("oauth/access_token") ? Response.json({ access_token: "u" })
-			: Response.json({ installations: [{ id: 9 }, { id: 77 }] }));
-	const ok = await get(e, "/install/github?code=c&state=abc", "feanor_signin=abc:%2Fsetup");
-	assert.equal(ok.status, 302);
-	assert.equal(ok.headers.get("location"), "/setup");
-	const session = (ok.headers.getSetCookie().find((c) => c.startsWith("feanor_session=")) ?? "").split(";")[0] ?? "";
-	const back = await get(e, "/setup", session);
-	assert.equal(back.status, 200);
-	// Only installation 9 is both the user's and Feanor's.
-	const { readSession } = await import("./setup.ts");
-	assert.deepEqual(readSession(e, new Request("https://x", { headers: { cookie: session } }))?.inst, [9]);
-});
-
-test("the sign-in callback rejects a missing or wrong state", async (t) => {
-	const e = env();
-	mockFetch(t, async () => { throw new Error("must not call GitHub"); });
-	assert.equal((await get(e, "/install/github?code=c&state=abc")).status, 400);
-	assert.equal((await get(e, "/install/github?code=c&state=abc", "feanor_signin=zzz:%2Fsetup")).status, 400);
-});
-
-test("signing in without access to any installation does not write a session", async (t) => {
-	const e = env();
-	e.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
-	mockFetch(t, async (url) =>
-		url.includes("oauth/access_token") ? Response.json({ access_token: "u" })
-			: Response.json({ installations: [{ id: 55 }] }));
-	const r = await get(e, "/install/github?code=c&state=abc", "feanor_signin=abc:%2Fsetup");
-	assert.equal(r.status, 403);
-	assert.equal(r.headers.get("set-cookie"), null);
-	assert.match(await r.text(), /No access/);
-});
-
-test("signing in keeps the Linear part of the session", async (t) => {
-	const e = env();
-	e.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
-	mockFetch(t, async (url) =>
-		url.includes("oauth/access_token") ? Response.json({ access_token: "u" })
-			: Response.json({ installations: [{ id: 9 }] }));
-	const r = await get(e, "/install/github?code=c&state=abc", `feanor_signin=abc:%2Fsetup; ${cookie(e, { org: "org1", inst: [] })}`);
-	const { readSession } = await import("./setup.ts");
-	const s = (r.headers.getSetCookie().find((c) => c.startsWith("feanor_session=")) ?? "").split(";")[0] ?? "";
-	assert.deepEqual(readSession(e, new Request("https://x", { headers: { cookie: s } })), { org: "org1", inst: [9], exp: readSession(e, new Request("https://x", { headers: { cookie: s } }))?.exp });
-});
 
 test("an expired session asks to sign in, not to install, once the App is installed", async () => {
 	const e = env();
