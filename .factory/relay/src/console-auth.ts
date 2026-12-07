@@ -14,7 +14,7 @@ import { all } from "./db.ts";
 import { ConsoleSession } from "./schemas/cookies.ts";
 import { RepoRow } from "./schemas/d1.ts";
 import { OAuthToken, RepoPermissions, User } from "./schemas/github.ts";
-import { safeNext } from "./setup.ts";
+import { safeNext } from "./github-install.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
 

@@ -28,3 +28,7 @@ jobs:
   factory:
     uses: Jopgood/feanor/.github/workflows/factory.yml@v1
     secrets: inherit
+    # The Feanor control plane. "Add a project" in the console fills this in;
+    # a FEANOR_RELAY_URL repository variable wins over it.
+    # with:
+    #   relay-url: https://your-feanor-worker.example
