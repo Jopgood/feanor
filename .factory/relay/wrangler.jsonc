@@ -9,7 +9,7 @@
 	// The console: its static build, served by the Worker to a signed-in user (see serveConsole in
 	// src/index.ts). Build it before `wrangler deploy` or `wrangler dev`: `pnpm --dir console build`.
 	// run_worker_first sends every request to the Worker, so the pages need a session too and the
-	// Worker's routes (/api, /setup, /install, /signin, /runner, webhooks) never fall to the assets.
+	// Worker's routes (/api, /install, /signin, /runner, webhooks, the retired /setup) never fall to the assets.
 	"assets": {
 		"directory": "../../console/dist",
 		"binding": "ASSETS",
@@ -29,13 +29,13 @@
 	// App permissions, which Add a project in the console checks: Contents, Pull requests, Issues,
 	// Workflows and Actions write, Metadata read. Secrets write is optional: with it the console sets
 	// the Claude secret (sealed in the browser), without it the user runs `gh secret set`.
-	// Turn on "Redirect on update", so adding repositories on GitHub returns to /install/github.
+	// Set the App's setup URL to <worker>/install/github and turn on "Redirect on update", so an install
+	// or adding repositories on GitHub returns there, and from there to the console's Add a project.
 	// Connect Linear (Add a project): add <worker>/console/auth/linear/callback as a callback URL on
 	// the Linear app.
-	// Setup page: the GitHub App needs "Request user authorization (OAuth) during
-	// installation" on, with callback <worker>/install/github and setup URL <worker>/install/github.
-	// Vars/secrets: GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET. The template PR needs
-	// the App to have Contents, Pull requests and Workflows write. TEMPLATE_REPO (default Jopgood/feanor),
+	// "Request user authorization (OAuth) during installation" is no longer needed; with it on, GitHub
+	// returns to the callback URL instead, so list <worker>/install/github as a callback URL too.
+	// Vars/secrets: GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET. TEMPLATE_REPO (default Jopgood/feanor),
 	// TEMPLATE_REF (default main) and optionally TEMPLATE_TOKEN choose where the template is read from.
 	// Linear: subscribe the app's webhook to "OAuth app" events so an uninstall removes its token.
 	// Optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.

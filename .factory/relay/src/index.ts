@@ -7,8 +7,8 @@
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
-//   GET /signin/github   "Sign in with GitHub" (see github-install.ts).
-//   GET /setup           link a team/project to a repository (see setup.ts).
+//   GET /signin/github   the console's sign-in, then Add a project (see github-install.ts).
+//   /setup, /setup/*     retired: GET redirects to the console's Add a project (/#/add), POST is 410.
 //   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.ts).
 //   /api/*               The console API, behind that sign-in: see api.ts, and projects.ts for Add a project.
 //   GET anything else    The console's static build (console/dist), for a signed-in user;
@@ -24,8 +24,7 @@ import { sendDispatch } from "./dispatch.ts";
 import { handleGithub } from "./github-app.ts";
 import { handleAgent, handleInstall } from "./linear-agent.ts";
 import { handleRunner } from "./runner.ts";
-import { handleGithubInstall, handleSignin } from "./github-install.ts";
-import { handleSetup } from "./setup.ts";
+import { ADD_PROJECT, handleGithubInstall, handleSignin } from "./github-install.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { ErrorMonitorAlert } from "./schemas/error-monitor.ts";
 import { SignedBody } from "./schemas/linear.ts";
@@ -112,6 +111,13 @@ async function answerBodyErrors(handle: () => Promise<Response>): Promise<Respon
 	}
 }
 
+/** The old setup page, replaced by the console's Add a project: GET goes there, a form post is gone. */
+export function retiredSetup(request: Request): Response {
+	if (request.method === "GET" || request.method === "HEAD")
+		return new Response(null, { status: 302, headers: { Location: ADD_PROJECT } });
+	return new Response(`/setup is retired. Add a project in the console: ${new URL(request.url).origin}${ADD_PROJECT}`, { status: 410 });
+}
+
 export default {
 	fetch(request: Request, env: Env): Promise<Response> {
 		return answerBodyErrors(() => route(request, env));
@@ -124,8 +130,8 @@ async function route(request: Request, env: Env): Promise<Response> {
 	if (pathname.startsWith("/api/")) return handleApi(request, env);
 	if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
-	if (pathname === "/signin/github") return handleSignin(request, env);
-	if (pathname.startsWith("/setup")) return handleSetup(request, env);
+	if (pathname === "/signin/github") return handleSignin(request);
+	if (pathname === "/setup" || pathname.startsWith("/setup/")) return retiredSetup(request);
 	if (pathname === "/runner/attachment") return handleRunner(request, env, "");
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");

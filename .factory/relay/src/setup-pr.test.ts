@@ -104,12 +104,6 @@ test("no pull request is opened when both files exist", async (t) => {
 	assert.equal(calls.filter((c) => c.method === "POST").length, 0);
 });
 
-test("without a relay URL the caller is the template as is (the /setup page)", async (t) => {
-	const calls = fakeGitHub(t);
-	await openTemplatePr(env(), "o/r", undefined, auth);
-	assert.equal(posted(calls, "/git/trees")?.tree?.[0]?.content, CALLER);
-});
-
 test("withRelayUrl fills the commented placeholder, or replaces a value, with only the origin", () => {
 	assert.match(withRelayUrl(CALLER, "https://w.example/path?x=1"), /^ {4}with:\n {6}relay-url: "https:\/\/w\.example"$/m);
 	assert.equal(withRelayUrl("    with:\n      relay-url: old\n", "https://w.example"), '    with:\n      relay-url: "https://w.example"\n');

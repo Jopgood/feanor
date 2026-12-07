@@ -9,7 +9,7 @@ import { test, describe } from "node:test";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
-import { ConsoleSession, SetupSession } from "./schemas/cookies.ts";
+import { ConsoleSession } from "./schemas/cookies.ts";
 import { AgentSessionRow, InstallationIdRow, LinkRow, SessionRow, WorkspaceRow } from "./schemas/d1.ts";
 import { ErrorMonitorAlert } from "./schemas/error-monitor.ts";
 import { GitHubWebhook, InstallationEvent, PullRequestReviewEvent, SubmittedReviewEvent } from "./schemas/github-webhooks.ts";
@@ -207,13 +207,11 @@ describe("schemas/cookies.ts", () => {
 	test("session payloads pass, keeping unknown fields; optional ones may be missing", () => {
 		const c = parse(ConsoleSession, { login: "james", id: 7, tok: "x.y", exp: 1, v: 2 }, "cookie");
 		assert.equal(c["v"], 2);
-		assert.deepEqual(parse(SetupSession, { exp: 1 }, "cookie"), { exp: 1 });
-		assert.deepEqual(parse(SetupSession, { org: "o", inst: [1], exp: 1 }, "cookie").inst, [1]);
+		assert.equal(parse(ConsoleSession, { login: "james", id: 7, tok: "x.y", exp: 1 }, "cookie").org, undefined);
 	});
 
 	test("a wrong type names the source and path", () => {
 		rejects(() => parse(ConsoleSession, { login: "", id: 7, tok: "t", exp: 1 }, "console cookie"), "console cookie", "login");
-		rejects(() => parse(SetupSession, { inst: ["1"], exp: 1 }, "setup cookie"), "setup cookie", "inst");
 	});
 });
 

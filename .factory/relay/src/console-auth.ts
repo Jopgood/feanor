@@ -1,13 +1,13 @@
 // Console access: "Sign in with GitHub" for the hosted console, and which repositories a
 // signed-in user may see (specs/console-all-repositories.md).
 //
-//   GET /console/auth/start?next=/path   → GitHub's user authorization (the App's, as /setup uses)
+//   GET /console/auth/start?next=/path   → GitHub's user authorization (the App's)
 //   GET /console/auth/callback           → exchanges the code, sets the console cookie
 //   GET /console/auth/signout            → clears it, then shows /console/auth/signedout
 //   GET /console/auth/linear             → Connect Linear: a Linear user OAuth (read scope)
 //   GET /console/auth/linear/callback    → stores that user's Linear workspace in the console cookie
 //
-// The cookie is signed, separate from `feanor_session`, and holds the GitHub login, user id and
+// The cookie is signed and holds the GitHub login, user id and
 // the user's OAuth token, encrypted. `visibleRepos` is the one function that decides access.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
@@ -122,7 +122,7 @@ export async function visibleRepos(
 
 // ---------- sign in ----------
 
-// Only same-origin paths; the console's fallback is its front page, not /setup.
+// Only same-origin paths; the console's fallback is its front page.
 const safeIn = (n: string | null) => (n && safeNext(n) === n ? n : "/");
 
 const redirect = (to: string, ...cookies: string[]) => {

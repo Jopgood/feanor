@@ -632,7 +632,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 	const viaRelay = Boolean(relayUrl()) && !DRY;
 	if (state.linear && !relayUrl() && !DRY)
 		console.log(
-			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Set the FEANOR_RELAY_URL repository variable to the relay's URL.",
+			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Pass the relay's URL as the caller's relay-url input (the setup pull request from Add a project in the console does this), or set the FEANOR_RELAY_URL repository variable.",
 		);
 	const warnRelay = (e: unknown) => console.log(`::warning::Relay report failed: ${errorText(e)}`);
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
