@@ -40,10 +40,11 @@ export const SEALED_OVERHEAD = 48;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /**
- * `PUT /api/projects/:owner/:repo/secret`: the value sealed in the browser. Error messages never
+ * `PUT /api/projects/:owner/:repo/secret`: the value sealed in the browser. Strict, unlike the other
+ * schemas, so a body carrying anything else (a plain value) is refused. Error messages never
  * repeat the value.
  */
-export const SecretBody = z.object({
+export const SecretBody = z.strictObject({
 	name: z.enum(SECRET_NAMES),
 	encrypted_value: z
 		.string()

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleConsoleAuth, readConsoleSession } from "./console-auth.ts";
-import { testEnv } from "./testing.ts";
+import { saveWorkspace } from "./config.ts";
+import { consoleCookie, handleConsoleAuth, readConsoleSession } from "./console-auth.ts";
+import { d1, mockFetch, testEnv } from "./testing.ts";
+import type { TestEnv } from "./testing.ts";
 import type { FetchFn } from "./types/fetch.ts";
 
 const env = testEnv({ GITHUB_APP_CLIENT_ID: "cid", GITHUB_APP_CLIENT_SECRET: "sec", TOKEN_ENCRYPTION_KEY: "k" });
@@ -44,4 +46,48 @@ test("signout clears the console cookie", async () => {
 	const page = await handleConsoleAuth(at("/console/auth/signedout"), testEnv());
 	assert.equal(page.status, 200);
 	assert.match(await page.text(), /href="\/console\/auth\/start\?next=%2F"/);
+});
+
+// ---------- Connect Linear ----------
+
+async function linearEnv(): Promise<{ e: TestEnv; session: string }> {
+	const e: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", LINEAR_CLIENT_ID: "lid", LINEAR_CLIENT_SECRET: "lsec", GITHUB_APP_CLIENT_ID: "cid", GITHUB_APP_CLIENT_SECRET: "sec" };
+	await saveWorkspace(e, "org1", "app1", { access_token: "app" });
+	const session = (await consoleCookie(e, { login: "me", id: 1, token: "t" })).split(";")[0] ?? "";
+	return { e, session };
+}
+
+test("Connect Linear asks Linear for a read-only user authorization", async () => {
+	const { e, session } = await linearEnv();
+	const r = await handleConsoleAuth(at("/console/auth/linear", session), e);
+	const to = new URL(r.headers.get("location") ?? "");
+	assert.equal(to.origin + to.pathname, "https://linear.app/oauth/authorize");
+	assert.equal(to.searchParams.get("scope"), "read");
+	assert.equal(to.searchParams.get("actor"), "user");
+	assert.equal(to.searchParams.get("redirect_uri"), "https://relay.example/console/auth/linear/callback");
+	assert.match(r.headers.get("set-cookie") ?? "", new RegExp(`feanor_linear_state=${to.searchParams.get("state")};`));
+	// Signed out: sign in to GitHub first, then come back to Add a project.
+	assert.equal((await handleConsoleAuth(at("/console/auth/linear"), e)).headers.get("location"), "/console/auth/start?next=%2F%23%2Fadd");
+});
+
+test("the Connect Linear callback stores the workspace in the console session when Feanor is added to it", async (t) => {
+	const { e, session } = await linearEnv();
+	let org = "org1";
+	mockFetch(t, (url) =>
+		url === "https://api.linear.app/oauth/token" ? Response.json({ access_token: "user" }) : Response.json({ data: { organization: { id: org, name: "Acme" } } }));
+	const cookie = `${session}; feanor_linear_state=s1`;
+	assert.equal((await handleConsoleAuth(at("/console/auth/linear/callback?code=c&state=bad", cookie), e)).status, 400);
+	const r = await handleConsoleAuth(at("/console/auth/linear/callback?code=c&state=s1", cookie), e);
+	assert.equal(r.status, 302);
+	assert.equal(r.headers.get("location"), "/#/add");
+	const set = r.headers.getSetCookie().find((c) => c.startsWith("feanor_console=")) ?? "";
+	const s = readConsoleSession(e, at("/", set.split(";")[0]));
+	assert.equal(s?.org, "org1");
+	assert.equal(s?.login, "me");
+	// A workspace that hasn't added Feanor gets "Add to Linear" and no session change.
+	org = "org9";
+	const missing = await handleConsoleAuth(at("/console/auth/linear/callback?code=c&state=s1", cookie), e);
+	assert.equal(missing.status, 409);
+	assert.match(await missing.text(), /\/install\/linear/);
+	assert.equal(missing.headers.get("set-cookie"), null);
 });
