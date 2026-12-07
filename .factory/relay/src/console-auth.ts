@@ -4,27 +4,41 @@
 //   GET /console/auth/start?next=/path   → GitHub's user authorization (the App's, as /setup uses)
 //   GET /console/auth/callback           → exchanges the code, sets the console cookie
 //   GET /console/auth/signout            → clears it, then shows /console/auth/signedout
+//   GET /console/auth/linear             → Connect Linear: a Linear user OAuth (read scope)
+//   GET /console/auth/linear/callback    → stores that user's Linear workspace in the console cookie
 //
 // The cookie is signed, separate from `feanor_session`, and holds the GitHub login, user id and
 // the user's OAuth token, encrypted. `visibleRepos` is the one function that decides access.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
+import { exchangeCode } from "./config.ts";
 import { decrypt, encrypt } from "./crypto.ts";
-import { all } from "./db.ts";
-import { ConsoleSession } from "./schemas/cookies.ts";
-import { RepoRow } from "./schemas/d1.ts";
-import { OAuthToken, RepoPermissions, User } from "./schemas/github.ts";
+import { all, first } from "./db.ts";
+import { errorText } from "./errors.ts";
 import { safeNext } from "./github-install.ts";
+import { gql } from "./linear-agent.ts";
+import { ConsoleSession } from "./schemas/cookies.ts";
+import { AnyRow, RepoRow } from "./schemas/d1.ts";
+import { OAuthToken, RepoPermissions, User } from "./schemas/github.ts";
+import { Organization } from "./schemas/linear.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
 
 const COOKIE = "feanor_console";
 const STATE = "feanor_console_state";
+const LINEAR_STATE = "feanor_linear_state";
 const MAX_AGE = 60 * 60 * 24 * 7;
 export const VISIBLE_TTL_MS = 60_000;
 const GH = { Accept: "application/vnd.github+json", "User-Agent": "feanor-relay" };
 
 const sign = (env: Env, payload: string) => createHmac("sha256", env.TOKEN_ENCRYPTION_KEY ?? "").update(payload).digest("base64url");
+
+/** A signed Set-Cookie value for `session`, expiring with it. */
+function signedCookie(env: Env, session: ConsoleSession, now: number): string {
+	const payload = Buffer.from(JSON.stringify(session)).toString("base64url");
+	const maxAge = Math.max(0, Math.floor((session.exp - now) / 1000));
+	return `${COOKIE}=${payload}.${sign(env, payload)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+}
 
 /** A Set-Cookie value for a console session `{ login, id, token }`; the token is encrypted. */
 export async function consoleCookie(
@@ -32,10 +46,12 @@ export async function consoleCookie(
 	{ login, id, token }: { login: string; id: number; token: string },
 	now: number = Date.now(),
 ): Promise<string> {
-	const body = { login, id, tok: await encrypt(env.TOKEN_ENCRYPTION_KEY, token), exp: now + MAX_AGE * 1000 };
-	const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
-	return `${COOKIE}=${payload}.${sign(env, payload)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${MAX_AGE}`;
+	return signedCookie(env, { login, id, tok: await encrypt(env.TOKEN_ENCRYPTION_KEY, token), exp: now + MAX_AGE * 1000 }, now);
 }
+
+/** The same session with its Linear workspace set (Connect Linear, or the Linear app install). */
+export const consoleCookieWithOrg = (env: Env, session: ConsoleSession, org: string, now: number = Date.now()): string =>
+	signedCookie(env, { ...session, org }, now);
 
 /** The verified session `{ login, id, tok, exp }` from a request's cookie, or null. */
 export function readConsoleSession(env: Env, request: Request, now: number = Date.now()): ConsoleSession | null {
@@ -58,6 +74,10 @@ export function readConsoleSession(env: Env, request: Request, now: number = Dat
 
 const visible = new Map<number, { at: number; repos: string[] }>(); // user id → { at, repos }
 export const clearVisibleCache = (): void => visible.clear();
+/** Drops one user's cached repositories, after a link changes, so the switcher shows it at once. */
+export const forgetVisible = (userId: number): void => {
+	visible.delete(userId);
+};
 
 /**
  * The linked repositories the user can see: in `links`, with the GitHub App installed, and writable
@@ -127,6 +147,7 @@ export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: F
 	// Not back to "/": that signs in again at once, since GitHub skips the prompt for an authorized App.
 	if (url.pathname === "/console/auth/signout") return redirect("/console/auth/signedout", clear(COOKIE, "/"));
 	if (url.pathname === "/console/auth/signedout") return signedOut();
+	if (url.pathname === "/console/auth/linear" || url.pathname === "/console/auth/linear/callback") return connectLinear(request, env);
 	if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_CLIENT_SECRET || !env.TOKEN_ENCRYPTION_KEY)
 		return text("GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY must be set.", 500);
 	const redirectUri = `${url.origin}/console/auth/callback`;
@@ -170,4 +191,58 @@ export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: F
 		);
 	}
 	return text("not found", 404);
+}
+
+// ---------- Connect Linear (specs/add-a-project.md, behavior 5) ----------
+
+const ADD = "/#/add";
+const page = (body: string, status = 200) =>
+	new Response(
+		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connect Linear · Feanor</title>
+<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">${body}`,
+		{ status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+	);
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * Connect Linear: a Linear user OAuth with the read scope, only to learn which workspace the user is
+ * in. That workspace must have added Feanor (`workspaces`); then it is stored in the console cookie.
+ * The user's Linear token is used once and not kept.
+ */
+async function connectLinear(request: Request, env: Env): Promise<Response> {
+	const url = new URL(request.url);
+	const session = readConsoleSession(env, request);
+	if (!session) return redirect(`/console/auth/start?next=${encodeURIComponent(ADD)}`);
+	if (!env.LINEAR_CLIENT_ID || !env.LINEAR_CLIENT_SECRET) return text("LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET must be set.", 500);
+	const redirectUri = `${url.origin}/console/auth/linear/callback`;
+
+	if (url.pathname === "/console/auth/linear") {
+		const state = crypto.randomUUID();
+		const q = new URLSearchParams({ client_id: env.LINEAR_CLIENT_ID, redirect_uri: redirectUri, response_type: "code", scope: "read", actor: "user", state });
+		return redirect(
+			`https://linear.app/oauth/authorize?${q}`,
+			`${LINEAR_STATE}=${state}; HttpOnly; Secure; SameSite=Lax; Path=/console/auth/linear; Max-Age=600`,
+		);
+	}
+
+	const state = new RegExp(`(?:^|; *)${LINEAR_STATE}=([^;]+)`).exec(request.headers.get("cookie") ?? "")?.[1];
+	const code = url.searchParams.get("code");
+	if (!code || !state || state !== url.searchParams.get("state"))
+		return page(`<p>Bad Connect Linear request. <a href="/console/auth/linear">Start again</a>.</p>`, 400);
+	let org: { id: string; name?: string | undefined };
+	try {
+		const t = await exchangeCode(env, code, redirectUri);
+		org = parse(Organization, await gql(t.access_token, "{ organization { id name } }"), "Linear organization").organization;
+	} catch (e) {
+		console.log(`connect linear: ${errorText(e)}`);
+		return page(`<p>Linear didn't accept the sign-in. <a href="/console/auth/linear">Try again</a>.</p>`, 502);
+	}
+	const installed = await first(AnyRow, env.DB.prepare("SELECT 1 FROM workspaces WHERE linear_org_id = ?").bind(org.id), "workspaces");
+	if (!installed)
+		return page(
+			`<h1 style="font-size:1.25rem">Add Feanor to ${esc(org.name ?? "your Linear workspace")} first</h1>
+<p>Feanor isn't added to this Linear workspace yet. <a href="/install/linear">Add to Linear</a>, then <a href="/console/auth/linear">connect again</a>.</p>`,
+			409,
+		);
+	return redirect(ADD, consoleCookieWithOrg(env, session, org.id), clear(LINEAR_STATE, "/console/auth/linear"));
 }

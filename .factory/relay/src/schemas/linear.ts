@@ -76,6 +76,9 @@ const Id = z.looseObject({ id: z.string() });
 
 export const OrganizationViewer = z.looseObject({ organization: Id, viewer: Id });
 
+/** `{ organization { id name } }`, read with a user's token (Connect Linear). */
+export const Organization = z.looseObject({ organization: Id.extend({ name: z.string().optional() }) });
+
 /** An issue's team and project, to find its link. */
 export const IssueScope = z.looseObject({ issue: z.looseObject({ team: Id, project: Id.nullish() }) });
 
