@@ -1,13 +1,13 @@
 {
 	"name": "feanor-relay",
-	"main": "src/index.js",
+	"main": "src/index.ts",
 	"compatibility_date": "2026-11-01",
 	"compatibility_flags": ["nodejs_compat"],
 	// GITHUB_REPO is only where /error-monitor alerts are dispatched; everything else names its repository.
 	"vars": { "GITHUB_REPO": "Jopgood/feanor" },
 	"observability": { "enabled": true },
 	// The console: its static build, served by the Worker to a signed-in user (see serveConsole in
-	// src/index.js). Build it before `wrangler deploy` or `wrangler dev`: `pnpm --dir console build`.
+	// src/index.ts). Build it before `wrangler deploy` or `wrangler dev`: `pnpm --dir console build`.
 	// run_worker_first sends every request to the Worker, so the pages need a session too and the
 	// Worker's routes (/api, /setup, /install, /signin, /runner, webhooks) never fall to the assets.
 	"assets": {

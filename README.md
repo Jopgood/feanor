@@ -66,7 +66,8 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
 3. **Create the D1 database and apply the migrations** in `.factory/relay/migrations/`, then bind it as `DB` in `wrangler.jsonc`:
 
 ```sh
-pnpm install --dir .factory/runner --no-lockfile   # the relay bundles the runner's yaml and zod
+pnpm install --dir .factory/runner --no-lockfile   # the relay bundles the runner's state, yaml and zod
+pnpm install --dir .factory/relay --frozen-lockfile # the relay's own zod, and the pinned wrangler
 cd .factory/relay
 npx wrangler d1 create feanor
 npx wrangler d1 migrations apply feanor --remote
@@ -74,7 +75,7 @@ pnpm install --dir ../../console --frozen-lockfile
 pnpm --dir ../../console build   # the Worker serves the console's build; deploy fails without it
 ```
 
-4. **Set the variables and secrets**, then deploy with `npx wrangler deploy` (rebuild the console first whenever it changes): `GITHUB_APP_SLUG` as a var; `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. `TEMPLATE_REPO` and `TEMPLATE_REF` choose where the installer reads the template from. Optionally `MONITOR_WEBHOOK_SECRET` (a Standard Webhooks `whsec_` secret) enables `/error-monitor`.
+4. **Set the variables and secrets**, then deploy with `npx wrangler deploy` from `.factory/relay` (rebuild the console first whenever it changes). Wrangler bundles `src/index.ts` directly; there is no build step. `pnpm typecheck` there checks the Worker, and `npx wrangler deploy --dry-run` bundles it without deploying. A webhook body that fails its schema now gets `400` with the failing fields, and is logged; check the Worker's logs if Linear or GitHub reports failed deliveries after a deploy. Set: `GITHUB_APP_SLUG` as a var; `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. `TEMPLATE_REPO` and `TEMPLATE_REF` choose where the installer reads the template from. Optionally `MONITOR_WEBHOOK_SECRET` (a Standard Webhooks `whsec_` secret) enables `/error-monitor`.
 5. **Install both apps and link repositories.** Open `https://<your worker>/install/linear` and `https://<your worker>/install/github`, then `https://<your worker>/setup` to link a Linear team or project to a repository and open the template pull request, as in "Use the hosted Feanor".
 6. **Open the console.** Add `https://<your worker>/console/auth/callback` as a callback URL on the GitHub App, then open `https://<your worker>/` and sign in with GitHub. See [`console/README.md`](console/README.md#hosting).
 7. **Connect the repository.** Set the repository variable `FEANOR_RELAY_URL` to your Worker's URL, so runs report back through it. The runner posts to Linear only through the relay: with `FEANOR_RELAY_URL` unset it posts nothing. Add the Claude secret (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) as above.

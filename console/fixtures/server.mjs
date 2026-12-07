@@ -1,4 +1,4 @@
-// Fixture API for the console: the real relay API (.factory/relay/src/api.js)
+// Fixture API for the console: the real relay API (.factory/relay/src/api.ts)
 // running against a fake GitHub with two linked repositories and seeded tasks, so
 // every view can be shown and every action tried without a token or real runs.
 //
@@ -10,8 +10,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { handleApi } from "../../.factory/relay/src/api.js";
-import { consoleCookie } from "../../.factory/relay/src/console-auth.js";
+import { handleApi } from "../../.factory/relay/src/api.ts";
+import { consoleCookie } from "../../.factory/relay/src/console-auth.ts";
 import { writeState } from "../../.factory/runner/state.ts";
 
 const FEANOR = "Jopgood/feanor";

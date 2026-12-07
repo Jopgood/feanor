@@ -1,0 +1,51 @@
+{
+	"type": "AgentSessionEvent",
+	"action": "created",
+	"createdAt": "2026-12-07T08:58:12.412Z",
+	"organizationId": "5c0c8f9e-3d0b-4a57-9a1c-2f4f4c9e1a10",
+	"oauthClientId": "0b1d7a3e-6f1e-4b5f-8c5e-7d4a2e9b3c11",
+	"appUserId": "8d6f2c1a-4b3e-4f5a-9c7d-1e2f3a4b5c6d",
+	"webhookTimestamp": 1796633892412,
+	"webhookId": "7f3e2d1c-0b9a-4e8d-a7c6-b5a4f3e2d1c0",
+	"agentSession": {
+		"id": "1f3f509f-4169-4f3d-b317-a948735ba62f",
+		"createdAt": "2026-12-07T08:58:12.301Z",
+		"updatedAt": "2026-12-07T08:58:12.301Z",
+		"archivedAt": null,
+		"creatorId": "3a2b1c0d-9e8f-4a7b-b6c5-d4e3f2a1b0c9",
+		"appUserId": "8d6f2c1a-4b3e-4f5a-9c7d-1e2f3a4b5c6d",
+		"commentId": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+		"issueId": "a9b8c7d6-e5f4-4a3b-9c2d-1e0f9a8b7c6d",
+		"status": "pending",
+		"startedAt": null,
+		"endedAt": null,
+		"type": "commentThread",
+		"summary": null,
+		"sourceMetadata": null,
+		"organizationId": "5c0c8f9e-3d0b-4a57-9a1c-2f4f4c9e1a10",
+		"creator": {
+			"id": "3a2b1c0d-9e8f-4a7b-b6c5-d4e3f2a1b0c9",
+			"name": "James Hopgood",
+			"avatarUrl": null,
+			"url": "https://linear.app/jopgood/profiles/james"
+		},
+		"comment": {
+			"id": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+			"body": "@feanor take this one",
+			"userId": "3a2b1c0d-9e8f-4a7b-b6c5-d4e3f2a1b0c9",
+			"issueId": "a9b8c7d6-e5f4-4a3b-9c2d-1e0f9a8b7c6d"
+		},
+		"issue": {
+			"id": "a9b8c7d6-e5f4-4a3b-9c2d-1e0f9a8b7c6d",
+			"title": "Migrate the relay Worker to TypeScript",
+			"teamId": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+			"team": { "id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b", "key": "JOP", "name": "Jopgood" },
+			"identifier": "JOP-95",
+			"url": "https://linear.app/jopgood/issue/JOP-95/migrate-the-relay-worker-to-typescript",
+			"description": "Step 2 of 3 of JOP-72."
+		}
+	},
+	"previousComments": [],
+	"guidance": null,
+	"promptContext": "<issue identifier=\"JOP-95\"><title>Migrate the relay Worker to TypeScript</title></issue>"
+}
