@@ -4,11 +4,12 @@
 // holds no Linear credential.
 //
 //   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
-//   /runner/activity  {issue, type, body}      an activity in the task's agent session
+//   /runner/activity  {issue, type, body, options?}  an activity in the task's agent session
 //   /runner/state     {issue, stage, status}   a progress thought in the session
 //   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
 //   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
+import { selectOptions } from "../../runner/activity.ts";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { agentConfig, installationToken, linkedOrg } from "./config.ts";
@@ -186,7 +187,12 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		if (!session.agent_session_id) return text("no agent session", 404);
 		if (route === "activity") {
 			const p = parseBody(RunnerActivity, json, "runner activity");
-			await postActivity(cfg.appToken, session.agent_session_id, { type: p.type, body: p.body.slice(0, 9500) });
+			const options = p.type === "elicitation" ? selectOptions(p.options) : [];
+			await postActivity(cfg.appToken, session.agent_session_id, {
+				type: p.type,
+				body: p.body.slice(0, 9500),
+				...(options.length && { options }),
+			});
 		} else {
 			const stage = String(parseBody(RunnerState, json, "runner state").stage ?? "").slice(0, 60);
 			if (!stage) return text("bad request", 400);

@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { createStepIssues } from "./sub-issues.ts";
-import { activityFor } from "./activity.ts";
+import { activityFor, MAX_LABEL, MAX_OPTIONS } from "./activity.ts";
 import { isMention, mentionConfig } from "./mention.ts";
 import { readState, writeState } from "./state.ts";
 import { ensureAppToken } from "./app-token.ts";
@@ -474,7 +474,9 @@ End your final reply with exactly one fenced \`json\` block:
 ${(stage.outputs ?? "report: what you did, and links.").trim()}
 
 \`next\` is \`"wait"\` or one of these routes:
-${routeLines}`;
+${routeLines}
+
+When \`next\` is \`"wait"\` and your question has a few clear answers, also add \`"options"\`: up to ${MAX_OPTIONS} choices, recommended first, for example \`[{ "label": "Go with the recommendations", "reply": "go with the recommendations" }]\`. Keep each \`label\` short (at most ${MAX_LABEL} characters). Each \`reply\` is sent as the requester's answer, so it must make sense on its own. The requester can still type any other reply, so \`message\` must still ask the question in full. Leave \`options\` out for open questions.`;
 }
 
 function runClaude(prompt: string, workerName: string, def: Definition, stageName: string): ClaudeRun {
@@ -680,7 +682,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			const posted = !state.linear || next === "wait" || next === "end";
 			if (!state.linear) comment(task.issue, text);
 			else if (viaRelay) {
-				const act = activityFor({ failed: run.failed, next, message, outputs: stageOutputs });
+				const act = activityFor({ failed: run.failed, next, message, outputs: stageOutputs, options: result?.options });
 				await (state.agentSession
 					? report("activity", { issue: task.issue, ...act })
 					: report("message", { issue: task.issue, text, thread: state.linearThread })

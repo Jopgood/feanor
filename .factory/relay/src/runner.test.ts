@@ -81,6 +81,42 @@ test("a valid token posts to the right agent session", async (t) => {
 	assert.deepEqual(linear[2]?.variables.i, { issueId: "lin-issue", body: "hello", parentId: "c1" });
 });
 
+test("an elicitation's options post as Linear's select signal", async (t) => {
+	const { env, linear } = await setup(t);
+	const options = [
+		{ label: "Go with the recommendations", value: "go with the recommendations" },
+		{ label: "  ", value: "change the first one" },
+		{ label: "Duplicate", value: "go with the recommendations" },
+		{ label: "Blank", value: " " },
+		...["a", "b", "c", "d"].map((v) => ({ label: v, value: v })),
+	];
+	let r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options }, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(linear[0]?.variables.i, {
+		agentSessionId: "sess1",
+		content: { type: "elicitation", body: "Which?" },
+		signal: "select",
+		signalMetadata: {
+			options: [
+				{ label: "Go with the recommendations", value: "go with the recommendations" },
+				{ label: "change the first one", value: "change the first one" },
+				{ label: "a", value: "a" },
+				{ label: "b", value: "b" },
+				{ label: "c", value: "c" },
+			],
+		},
+	});
+	// Options on any other activity type, or an empty list, post no signal.
+	r = await post(env, "activity", { issue: 7, type: "response", body: "done", options }, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(linear[1]?.variables.i, { agentSessionId: "sess1", content: { type: "response", body: "done" } });
+	r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options: [] }, token());
+	assert.deepEqual(linear[2]?.variables.i, { agentSessionId: "sess1", content: { type: "elicitation", body: "Which?" } });
+	// Malformed options are a bad request.
+	r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options: [{ label: "x" }] }, token());
+	assert.equal(r.status, 400);
+});
+
 test("/runner validates the payload", async (t) => {
 	const { env } = await setup(t);
 	assert.equal((await post(env, "activity", { issue: 7, type: "bogus", body: "x" }, token())).status, 400);
