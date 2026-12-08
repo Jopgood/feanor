@@ -6,6 +6,7 @@
 //   POST /linear-agent   Linear agent sessions (see linear-agent.ts).
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
+//   GET /runner/attachment|issue   Linear reads for the runner, same authentication.
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
 //   GET /signin/github   "Sign in with GitHub" (see github-install.ts).
 //   GET /setup           link a team/project to a repository (see setup.ts).
@@ -126,7 +127,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
 	if (pathname === "/signin/github") return handleSignin(request, env);
 	if (pathname.startsWith("/setup")) return handleSetup(request, env);
-	if (pathname === "/runner/attachment") return handleRunner(request, env, "");
+	if (pathname === "/runner/attachment" || pathname === "/runner/issue") return handleRunner(request, env, "");
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");
 	const body = await request.text();
