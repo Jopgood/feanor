@@ -56,7 +56,7 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<name> # or: ANTHROPIC_API_
 
 **Remove project** on the same page deletes the repository's Linear links in your workspace and links to the installation's settings on GitHub, where you remove the repository from the App. It doesn't touch the repository: `.factory/`, the workflow and the secret stay.
 
-`@feanor` is the documented mention. `@factory` still works as an alias. The old `/setup` page is retired: it redirects to Add a project.
+`@feanor` is the documented mention. `@factory` still works as an alias.
 
 ### What the GitHub App asks for
 

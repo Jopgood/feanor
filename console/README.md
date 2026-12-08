@@ -11,7 +11,7 @@ A web console for watching and steering the factory: tasks, their threads and ga
 
 ## Hosting
 
-The relay Worker serves the console's build (`console/dist`) as [Worker static assets](https://developers.cloudflare.com/workers/static-assets/), from the same origin as `/api`, so there is no CORS and no second deployment. `run_worker_first` is on: the Worker sees every request, answers its own routes (`/api`, `/console/auth`, `/install`, `/signin`, `/runner`, the webhooks, and the retired `/setup`, which redirects to `#/add`) and hands the rest to the build, with the single-page-app fallback, only when the request has a console session. Without one, a page redirects to `/console/auth/start` and back after sign-in; a 401 from `/api` does the same from inside the page, keeping the address. "Sign out" in the sidebar footer goes to `/console/auth/signout`, which clears the cookie and shows a signed-out page. It doesn't return to the console, since GitHub would sign you straight back in.
+The relay Worker serves the console's build (`console/dist`) as [Worker static assets](https://developers.cloudflare.com/workers/static-assets/), from the same origin as `/api`, so there is no CORS and no second deployment. `run_worker_first` is on: the Worker sees every request, answers its own routes (`/api`, `/console/auth`, `/install`, `/signin`, `/runner`, the webhooks) and hands the rest to the build, with the single-page-app fallback, only when the request has a console session. Without one, a page redirects to `/console/auth/start` and back after sign-in; a 401 from `/api` does the same from inside the page, keeping the address. "Sign out" in the sidebar footer goes to `/console/auth/signout`, which clears the cookie and shows a signed-out page. It doesn't return to the console, since GitHub would sign you straight back in.
 
 Deploy, build first, as `wrangler` uploads whatever is in `console/dist`. The build also typechecks the fixtures server, which reads the runner's and the relay's source, so install both first:
 
@@ -27,7 +27,7 @@ Once, on the GitHub App: add `<worker>/console/auth/callback` as a callback URL,
 
 ### Adding a project
 
-`#/add` is where a repository joins Feanor (`specs/add-a-project.md`); the README's [Use the hosted Feanor](../README.md#use-the-hosted-feanor) walks through it. Every install path ends there: the GitHub App's setup URL (`/install/github`, after an install or "Add repositories on GitHub"), the Linear install (`/install/linear`), and the old `/setup` and `/signin/github` addresses, which redirect to it. A POST to `/setup` returns 410. Each step reads live data, so nothing about a half-finished setup is stored: open `#/add/owner/name` again to pick it up.
+`#/add` is where a repository joins Feanor (`specs/add-a-project.md`); the README's [Use the hosted Feanor](../README.md#use-the-hosted-feanor) walks through it. Every install path ends there: the GitHub App's setup URL (`/install/github`, after an install or "Add repositories on GitHub"), the Linear install (`/install/linear`), and `/signin/github`. Each step reads live data, so nothing about a half-finished setup is stored: open `#/add/owner/name` again to pick it up.
 
 ### Self-hosting
 

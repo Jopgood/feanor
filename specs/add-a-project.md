@@ -1,7 +1,7 @@
 # Add a project from the console
 
 ## Summary
-Today a repository joins Feanor in four steps across GitHub, the Worker's `/setup` page and the `gh` CLI. This change puts them in one console flow, **Add a project**: pick a repository, link a Linear team or project, review and merge the setup pull request, and add the Claude secret. The browser seals the secret, so the Worker only ever sees ciphertext. Each step's state comes from live data, so you can pick a half-finished setup up again. The same page removes a project. `/setup` redirects to the console. Part of JOP-64.
+Today a repository joins Feanor in four steps across GitHub, the Worker's `/setup` page and the `gh` CLI. This change puts them in one console flow, **Add a project**: pick a repository, link a Linear team or project, review and merge the setup pull request, and add the Claude secret. The browser seals the secret, so the Worker only ever sees ciphertext. Each step's state comes from live data, so you can pick a half-finished setup up again. The same page removes a project. `/setup` is removed. Part of JOP-64.
 
 ## Behavior
 1. **Entry.** The console sidebar has an **Add a project** item, at `#/add`. It uses the console's existing GitHub sign-in (`feanor_console`). `#/add/owner/name` opens the flow for one repository, and the address keeps the repository.
@@ -33,7 +33,7 @@ Today a repository joins Feanor in four steps across GitHub, the Worker's `/setu
 9. **Relay URL.** The setup pull request's caller passes `with: relay-url: <worker origin>` to the reusable workflow. `factory.yml` declares the `relay-url` input (optional, string) and sets `FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL || inputs.relay-url }}`, so an existing variable still wins. The template's `factory-caller.yml` carries a placeholder line that `openTemplatePr` fills in with the request's origin.
 10. **Each step shows its state:** done, to do, or blocked (with the reason). Opening `#/add/owner/name` again resumes at the first step that isn't done. No wizard state is stored on the server.
 11. **Remove a project.** On `#/add/owner/name`, **Remove project** asks for confirmation, then deletes every `links` row for the repository in the session's Linear org. It then shows a link to the installation's settings page for removing the repository from the App. It doesn't delete `.factory/`, the workflow, the secret or `installations` rows. Links in other Linear orgs remain, and the page says so if there are any.
-12. **`/setup` retired.** `GET /setup` and `/setup/*` redirect (302) to `/#/add`. A POST to them returns 410. The HTML page and the `feanor_session` cookie are removed. `/install/github` (and its sign-in path) and `/install/linear` stay, and end at `/#/add` instead of `/setup`.
+12. **`/setup` removed.** There is no `/setup` route and no redirect: the product has no users yet, so no old link needs to keep working. The HTML page and the `feanor_session` cookie are removed. `/install/github` (and its sign-in path) and `/install/linear` stay, and end at `/#/add` instead of `/setup`.
 13. **Errors.** A GitHub or Linear call that fails shows that step's error with **Try again**, and the other steps still render. A bad request body returns 400 with the error text (`parseBody`).
 
 ## Technical design
@@ -50,7 +50,7 @@ Today a repository joins Feanor in four steps across GitHub, the Worker's `/setu
 - `linear-agent.ts`: the install callback no longer writes `feanor_session`. It sets the console session's org when there is a console session, and redirects to `/#/add`. Add a `/console/auth/linear` start and callback for **Connect Linear** (user OAuth, read scope).
 - `console-auth.ts`, `schemas/cookies.ts`: `ConsoleSession` gains an optional `org`.
 - `github-app.ts`: `installationInfo(env, id)` reads `GET /app/installations/{id}` with the App JWT. `REQUIRED_PERMISSIONS` and `REQUIRED_EVENTS` live in `types/permissions.ts`.
-- `index.ts`: route `/setup*` to the redirect or the 410.
+- `index.ts`: drop the `/setup*` route.
 - `schemas/github.ts`: add zod schemas for installation info, user installation repositories, PR files, branch rules, the secrets list, the public key and the merge response. `schemas/api.ts` (or `body.ts` callers) gets the request bodies above.
 - `wrangler.jsonc` comments: list the permissions and events, Secrets as optional, and "Redirect on update".
 
@@ -74,7 +74,7 @@ Today a repository joins Feanor in four steps across GitHub, the Worker's `/setu
 - **Secrets: optional Secrets write (with Secrets read)**, over Secrets read only and over no Secrets permission. Write is the only way to set the secret from the console. Read is needed for both the status and the public key. Without either, the command plus **Mark done** still finishes the flow.
 - **Existing `.factory/` or caller: read-only comparison, and add only the missing files**, over proposing edits. A repository's own settings are never overwritten.
 - **Blocked merge: explain, link and recheck on visit**, over polling and auto-merge. No background work, and nothing merges without a click.
-- **`/setup`: redirect to the console and delete the page and `feanor_session`**, over keeping both. One flow, one session.
+- **`/setup`: delete the page, `feanor_session` and the route**, over keeping a redirect. The product isn't launched, so no old address needs one. One flow, one session.
 - **Remove: unlink plus a link to GitHub's installation settings**, over unlink only. GitHub doesn't let an App remove itself from a repository, so a link is the most the console can do.
 - **Relay URL: a `relay-url` workflow input written by the setup PR**, over setting a variable through the API (that needs Variables write). The existing variable wins, so configured repositories don't change.
 - **Who: installation access plus repository admin**, over installation access alone, because merging and setting secrets act as the App.
@@ -110,7 +110,7 @@ Today a repository joins Feanor in four steps across GitHub, the Worker's `/setu
   - Link: the upsert, a move without `confirm` returns 409 naming the other repository, and a move with `confirm` works. Unlink deletes only the session org's rows.
   - Setup PR: the files are added only when missing, the caller's `relay-url` is filled in, existing files are returned read-only, `mergeable_state` and branch rules map to blockers, and a 405 merge response becomes a step error.
   - Secret: only allowed names, a value that isn't base64 or is too short returns 400, the body forwarded to GitHub equals the request's `{encrypted_value, key_id}`, nothing is written to D1, and a spy on `console.log` and `console.error` never sees `encrypted_value` or the body.
-  - `/setup` returns 302 to `/#/add`, a POST returns 410, and no response sets `feanor_session`.
+  - no response sets `feanor_session`, and the install callbacks end at `/#/add`.
 - **Workflow:** `relay-url` reaches `FEANOR_RELAY_URL` when the variable is unset, and the variable wins when it's set. Check this with a test run on a scratch repository, or with `actionlint` plus a reviewed expression.
 - **Console tests:** `route.test.ts` covers `#/add` and `#/add/o/n`. `seal.test.ts` seals with a generated key pair and opens with `crypto_box_seal_open` to get the value back, checks the output differs from the input, and checks that the request body the client builds has no plain value.
 - **Fixtures** check that the secret route never receives a field other than `name`, `encrypted_value` and `key_id`.
@@ -121,4 +121,4 @@ Today a repository joins Feanor in four steps across GitHub, the Worker's `/setu
 ## Delivery
 1. **Relay API and workflow input.** `projects.ts` and the `/api/projects/*` routes, `setup-pr.ts` (state and merge), `installationInfo` and the permissions check, the secret key and set routes, Connect Linear, the `relay-url` input in `factory.yml` and the caller template, with the relay tests. `/setup` stays as it is. Verify with the relay tests and the Checks.
 2. **Console flow.** `#/add` route, `AddProject.tsx`, `seal.ts` with `libsodium-wrappers`, the API clients, the fixtures, the console tests and screenshots. Verify with the console tests, the fixtures screenshots, and a real run on a scratch repository.
-3. **Retire `/setup` and the docs.** Redirect and 410, delete the page and `feanor_session`, send the install callbacks to `/#/add`, update the README and the JOP-57 setup docs, and point `console-all-repositories.md` at this spec. Verify with the relay tests for the redirect, and the end-to-end check.
+3. **Retire `/setup` and the docs.** Delete the page and the route and `feanor_session`, send the install callbacks to `/#/add`, update the README and the JOP-57 setup docs, and point `console-all-repositories.md` at this spec. Verify with the relay tests, and the end-to-end check.

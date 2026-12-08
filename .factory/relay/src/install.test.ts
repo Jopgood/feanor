@@ -1,6 +1,4 @@
-// /setup is retired (specs/add-a-project.md, behavior 12): GET goes to the console's Add a project,
-// a POST is 410, and nothing sets the old `feanor_session` cookie. The uninstall webhooks still
-// delete the links that Add a project writes.
+// The install callbacks end at Add a project, and the uninstall webhooks delete the links it writes.
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
@@ -30,69 +28,18 @@ async function ready(): Promise<TestEnv> {
 	return e;
 }
 const links = (e: TestEnv) => e.DB.raw.prepare("select linear_team_id t, linear_project_id p, repo from links order by t, p").all().map((r) => ({ ...r }));
-/** An old setup cookie a browser may still send; it must be ignored, not read or renewed. */
-const OLD = "feanor_session=eyJvcmciOiJvcmcxIiwiaW5zdCI6WzldfQ.sig";
-const send = (e: TestEnv, method: string, path: string, body?: BodyInit) =>
-	relay.fetch(new Request(`https://x${path}`, { method, body, headers: { cookie: OLD } }), e);
-
-test("GET /setup and /setup/* redirect to Add a project, with no cookie", async () => {
-	const e = await ready();
-	for (const path of ["/setup", "/setup/", "/setup?pr=x", "/setup/link", "/setup/template"]) {
-		const r = await send(e, "GET", path);
-		assert.equal(r.status, 302, path);
-		assert.equal(r.headers.get("location"), "/#/add", path);
-		assert.equal(r.headers.get("set-cookie"), null, path);
-	}
-	assert.equal((await send(e, "HEAD", "/setup")).status, 302);
-});
-
-test("a POST to /setup or /setup/* is 410 and changes nothing", async () => {
-	const e = await ready();
-	for (const path of ["/setup", "/setup/link", "/setup/template"]) {
-		const r = await send(e, "POST", path, new URLSearchParams({ team: "t1", project: "", repo: "o/r" }));
-		assert.equal(r.status, 410, path);
-		assert.match(await r.text(), /https:\/\/x\/#\/add/);
-		assert.equal(r.headers.get("set-cookie"), null, path);
-	}
-	assert.deepEqual(links(e), []);
-});
-
-test("only /setup and paths under it are retired", async () => {
-	// Without the ASSETS binding the console answers "ok"; /setupx is the console's, not /setup's.
-	const r = await relay.fetch(new Request("https://x/setupx"), env());
-	assert.equal(r.status, 200);
-});
-
-test("no install or sign-in path sets feanor_session", async () => {
-	const e = env();
-	const paths = [
-		"/install/github",
-		"/install/github?installation_id=9&setup_action=install&code=c",
-		"/install/github?installation_id=9&setup_action=update",
-		"/install/github?code=c&state=abc",
-		"/install/github?setup_action=request",
-		"/signin/github",
-		"/setup",
-	];
-	for (const path of paths) {
-		const r = await relay.fetch(new Request(`https://x${path}`, { headers: { cookie: OLD } }), e);
-		assert.ok(!r.headers.getSetCookie().some((c) => c.startsWith("feanor_session=")), path);
-	}
-});
-
-test("the Linear install ends at Add a project and connects the console session, not feanor_session", async (t) => {
+test("the Linear install ends at Add a project and connects the console session", async (t) => {
 	const e = env();
 	mockFetch(t, async (url) =>
 		url.includes("graphql") ? Response.json({ data: { organization: { id: "org1", name: "O" }, viewer: { id: "app1" } } })
 			: Response.json({ access_token: "lin_tok" }));
 	const session = (await consoleCookie(e, { login: "me", id: 1, token: "t" })).split(";")[0] ?? "";
 	const r = await relay.fetch(new Request("https://x/install/linear/callback?code=c&state=s1", {
-		headers: { cookie: `feanor_oauth=s1; ${session}; ${OLD}` },
+		headers: { cookie: `feanor_oauth=s1; ${session}` },
 	}), e);
 	assert.equal(r.status, 302);
 	assert.equal(r.headers.get("location"), "/#/add");
 	const cookies = r.headers.getSetCookie();
-	assert.ok(!cookies.some((c) => c.startsWith("feanor_session=")));
 	const renewed = cookies.find((c) => c.startsWith("feanor_console="))?.split(";")[0] ?? "";
 	assert.equal(readConsoleSession(e, new Request("https://x", { headers: { cookie: renewed } }))?.org, "org1");
 	// Without a console session the install still ends at Add a project, and sets no cookie.
