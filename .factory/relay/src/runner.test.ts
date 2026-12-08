@@ -199,6 +199,115 @@ test("/runner/attachment streams the bytes with the upstream content type", asyn
 	assert.equal(header(up?.init, "Authorization"), "Bearer lin_tok");
 });
 
+// ---------- /runner/issue ----------
+
+const ISSUE = {
+	id: "lin-issue",
+	identifier: "JOP-68",
+	title: "Give each run the current issue",
+	description: "New description",
+	url: "https://linear.app/x/issue/JOP-68",
+	state: { name: "In Progress", type: "started" },
+	parent: null,
+	children: { nodes: [] },
+	comments: {
+		nodes: [
+			{ body: "second", createdAt: "2026-12-04T10:00:00.000Z", user: null, botActor: { name: "Feanor" } },
+			{ body: "first", createdAt: "2026-12-03T10:00:00.000Z", user: { name: "James" }, botActor: null },
+		],
+	},
+};
+
+async function issueSetup(t: TestContext, issue: object | null = ISSUE) {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/r', 'org1', 'team1')");
+	const calls: (Gql & { auth: string | undefined })[] = [];
+	mockFetch(t, async (url, init) => {
+		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		const { query, variables } = sentJson<Gql>(init);
+		calls.push({ query, variables, auth: header(init, "Authorization") });
+		return Response.json({ data: { issue } });
+	});
+	return { env, calls };
+}
+
+const getIssue = (env: TestEnv, id: string, tok?: string, method = "GET") =>
+	relay.fetch(
+		new Request(`${ORIGIN}/runner/issue?id=${encodeURIComponent(id)}`, {
+			method,
+			headers: tok === undefined ? {} : { authorization: `Bearer ${tok}` },
+		}),
+		env,
+	);
+
+test("/runner/issue returns the task's issue as it is now, comments oldest first", async (t) => {
+	const { env, calls } = await issueSetup(t);
+	const r = await getIssue(env, "lin-issue", token({ repository: "O/R" }));
+	assert.equal(r.status, 200);
+	assert.equal(r.headers.get("cache-control"), "no-store");
+	assert.deepEqual(await r.json(), {
+		id: "lin-issue",
+		identifier: "JOP-68",
+		title: "Give each run the current issue",
+		description: "New description",
+		url: "https://linear.app/x/issue/JOP-68",
+		status: "In Progress",
+		comments: [
+			{ author: "James", createdAt: "2026-12-03T10:00:00.000Z", body: "first" },
+			{ author: "Feanor", createdAt: "2026-12-04T10:00:00.000Z", body: "second" },
+		],
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0]?.auth, "Bearer lin_tok");
+	assert.match(calls[0]?.query ?? "", /comments\(last:20\)/);
+	assert.deepEqual(calls[0]?.variables, { id: "lin-issue" });
+});
+
+test("/runner/issue serves the parent and the sub-issues of a task's issue", async (t) => {
+	// A sub-issue: its parent is the task's issue.
+	let s = await issueSetup(t, { ...ISSUE, id: "child", parent: { id: "lin-issue" } });
+	assert.equal((await getIssue(s.env, "child", token())).status, 200);
+	// The parent: one of its sub-issues is the task's issue.
+	s = await issueSetup(t, { ...ISSUE, id: "parent", children: { nodes: [{ id: "x" }, { id: "lin-issue" }] } });
+	assert.equal((await getIssue(s.env, "parent", token())).status, 200);
+});
+
+test("/runner/issue refuses without a valid OIDC token, and any method but GET", async (t) => {
+	const { env, calls } = await issueSetup(t);
+	assert.equal((await getIssue(env, "lin-issue")).status, 401);
+	assert.equal((await getIssue(env, "lin-issue", "junk")).status, 401);
+	assert.equal((await getIssue(env, "lin-issue", token({ aud: "https://other" }))).status, 401);
+	const past = Math.floor(Date.now() / 1000) - 10;
+	assert.equal((await getIssue(env, "lin-issue", token({ exp: past }))).status, 401);
+	assert.equal((await getIssue(env, "lin-issue", token(), "POST")).status, 405);
+	assert.equal(calls.length, 0);
+});
+
+test("/runner/issue refuses an unlinked repository and an issue that isn't the task's", async (t) => {
+	const { env, calls } = await issueSetup(t, { ...ISSUE, id: "someone-else" });
+	assert.equal((await getIssue(env, "lin-issue", token({ repository: "o/unlinked" }))).status, 403);
+	assert.equal(calls.length, 0);
+	// Linked, but the issue belongs to no task of this repository.
+	const r = await getIssue(env, "someone-else", token());
+	assert.equal(r.status, 403);
+	assert.equal(await r.text(), "not a task issue of this repository");
+	// Another repository's task issue, in the same workspace.
+	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/other', 'org1', 'team2')");
+	env.DB.raw.exec("INSERT INTO sessions VALUES ('someone-else', 'o/other', 3, 's2')");
+	assert.equal((await getIssue(env, "someone-else", token())).status, 403);
+	assert.equal((await getIssue(env, "someone-else", token({ repository: "o/other" }))).status, 200);
+});
+
+test("/runner/issue returns 400 without an id, 404 for no issue and 502 when Linear fails", async (t) => {
+	let s = await issueSetup(t);
+	assert.equal((await getIssue(s.env, "", token())).status, 400);
+	assert.equal((await getIssue(s.env, "x".repeat(101), token())).status, 400);
+	s = await issueSetup(t, null);
+	assert.equal((await getIssue(s.env, "nope", token())).status, 404);
+	s = await issueSetup(t, { id: "lin-issue" });
+	assert.equal((await getIssue(s.env, "lin-issue", token())).status, 502);
+});
+
 // ---------- /runner/sub-issues ----------
 
 const parent = { id: "p-uuid", identifier: "JOP-37", url: "https://linear.app/x/issue/JOP-37", team: { id: "team1" }, project: { id: "proj1" } };

@@ -13,3 +13,15 @@ export const SubIssue = z.looseObject({
 });
 export type SubIssue = z.infer<typeof SubIssue>;
 export const SubIssuesResponse = z.array(SubIssue);
+
+/** `GET /runner/issue`: a Linear issue as it is now, with its latest comments, oldest first. */
+export const LinearIssue = z.looseObject({
+	id: z.string(),
+	identifier: z.string(),
+	title: z.string(),
+	description: z.string(),
+	url: z.string(),
+	status: z.string().nullable(),
+	comments: z.array(z.looseObject({ author: z.string(), createdAt: z.string(), body: z.string() })),
+});
+export type LinearIssue = z.infer<typeof LinearIssue>;
