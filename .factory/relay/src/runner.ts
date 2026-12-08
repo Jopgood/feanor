@@ -187,12 +187,17 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		if (!session.agent_session_id) return text("no agent session", 404);
 		if (route === "activity") {
 			const p = parseBody(RunnerActivity, json, "runner activity");
+			const sessionId = session.agent_session_id;
+			const act = { type: p.type, body: p.body.slice(0, 9500) };
 			const options = p.type === "elicitation" ? selectOptions(p.options) : [];
-			await postActivity(cfg.appToken, session.agent_session_id, {
-				type: p.type,
-				body: p.body.slice(0, 9500),
-				...(options.length && { options }),
-			});
+			// The question matters more than its choices: if Linear rejects the
+			// select signal, it is logged and the question is posted without it.
+			await (options.length
+				? postActivity(cfg.appToken, sessionId, { ...act, options }).catch((e: unknown) => {
+						console.log(`runner activity options ${repo}#${issue}: ${errorText(e)}`);
+						return postActivity(cfg.appToken, sessionId, act);
+					})
+				: postActivity(cfg.appToken, sessionId, act));
 		} else {
 			const stage = String(parseBody(RunnerState, json, "runner state").stage ?? "").slice(0, 60);
 			if (!stage) return text("bad request", 400);

@@ -27,15 +27,16 @@ function token(over: Record<string, unknown> = {}, key: KeyObject = privateKey):
 	return `${input}.${createSign("RSA-SHA256").update(input).sign(key).toString("base64url")}`;
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, reply: (q: Gql) => Response = () => Response.json({ data: { ok: true } })) {
 	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear: Gql[] = [];
 	mockFetch(t, async (url, init) => {
 		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
-		linear.push(sentJson<Gql>(init));
-		return Response.json({ data: { ok: true } });
+		const q = sentJson<Gql>(init);
+		linear.push(q);
+		return reply(q);
 	});
 	return { env, linear };
 }
@@ -115,6 +116,18 @@ test("an elicitation's options post as Linear's select signal", async (t) => {
 	// Malformed options are a bad request.
 	r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options: [{ label: "x" }] }, token());
 	assert.equal(r.status, 400);
+});
+
+test("a question Linear rejects with options is posted without them", async (t) => {
+	const { env, linear } = await setup(t, (q) =>
+		q.variables.i.signal ? Response.json({ errors: [{ message: "bad signal" }] }) : Response.json({ data: { ok: true } }),
+	);
+	const options = [{ label: "Yes", value: "yes" }];
+	const r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options }, token());
+	assert.equal(r.status, 200);
+	assert.equal(linear.length, 2);
+	assert.equal(linear[0]?.variables.i.signal, "select");
+	assert.deepEqual(linear[1]?.variables.i, { agentSessionId: "sess1", content: { type: "elicitation", body: "Which?" } });
 });
 
 test("/runner validates the payload", async (t) => {
