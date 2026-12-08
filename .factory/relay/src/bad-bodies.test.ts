@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { clearCache, handleApi } from "./api.ts";
 import { clearVisibleCache, consoleCookie, readConsoleSession } from "./console-auth.ts";
 import relay from "./index.ts";
-import { readSession } from "./setup.ts";
 import { d1, reply, rowsDb, testEnv } from "./testing.ts";
 import type { FakeFetch } from "./testing.ts";
 
@@ -151,8 +150,4 @@ test("a correctly signed cookie whose payload doesn't parse reads as signed out"
 	assert.equal(readConsoleSession(env, cookie("feanor_console", { login: 7, id: 1, tok: "t", exp: later })), null);
 	assert.equal(readConsoleSession(env, cookie("feanor_console", "{not json")), null);
 	assert.equal(readConsoleSession(env, cookie("feanor_console", { login: "james", id: 1, tok: "t", exp: later }))?.login, "james");
-	// The setup session: installations that aren't numbers, or not JSON (which used to throw).
-	assert.equal(readSession(env, cookie("feanor_session", { org: "o", inst: ["9"], exp: later })), null);
-	assert.equal(readSession(env, cookie("feanor_session", "{not json")), null);
-	assert.deepEqual(readSession(env, cookie("feanor_session", { org: "o", inst: [9], exp: later }))?.inst, [9]);
 });

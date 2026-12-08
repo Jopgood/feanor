@@ -7,8 +7,7 @@
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
-//   GET /signin/github   "Sign in with GitHub" (see github-install.ts).
-//   GET /setup           link a team/project to a repository (see setup.ts).
+//   GET /signin/github   the console's sign-in, then Add a project (see github-install.ts).
 //   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.ts).
 //   /api/*               The console API, behind that sign-in: see api.ts, and projects.ts for Add a project.
 //   GET anything else    The console's static build (console/dist), for a signed-in user;
@@ -25,7 +24,6 @@ import { handleGithub } from "./github-app.ts";
 import { handleAgent, handleInstall } from "./linear-agent.ts";
 import { handleRunner } from "./runner.ts";
 import { handleGithubInstall, handleSignin } from "./github-install.ts";
-import { handleSetup } from "./setup.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { ErrorMonitorAlert } from "./schemas/error-monitor.ts";
 import { SignedBody } from "./schemas/linear.ts";
@@ -124,8 +122,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 	if (pathname.startsWith("/api/")) return handleApi(request, env);
 	if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
-	if (pathname === "/signin/github") return handleSignin(request, env);
-	if (pathname.startsWith("/setup")) return handleSetup(request, env);
+	if (pathname === "/signin/github") return handleSignin(request);
 	if (pathname === "/runner/attachment") return handleRunner(request, env, "");
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");
