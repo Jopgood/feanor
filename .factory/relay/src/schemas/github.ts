@@ -210,3 +210,98 @@ export const GitObject = z.looseObject({ sha: z.string() });
 export const CreatedPullRequest = z.looseObject({ html_url: z.string() });
 /** `POST /repos/:repo/git/refs`: the body isn't read. */
 export const CreatedRef = z.looseObject({});
+
+// ---------- Add a project (projects.ts, setup-pr.ts) ----------
+
+/** `GET /app/installations/:id` (App JWT): what the installation granted. */
+export const InstallationInfo = z.looseObject({
+	id: z.number(),
+	account: z.looseObject({ login: z.string(), type: z.string().optional() }).nullish(),
+	html_url: z.string().optional(),
+	permissions: z.record(z.string(), z.string()).optional(),
+	events: z.array(z.string()).optional(),
+});
+export type InstallationInfo = z.infer<typeof InstallationInfo>;
+
+/** `GET /user/installations` with the account, for the repository list. */
+export const UserInstallationList = z.looseObject({
+	installations: z.array(
+		z.looseObject({
+			id: z.number(),
+			account: z.looseObject({ login: z.string(), type: z.string().optional() }).nullish(),
+			html_url: z.string().optional(),
+		}),
+	),
+});
+
+/** `GET /user/installations/:id/repositories`, with the user's token. */
+export const UserInstallationRepos = z.looseObject({
+	repositories: z.array(
+		z.looseObject({
+			full_name: z.string(),
+			permissions: z.looseObject({ admin: z.boolean().optional() }).optional(),
+		}),
+	),
+});
+
+/** `GET /repos/:repo` with an installation token: the default branch and the merge methods. */
+export const RepoSettings = z.looseObject({
+	default_branch: z.string(),
+	allow_squash_merge: z.boolean().optional(),
+	allow_merge_commit: z.boolean().optional(),
+	allow_rebase_merge: z.boolean().optional(),
+});
+
+/** `GET /repos/:repo/pulls?state=open`. */
+export const OpenPullRequests = z.array(
+	z.looseObject({
+		number: z.number(),
+		title: z.string(),
+		html_url: z.string(),
+		created_at: z.string().optional(),
+		head: z.looseObject({ ref: z.string() }),
+	}),
+);
+
+/** `GET /repos/:repo/pulls/:n`, for merging. */
+export const MergeablePullRequest = z.looseObject({
+	number: z.number(),
+	title: z.string(),
+	html_url: z.string(),
+	state: z.string(),
+	merged: z.boolean().nullish(),
+	draft: z.boolean().nullish(),
+	mergeable_state: z.string().nullish(),
+	head: z.looseObject({ ref: z.string(), sha: z.string().optional() }),
+});
+export type MergeablePullRequest = z.infer<typeof MergeablePullRequest>;
+
+/** `GET /repos/:repo/pulls/:n/files`. */
+export const PullRequestFiles = z.array(z.looseObject({ filename: z.string(), status: z.string().optional() }));
+
+/** `GET /repos/:repo/rules/branches/:branch`: the rules that apply to the default branch. */
+export const BranchRules = z.array(
+	z.looseObject({
+		type: z.string(),
+		parameters: z
+			.looseObject({
+				required_approving_review_count: z.number().optional(),
+				require_code_owner_review: z.boolean().optional(),
+				required_status_checks: z.array(z.looseObject({ context: z.string() })).optional(),
+			})
+			.optional(),
+	}),
+);
+export type BranchRules = z.infer<typeof BranchRules>;
+
+/** `PUT /repos/:repo/pulls/:n/merge`. */
+export const MergeResult = z.looseObject({ merged: z.boolean().optional(), sha: z.string().optional() });
+
+/** `GET /repos/:repo/actions/secrets`: only the names are read. */
+export const SecretsList = z.looseObject({ secrets: z.array(z.looseObject({ name: z.string() })) });
+
+/** `GET /repos/:repo/actions/secrets/public-key`. */
+export const SecretsPublicKey = z.looseObject({ key: z.string(), key_id: z.string() });
+
+/** `POST /repos/:repo/pulls`: the number and the link. */
+export const OpenedPullRequest = z.looseObject({ html_url: z.string(), number: z.number() });

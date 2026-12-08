@@ -14,18 +14,18 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
-	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { createStepIssues } from "./sub-issues.ts";
-import { activityFor } from "./activity.ts";
+import { downloadLinearUploads, issueSection, linearUploads, readCurrentIssue } from "./linear-issue.ts";
+import { activityFor, MAX_LABEL, MAX_OPTIONS } from "./activity.ts";
 import { isMention, mentionConfig } from "./mention.ts";
 import { readState, writeState } from "./state.ts";
 import { ensureAppToken } from "./app-token.ts";
-import { oidcToken, relayUrl, report } from "./report.ts";
+import { relayUrl, report } from "./report.ts";
 import {
 	AutomationMeta,
 	ErrorMonitorTrigger,
@@ -55,9 +55,9 @@ import { parse, parseOrNull } from "./schemas/parse.ts";
 import type { StageOutputs, TaskState } from "./schemas/state.ts";
 import type { Definition, NormalRoute, ParsedFrontmatter } from "./types/definition.ts";
 import type { GhFn, Log, UploadOptions } from "./types/io.ts";
-import type { ClaudeRun, CreateStepIssues, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
+import type { ClaudeRun, CreateStepIssues, CurrentIssue, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
 
-export { isMention, readState, writeState };
+export { isMention, linearUploads, readState, writeState };
 
 // Definition files come from two roots: the repository's `.factory/` and
 // Feanor's defaults (the runner's parent directory, at the same version).
@@ -80,11 +80,6 @@ export function parseFrontmatter(text: string, source = "frontmatter"): ParsedFr
 export function routes(stage: Pick<Stage, "to">): NormalRoute[] {
 	if (typeof stage.to === "string") return [{ stage: stage.to, when: "" }];
 	return stage.to ?? [{ stage: "end", when: "" }];
-}
-
-/** Linear upload URLs (attached images and files) in some text, deduplicated. */
-export function linearUploads(text: string): string[] {
-	return [...new Set(text.match(/https:\/\/uploads\.linear\.app\/[^\s)"'<>\]]+/g))];
 }
 
 // The result block ends the reply, and its message can hold its own code fences,
@@ -341,6 +336,7 @@ export function resolveTask(
 			// finished it starts a follow-up (no @ needed inside a session).
 			// `action` (created/prompted) only matters to the relay.
 			reply: `${author} (in Linear): ${reply || l.description}`,
+			linearDescription: l.description,
 			mention: true,
 			request: `${request}\n\nURL: ${l.url}\nGitHub tracking issue: https://github.com/${repo}/issues/${issue}\ntitle: ${l.identifier} ${l.title}\ndescription:\n${l.description}`,
 		};
@@ -404,37 +400,35 @@ export function resolveTask(
 export async function fetchLinearUploads(
 	state: Pick<TaskState, "linear" | "request" | "thread">,
 	{ env = process.env, fetchFn = fetch, dry = DRY }: UploadOptions = {},
+	current?: CurrentIssue,
 ): Promise<Upload[]> {
-	const via = relayUrl(env);
-	if (!state.linear || !via || dry) return [];
-	const urls = linearUploads(JSON.stringify([state.request, state.thread]));
-	const dir = join(env.RUNNER_TEMP ?? tmpdir(), "linear-uploads");
-	const files: Upload[] = [];
-	const download = async (url: string) => {
-		const token = await oidcToken(via, env, fetchFn);
-		const r = await fetchFn(`${via}/runner/attachment?url=${encodeURIComponent(url)}`, {
-			headers: { Authorization: `Bearer ${token}` },
-		});
-		if (!r.ok) throw new Error(`relay HTTP ${r.status}`);
-		return r;
-	};
-	for (const [i, url] of urls.entries()) {
-		try {
-			const r = await download(url);
-			const type = r.headers.get("content-type") ?? "";
-			const ext = type.split(";")[0]?.split("/")[1]?.replace("jpeg", "jpg");
-			const path = join(dir, `upload-${i + 1}${ext ? `.${ext}` : ""}`);
-			mkdirSync(dir, { recursive: true });
-			writeFileSync(path, Buffer.from(await r.arrayBuffer()));
-			files.push({ url, path });
-		} catch (e) {
-			console.log(`::warning::Linear upload ${url} failed: ${errorText(e)}`);
-		}
-	}
-	return files;
+	if (!state.linear || !relayUrl(env) || dry) return [];
+	const now = current && "issue" in current ? [current.issue.description, ...current.issue.comments.map((c) => c.body)] : [];
+	const text = JSON.stringify([state.request, state.thread]) + now.join("\n");
+	return downloadLinearUploads(text, join(env.RUNNER_TEMP ?? tmpdir(), "linear-uploads"), { env, fetchFn });
 }
 
-function buildPrompt(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[] = []): string {
+/**
+ * Reads the task's Linear issue as it is now (any task with a Linear issue,
+ * on every run, replies included), and keeps the description the task started
+ * with: the one in the event that started it, else this first read.
+ */
+export async function currentIssue(
+	state: TaskState,
+	task: Pick<Task, "linearDescription">,
+	{ env = process.env, fetchFn = fetch, dry = DRY }: UploadOptions = {},
+): Promise<CurrentIssue | undefined> {
+	if (!state.linear || !relayUrl(env) || dry) return undefined;
+	const current = await readCurrentIssue(state.linear, state.linearDescription, { env, fetchFn });
+	state.linearDescription ??= "issue" in current ? current.issue.description : task.linearDescription;
+	return current;
+}
+
+/** The command a stage runs to read the task's Linear issue again. */
+export const rereadCommand = (id: string): string =>
+	`node ${join(dirname(fileURLToPath(import.meta.url)), "linear-issue.ts")} ${JSON.stringify(id)}`;
+
+export function buildPrompt(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[] = [], current?: CurrentIssue): string {
 	const routeLines = routes(stage)
 		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}`)
 		.join("\n");
@@ -462,7 +456,7 @@ ${(stage.inputs ?? "request: the requester's ask.").trim()}
 ${JSON.stringify({ request: state.request, ...(state.earlier && { earlier_task: state.earlier }), previous_stage_outputs: state.outputs, conversation: state.thread }, null, 2)}
 \`\`\`
 
-${uploads.length ? `## Linear attachments\n\nImages and files attached in Linear, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}## Finish
+${current && state.linear ? `${issueSection(current, rereadCommand(state.linear))}\n\n` : ""}${uploads.length ? `## Linear attachments\n\nImages and files attached in Linear, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}## Finish
 
 End your final reply with exactly one fenced \`json\` block:
 
@@ -474,7 +468,9 @@ End your final reply with exactly one fenced \`json\` block:
 ${(stage.outputs ?? "report: what you did, and links.").trim()}
 
 \`next\` is \`"wait"\` or one of these routes:
-${routeLines}`;
+${routeLines}
+
+When \`next\` is \`"wait"\` and your question has a few clear answers, also add \`"options"\`: up to ${MAX_OPTIONS} choices, recommended first, for example \`[{ "label": "Go with the recommendations", "reply": "go with the recommendations" }]\`. Keep each \`label\` short (at most ${MAX_LABEL} characters). Each \`reply\` is sent as the requester's answer, so it must make sense on its own. The requester can still type any other reply, so \`message\` must still ask the question in full. Leave \`options\` out for open questions.`;
 }
 
 function runClaude(prompt: string, workerName: string, def: Definition, stageName: string): ClaudeRun {
@@ -627,7 +623,8 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 	const runs = (state.runs ??= []);
 	const outputs = (state.outputs ??= {});
 	state.cost_usd ??= 0;
-	const uploads = await fetchLinearUploads(state);
+	const current = await currentIssue(state, task);
+	const uploads = await fetchLinearUploads(state, {}, current);
 	// Linear output goes through the control plane; with FEANOR_RELAY_URL unset the runner doesn't post.
 	const viaRelay = Boolean(relayUrl()) && !DRY;
 	if (state.linear && !relayUrl() && !DRY)
@@ -652,7 +649,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		if (!worker) throw new Error(`Stage "${name}" has no worker, and the blueprint names none`);
 		await ensureAppToken();
 		const run = runClaude(
-			buildPrompt(def, name, stage, state, uploads),
+			buildPrompt(def, name, stage, state, uploads, current),
 			worker,
 			def,
 			name,
@@ -680,7 +677,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			const posted = !state.linear || next === "wait" || next === "end";
 			if (!state.linear) comment(task.issue, text);
 			else if (viaRelay) {
-				const act = activityFor({ failed: run.failed, next, message, outputs: stageOutputs });
+				const act = activityFor({ failed: run.failed, next, message, outputs: stageOutputs, options: result?.options });
 				await (state.agentSession
 					? report("activity", { issue: task.issue, ...act })
 					: report("message", { issue: task.issue, text, thread: state.linearThread })

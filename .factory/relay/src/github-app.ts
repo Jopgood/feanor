@@ -2,10 +2,16 @@
 // with where the App is installed, so githubAuth can mint tokens per repo,
 // and turn pull request reviews into `github-review` dispatches (review.ts).
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { parse } from "../../runner/schemas/parse.ts";
 import { parseBody } from "./body.ts";
+import { appJwt } from "./config.ts";
 import { handleReview } from "./review.ts";
+import { InstallationInfo } from "./schemas/github.ts";
 import { GitHubWebhook, InstallationEvent, PullRequestReviewEvent } from "./schemas/github-webhooks.ts";
 import type { Env } from "./types/env.ts";
+import type { FetchFn } from "./types/fetch.ts";
+import { OPTIONAL_PERMISSIONS, REQUIRED_EVENTS, REQUIRED_PERMISSIONS } from "./types/permissions.ts";
+import type { Permission, PermissionGaps } from "./types/permissions.ts";
 
 export function verifyGithub(secret: string | undefined, signature: string | null, body: string): boolean {
 	if (!secret || !signature) return false;
@@ -55,4 +61,49 @@ export async function handleGithub(request: Request, env: Env, body: string): Pr
 		return text("ok");
 	}
 	return text("ignored");
+}
+
+// ---------- what an installation granted (Add a project, behavior 4) ----------
+
+/** `GET /app/installations/:id` with the App JWT: its permissions and events. */
+export async function installationInfo(
+	env: Env,
+	id: number,
+	fetchImpl: FetchFn = fetch,
+	jwt: (env: Env) => Promise<string> = appJwt,
+): Promise<InstallationInfo> {
+	const r = await fetchImpl(`https://api.github.com/app/installations/${id}`, {
+		headers: {
+			Authorization: `Bearer ${await jwt(env)}`,
+			Accept: "application/vnd.github+json",
+			"User-Agent": "feanor-relay",
+		},
+	});
+	if (!r.ok) throw new Error(`installation ${id}: ${r.status}`);
+	return parse(InstallationInfo, await r.json(), `GitHub installation ${id}`);
+}
+
+const LEVEL: Record<string, number> = { read: 1, write: 2, admin: 3 };
+const grants = (info: InstallationInfo, p: Permission) => (LEVEL[info.permissions?.[p.key] ?? ""] ?? 0) >= (LEVEL[p.access] ?? 0);
+const label = (p: Permission) => `${p.label} (${p.access})`;
+
+/** The installation's settings page, where an owner accepts new permissions. */
+export function installationSettingsUrl(info: Pick<InstallationInfo, "id" | "html_url" | "account">): string {
+	if (info.html_url) return info.html_url;
+	return info.account?.type === "Organization"
+		? `https://github.com/organizations/${info.account.login}/settings/installations/${info.id}`
+		: `https://github.com/settings/installations/${info.id}`;
+}
+
+/** What `info` lacks of what Feanor needs: required permissions and events, and the optional Secrets. */
+export function permissionGaps(info: InstallationInfo): PermissionGaps {
+	const events = new Set(info.events ?? []);
+	const secrets = LEVEL[info.permissions?.secrets ?? ""] ?? 0;
+	return {
+		missing: REQUIRED_PERMISSIONS.filter((p) => !grants(info, p)).map(label),
+		optional: OPTIONAL_PERMISSIONS.filter((p) => !grants(info, p)).map(label),
+		events: REQUIRED_EVENTS.filter((e) => !events.has(e.key)).map((e) => e.label),
+		secrets: { read: secrets >= 1, write: secrets >= 2 },
+		settingsUrl: installationSettingsUrl(info),
+	};
 }

@@ -20,6 +20,8 @@ export type RunEntry = z.infer<typeof RunEntry>;
 export const TaskState = z.looseObject({
 	issue: z.number().optional(),
 	linear: z.string().nullish(),
+	/** The Linear issue's description when the task started, to tell a run it changed. */
+	linearDescription: z.string().nullish(),
 	request: z.string().optional(),
 	earlier: z
 		.looseObject({ request: z.string().optional(), outputs: z.record(z.string(), StageOutputs).optional() })

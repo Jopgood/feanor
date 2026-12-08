@@ -26,6 +26,7 @@ import {
 	OrganizationViewer,
 } from "./schemas/linear.ts";
 import type { Actor, AgentSession, SessionIssue } from "./schemas/linear.ts";
+import { consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
 import { readSession, sessionCookie } from "./setup.ts";
 import type { AgentConfig } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
@@ -45,12 +46,22 @@ export async function gql(token: string, query: string, variables: Record<string
 	return json.data;
 }
 
-/** Posts an agent activity: `{type: thought|elicitation|response|error, body}`. */
-export const postActivity = (token: string, sessionId: string, { type, body }: Activity): Promise<unknown> =>
+/**
+ * Posts an agent activity: `{type: thought|elicitation|response|error, body}`.
+ * An elicitation with options carries Linear's `select` signal, so the session
+ * shows them as choices; a picked one comes back as an ordinary `prompted` reply.
+ */
+export const postActivity = (token: string, sessionId: string, { type, body, options }: Activity): Promise<unknown> =>
 	gql(
 		token,
 		"mutation($i:AgentActivityCreateInput!){agentActivityCreate(input:$i){success}}",
-		{ i: { agentSessionId: sessionId, content: { type, body } } },
+		{
+			i: {
+				agentSessionId: sessionId,
+				content: { type, body },
+				...(type === "elicitation" && options?.length && { signal: "select", signalMetadata: { options } }),
+			},
+		},
 	);
 
 /** Maps a stage result to an activity and posts it. */
@@ -93,10 +104,12 @@ export async function handleInstall(request: Request, env: Env): Promise<Respons
 		);
 		await saveWorkspace(env, organization.id, viewer.id, t);
 		const prior = readSession(env, request);
-		return new Response(null, {
-			status: 302,
-			headers: { Location: "/setup", "Set-Cookie": sessionCookie(env, { org: organization.id, inst: prior?.inst ?? [] }) },
-		});
+		const headers = new Headers({ Location: "/setup" });
+		headers.append("Set-Cookie", sessionCookie(env, { org: organization.id, inst: prior?.inst ?? [] }));
+		// A console user who adds Feanor to Linear is connected to that workspace too.
+		const console_ = readConsoleSession(env, request);
+		if (console_) headers.append("Set-Cookie", consoleCookieWithOrg(env, console_, organization.id));
+		return new Response(null, { status: 302, headers });
 	}
 	return text("not found", 404);
 }

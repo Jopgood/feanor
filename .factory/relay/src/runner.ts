@@ -4,16 +4,19 @@
 // holds no Linear credential.
 //
 //   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
-//   /runner/activity  {issue, type, body}      an activity in the task's agent session
+//   /runner/activity  {issue, type, body, options?}  an activity in the task's agent session
 //   /runner/state     {issue, stage, status}   a progress thought in the session
 //   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
 //   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
+//   GET /runner/issue?id=<Linear issue id>   the task's issue now: title, description, status, latest comments (issue.ts)
+import { selectOptions } from "../../runner/activity.ts";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { agentConfig, installationToken, linkedOrg } from "./config.ts";
 import { all, first } from "./db.ts";
 import { errorText } from "./errors.ts";
+import { handleIssue } from "./issue.ts";
 import { gql, postActivity } from "./linear-agent.ts";
 import { AgentSessionRow, OrgRow } from "./schemas/d1.ts";
 import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
@@ -134,6 +137,12 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		if (!repo) return text("unauthorized", 401);
 		return handleAttachment(request, env, repo);
 	}
+	if (route === "issue") {
+		if (request.method !== "GET") return text("method not allowed", 405);
+		const repo = await callerRepo(request);
+		if (!repo) return text("unauthorized", 401);
+		return handleIssue(request, env, repo);
+	}
 	if (route === "sub-issues") {
 		if (request.method !== "POST") return text("method not allowed", 405);
 		const repo = await callerRepo(request);
@@ -186,7 +195,17 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		if (!session.agent_session_id) return text("no agent session", 404);
 		if (route === "activity") {
 			const p = parseBody(RunnerActivity, json, "runner activity");
-			await postActivity(cfg.appToken, session.agent_session_id, { type: p.type, body: p.body.slice(0, 9500) });
+			const sessionId = session.agent_session_id;
+			const act = { type: p.type, body: p.body.slice(0, 9500) };
+			const options = p.type === "elicitation" ? selectOptions(p.options) : [];
+			// The question matters more than its choices: if Linear rejects the
+			// select signal, it is logged and the question is posted without it.
+			await (options.length
+				? postActivity(cfg.appToken, sessionId, { ...act, options }).catch((e: unknown) => {
+						console.log(`runner activity options ${repo}#${issue}: ${errorText(e)}`);
+						return postActivity(cfg.appToken, sessionId, act);
+					})
+				: postActivity(cfg.appToken, sessionId, act));
 		} else {
 			const stage = String(parseBody(RunnerState, json, "runner state").stage ?? "").slice(0, 60);
 			if (!stage) return text("bad request", 400);

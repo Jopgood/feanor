@@ -76,6 +76,9 @@ const Id = z.looseObject({ id: z.string() });
 
 export const OrganizationViewer = z.looseObject({ organization: Id, viewer: Id });
 
+/** `{ organization { id name } }`, read with a user's token (Connect Linear). */
+export const Organization = z.looseObject({ organization: Id.extend({ name: z.string().optional() }) });
+
 /** An issue's team and project, to find its link. */
 export const IssueScope = z.looseObject({ issue: z.looseObject({ team: Id, project: Id.nullish() }) });
 
@@ -86,6 +89,33 @@ export const ParentIssue = z.looseObject({
 		.nullable(),
 });
 export type ParentIssue = NonNullable<z.infer<typeof ParentIssue>["issue"]>;
+
+/** `issue(id)` for `GET /runner/issue`: the issue now, with its parent and sub-issues for the scope check. */
+export const CurrentIssue = z.looseObject({
+	issue: z
+		.looseObject({
+			id: z.string(),
+			identifier: z.string(),
+			title: z.string(),
+			description: z.string().nullish(),
+			url: z.string(),
+			state: z.looseObject({ name: z.string(), type: z.string().optional() }).nullish(),
+			parent: Id.nullish(),
+			children: z.looseObject({ nodes: z.array(Id) }),
+			comments: z.looseObject({
+				nodes: z.array(
+					z.looseObject({
+						body: z.string(),
+						createdAt: z.string(),
+						user: z.looseObject({ name: z.string() }).nullish(),
+						botActor: z.looseObject({ name: z.string().nullish() }).nullish(),
+					}),
+				),
+			}),
+		})
+		.nullable(),
+});
+export type CurrentIssue = z.infer<typeof CurrentIssue>;
 
 export const IssueCreated = z.looseObject({
 	issueCreate: z.looseObject({

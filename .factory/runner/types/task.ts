@@ -1,4 +1,6 @@
 // What one GitHub Actions event asks the runner to do, and the state it works on.
+import type { ResultOption } from "../schemas/claude.ts";
+import type { LinearIssue } from "../schemas/relay.ts";
 import type { TaskState } from "../schemas/state.ts";
 
 export interface Task {
@@ -13,6 +15,8 @@ export interface Task {
 	linear?: string;
 	agentSession?: string;
 	linearThread?: string | null;
+	/** The Linear issue's description in the event that started the task. */
+	linearDescription?: string;
 }
 
 /** A task's state and the id of the comment holding it. */
@@ -44,11 +48,21 @@ export interface StageReport {
 	next?: string;
 	message?: string;
 	outputs?: Record<string, unknown>;
+	/** Choices offered with a waiting stage's question, recommended first. */
+	options?: ResultOption[] | null | undefined;
+}
+
+/** One choice of an elicitation's `select` signal: Linear shows `label` and sends `value` as the reply. */
+export interface ActivityOption {
+	label: string;
+	value: string;
 }
 
 export interface Activity {
 	type: "error" | "elicitation" | "response" | "thought";
 	body: string;
+	/** Only on an elicitation: shown as choices to select. */
+	options?: ActivityOption[];
 }
 
 export interface MentionConfig {
@@ -72,3 +86,6 @@ export interface ReviewInputArgs {
 	state?: string | undefined;
 	repo?: string | undefined;
 }
+
+/** The task's Linear issue read at the start of a run: the issue and whether its description changed, or why it couldn't be read. */
+export type CurrentIssue = { issue: LinearIssue; changed: boolean } | { error: string };

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import type { Mock, TestContext } from "node:test";
+import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 
 /** A D1 database over node:sqlite, with `raw` for the test's own setup and checks. */
@@ -66,3 +67,8 @@ export function reply(data: unknown, ok = true, status = 200): Response {
 	const body = status === 204 ? null : typeof data === "string" ? data : JSON.stringify(data);
 	return new Response(body, { status: ok || status >= 400 ? status : 500 });
 }
+
+/** An `AuthFn` that hands out installation token `token` for any repository. */
+export const fakeAuth =
+	(token = "ghs"): AuthFn =>
+	async (_env, repo) => ({ repo, token });

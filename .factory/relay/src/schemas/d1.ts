@@ -34,3 +34,6 @@ export type LinkRow = z.infer<typeof LinkRow>;
 
 /** `SELECT 1 …`: only whether a row came back. */
 export const AnyRow = z.looseObject({});
+
+/** `SELECT count(*) AS n`. */
+export const CountRow = z.looseObject({ n: z.number() });
