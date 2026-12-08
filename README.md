@@ -60,9 +60,9 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<name> # or: ANTHROPIC_API_
 
 ### What the GitHub App asks for
 
-- **Permissions:** Contents, Pull requests, Issues, Workflows and Actions write, and Metadata read. Add a project reports any that an installation hasn't accepted.
+- **Permissions** (repository permissions): Contents, Pull requests, Issues, Workflows and Actions read and write, and Checks and Metadata read-only. Issues lets the control plane create each task's tracking issue (a private repository refuses with `create tracking issue: 403` without it). Actions lets the console list runs on a private repository and lets Stop cancel them. Checks lets the console's pull request panel show CI. Add a project reports any of these, except Checks, that an installation hasn't accepted. A permission added to the App later takes effect only after the installation's owner accepts it on GitHub.
 - **Secrets (optional), read and write:** lets the console show whether the Claude secret exists and set it. The trade-off: an App with Secrets write can overwrite any repository secret on the repositories it is installed on, though Feanor only ever writes `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and only when you submit the form. Leave it off and use `gh secret set` instead.
-- **Events:** Installation repositories and Pull request review (Installation is always delivered). Without Pull request review, reviews on factory pull requests do nothing.
+- **Events:** tick Pull request review. Without it, reviews on factory pull requests do nothing. Installation and Installation repositories aren't in GitHub's list of events to tick: GitHub sends them to every App.
 
 ## Self-hosting
 
@@ -72,8 +72,18 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
 
 **Moving from single mode?** Single mode is gone: personal tokens (`GITHUB_TOKEN`, `LINEAR_API_KEY`), the Linear label poll, the `/linear` webhook and the workflow's schedule no longer exist. Follow these steps instead, then remove the old secrets.
 
-1. **Create the Linear app** (Settings → API → OAuth applications) with `actor=app` and the scopes `read`, `write`, `app:assignable` and `app:mentionable`. Set the redirect URL to `https://<your worker>/install/linear/callback` and the webhook URL to `https://<your worker>/linear-agent`, with Agent session events, OAuth app events (so an uninstall removes the token) and Issues data change events (so a Done or Canceled issue closes its tracking issue).
-2. **Create the GitHub App** with the permissions and events in [What the GitHub App asks for](#what-the-github-app-asks-for), webhook URL `https://<your worker>/github`. Set the setup URL to `https://<your worker>/install/github` with "Redirect on update" on, so adding repositories on GitHub returns to Add a project, and add `https://<your worker>/console/auth/callback` as a callback URL for the console's sign-in. "Request user authorization (OAuth) during installation" is no longer needed; with it on, GitHub uses the callback URL instead of the setup URL, so add `https://<your worker>/install/github` as a callback URL too. Download the private key and convert it: `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
+1. **Create the GitHub App** (Settings → Developer settings → GitHub Apps → New GitHub App). Create it before the Linear app, which needs its bot's name.
+   - **Name:** give it a name of its own. "Feanor" is taken on GitHub. The App's slug is the last part of its settings URL, `github.com/settings/apps/<slug>`; set it as `GITHUB_APP_SLUG` in step 4.
+   - **Permissions and events:** as in [What the GitHub App asks for](#what-the-github-app-asks-for). Webhook URL `https://<your worker>/github`, with a webhook secret you keep for `GITHUB_WEBHOOK_SECRET`.
+   - **Setup URL:** `https://<your worker>/install/github`, with "Redirect on update" on, so installing the App or adding repositories to it later returns to Add a project.
+   - **Callback URL:** add `https://<your worker>/console/auth/callback`, for the console's sign-in. "Request user authorization (OAuth) during installation" isn't needed. If you turn it on, GitHub disables the setup URL and sends the user to the callback URL after installing instead, so add `https://<your worker>/install/github` as a callback URL too.
+   - **Private key:** generate one and keep it in a password manager. Step 4 converts it and loads it into the Worker.
+2. **Create the Linear app** (Settings → API → OAuth applications). Set the redirect URL to `https://<your worker>/install/linear/callback`, and add `https://<your worker>/console/auth/linear/callback` too, for Connect Linear in the console. The form has no actor or scope fields: `/install/linear` asks for `actor=app` and the scopes `read`, `write`, `app:assignable` and `app:mentionable` itself. Set the GitHub username to the GitHub App's bot, `<slug>[bot]` (leave it blank until the GitHub App exists). Turn on webhooks with the URL `https://<your worker>/linear-agent` and tick:
+   - **Agent session events**, which start and resume tasks.
+   - **OAuth authorization events** (not "OAuth app" events), so an uninstall removes the stored token.
+   - The **Issues** data change event, so a Done or Canceled issue closes its tracking issue. No other data change events are needed.
+
+   Keep the webhook signing secret for `LINEAR_AGENT_WEBHOOK_SECRET`.
 3. **Create the D1 database and apply the migrations** in `.factory/relay/migrations/`, then bind it as `DB` in `wrangler.jsonc`:
 
 ```sh
@@ -86,8 +96,14 @@ pnpm install --dir ../../console --frozen-lockfile
 pnpm --dir ../../console build   # the Worker serves the console's build; deploy fails without it
 ```
 
-4. **Set the variables and secrets**, then deploy with `npx wrangler deploy` from `.factory/relay` (rebuild the console first whenever it changes). Wrangler bundles `src/index.ts` directly; there is no build step. `pnpm typecheck` there checks the Worker, and `npx wrangler deploy --dry-run` bundles it without deploying. A webhook body that fails its schema now gets `400` with the failing fields, and is logged; check the Worker's logs if Linear or GitHub reports failed deliveries after a deploy. Set: `GITHUB_APP_SLUG` as a var; `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. `TEMPLATE_REPO` and `TEMPLATE_REF` choose where the setup pull request reads the template from. Optionally `MONITOR_WEBHOOK_SECRET` (a Standard Webhooks `whsec_` secret) enables `/error-monitor`.
-5. **Add to Linear,** from `https://<your worker>/install/linear`. On the Linear app, add `https://<your worker>/console/auth/linear/callback` as a redirect URL too, for Connect Linear.
+4. **Set the variables and secrets**, then deploy with `npx wrangler deploy` from `.factory/relay` (rebuild the console first whenever it changes). Wrangler bundles `src/index.ts` directly; there is no build step. `pnpm typecheck` there checks the Worker, and `npx wrangler deploy --dry-run` bundles it without deploying. A webhook body that fails its schema now gets `400` with the failing fields, and is logged; check the Worker's logs if Linear or GitHub reports failed deliveries after a deploy. Set: `GITHUB_APP_SLUG` as a var; `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. GitHub downloads the private key as PKCS#1 and the Worker needs PKCS#8 (`BEGIN PRIVATE KEY`), so convert and load it in one step, then delete the downloaded file:
+
+   ```sh
+   openssl pkcs8 -topk8 -nocrypt -in ~/Downloads/<slug>.<date>.private-key.pem | npx wrangler secret put GITHUB_APP_PRIVATE_KEY
+   ```
+
+   `TEMPLATE_REPO` and `TEMPLATE_REF` choose where the setup pull request reads the template from. Optionally `MONITOR_WEBHOOK_SECRET` (a Standard Webhooks `whsec_` secret) enables `/error-monitor`. A new `LINEAR_AGENT_WEBHOOK_SECRET` can take a minute or so to take effect after `wrangler secret put`; a `401` on `/linear-agent` in that time doesn't mean the secret is wrong.
+5. **Add to Linear,** from `https://<your worker>/install/linear`.
 6. **Add projects in the console.** Open `https://<your worker>/#/add`, sign in with GitHub and add each repository as in [Use the hosted Feanor](#use-the-hosted-feanor). The setup pull request writes your Worker's URL into the caller's `relay-url` input, which is how runs report back to it, so there is no repository variable to set. A `FEANOR_RELAY_URL` repository variable, where one is already set, still wins. See [`console/README.md`](console/README.md#hosting) for the console itself.
 
 The factory pushes and opens pull requests as the Feanor GitHub App, not with the workflow's own token, so no repository setting needs changing: neither "Read and write permissions" nor "Allow GitHub Actions to create and approve pull requests". The runner gets a short-lived installation token for its own repository from the relay (`POST /runner/token`, authenticated by the job's OIDC token) and renews it during long runs. GitHub starts no workflows for work done with a workflow's own token, so this is what makes CI start on factory pull requests without approval. The App needs Contents, Pull requests, Issues and Workflows write. Pull requests and comments show as the App's bot; commits are authored as `feanor[bot]`. If the relay can't be reached, the run falls back to the workflow token and warns.

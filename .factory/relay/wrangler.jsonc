@@ -16,27 +16,33 @@
 		"not_found_handling": "single-page-application",
 		"run_worker_first": true
 	}
-	// Console sign-in: "Sign in with GitHub" at /console/auth/*; add <worker>/console/auth/callback as a
-	// callback URL on the GitHub App (next to /install/github). It needs GITHUB_APP_CLIENT_ID,
-	// GITHUB_APP_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY. Sign-out is /console/auth/signout.
+	// Setup steps are in the README (Self-hosting); these comments agree with it.
 	// Secrets (wrangler secret put), with a D1 binding named DB and migrations/ applied: LINEAR_CLIENT_ID,
-	// LINEAR_CLIENT_SECRET, LINEAR_AGENT_WEBHOOK_SECRET, TOKEN_ENCRYPTION_KEY.
-	// GitHub App: GITHUB_APP_ID, GITHUB_WEBHOOK_SECRET and
-	// GITHUB_APP_PRIVATE_KEY, which must be PKCS#8 ("BEGIN PRIVATE KEY"). GitHub downloads PKCS#1:
-	// convert with `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
-	// App webhook URL: <worker>/github, events: Installation repositories and Pull request review
-	// (Installation is always delivered).
-	// App permissions, which Add a project in the console checks: Contents, Pull requests, Issues,
-	// Workflows and Actions write, Metadata read. Secrets write is optional: with it the console sets
-	// the Claude secret (sealed in the browser), without it the user runs `gh secret set`.
+	// LINEAR_CLIENT_SECRET, LINEAR_AGENT_WEBHOOK_SECRET, TOKEN_ENCRYPTION_KEY. A new
+	// LINEAR_AGENT_WEBHOOK_SECRET can take a minute or so to take effect; a 401 before then isn't a wrong secret.
+	// GitHub App: give it its own name ("Feanor" is taken); GITHUB_APP_SLUG (a var) is the last part of
+	// github.com/settings/apps/<slug>. Secrets: GITHUB_APP_ID, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET,
+	// GITHUB_WEBHOOK_SECRET and GITHUB_APP_PRIVATE_KEY, which must be PKCS#8 ("BEGIN PRIVATE KEY"). GitHub
+	// downloads PKCS#1: `openssl pkcs8 -topk8 -nocrypt -in <download>.pem | npx wrangler secret put GITHUB_APP_PRIVATE_KEY`.
+	// App webhook URL: <worker>/github, events: Pull request review. GitHub sends Installation and
+	// Installation repositories to every App, so they aren't in its list.
+	// App repository permissions: Contents, Pull requests, Issues, Workflows and Actions read and write;
+	// Checks and Metadata read-only. Add a project in the console checks all but Checks. Secrets write is
+	// optional: with it the console sets the Claude secret (sealed in the browser), without it the user
+	// runs `gh secret set`.
 	// Set the App's setup URL to <worker>/install/github and turn on "Redirect on update", so an install
 	// or adding repositories on GitHub returns there, and from there to the console's Add a project.
-	// Connect Linear (Add a project): add <worker>/console/auth/linear/callback as a callback URL on
-	// the Linear app.
-	// "Request user authorization (OAuth) during installation" is no longer needed; with it on, GitHub
-	// returns to the callback URL instead, so list <worker>/install/github as a callback URL too.
-	// Vars/secrets: GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET. TEMPLATE_REPO (default Jopgood/feanor),
-	// TEMPLATE_REF (default main) and optionally TEMPLATE_TOKEN choose where the template is read from.
-	// Linear: subscribe the app's webhook to "OAuth app" events so an uninstall removes its token.
+	// Console sign-in: "Sign in with GitHub" at /console/auth/*; add <worker>/console/auth/callback as a
+	// callback URL on the GitHub App. It needs GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and
+	// TOKEN_ENCRYPTION_KEY. Sign-out is /console/auth/signout.
+	// "Request user authorization (OAuth) during installation" isn't needed; with it on, GitHub disables
+	// the setup URL and returns to the callback URL instead, so list <worker>/install/github as a callback URL too.
+	// Linear app: redirect URLs <worker>/install/linear/callback and <worker>/console/auth/linear/callback
+	// (Connect Linear). No actor or scope fields: /install/linear sends actor=app and the scopes. GitHub
+	// username: <slug>[bot]. Webhook URL <worker>/linear-agent, events: Agent session events, OAuth
+	// authorization events (an uninstall removes the token) and the Issues data change event (a finished
+	// issue closes its tracking issue).
+	// TEMPLATE_REPO (default Jopgood/feanor), TEMPLATE_REF (default main) and optionally TEMPLATE_TOKEN
+	// choose where the setup pull request reads the template from.
 	// Optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.
 }
