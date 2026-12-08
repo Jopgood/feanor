@@ -27,15 +27,16 @@ function token(over: Record<string, unknown> = {}, key: KeyObject = privateKey):
 	return `${input}.${createSign("RSA-SHA256").update(input).sign(key).toString("base64url")}`;
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, reply: (q: Gql) => Response = () => Response.json({ data: { ok: true } })) {
 	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear: Gql[] = [];
 	mockFetch(t, async (url, init) => {
 		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
-		linear.push(sentJson<Gql>(init));
-		return Response.json({ data: { ok: true } });
+		const q = sentJson<Gql>(init);
+		linear.push(q);
+		return reply(q);
 	});
 	return { env, linear };
 }
@@ -79,6 +80,54 @@ test("a valid token posts to the right agent session", async (t) => {
 	r = await post(env, "message", { issue: 7, text: "hello", thread: "c1" }, token());
 	assert.equal(r.status, 200);
 	assert.deepEqual(linear[2]?.variables.i, { issueId: "lin-issue", body: "hello", parentId: "c1" });
+});
+
+test("an elicitation's options post as Linear's select signal", async (t) => {
+	const { env, linear } = await setup(t);
+	const options = [
+		{ label: "Go with the recommendations", value: "go with the recommendations" },
+		{ label: "  ", value: "change the first one" },
+		{ label: "Duplicate", value: "go with the recommendations" },
+		{ label: "Blank", value: " " },
+		...["a", "b", "c", "d"].map((v) => ({ label: v, value: v })),
+	];
+	let r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options }, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(linear[0]?.variables.i, {
+		agentSessionId: "sess1",
+		content: { type: "elicitation", body: "Which?" },
+		signal: "select",
+		signalMetadata: {
+			options: [
+				{ label: "Go with the recommendations", value: "go with the recommendations" },
+				{ label: "change the first one", value: "change the first one" },
+				{ label: "a", value: "a" },
+				{ label: "b", value: "b" },
+				{ label: "c", value: "c" },
+			],
+		},
+	});
+	// Options on any other activity type, or an empty list, post no signal.
+	r = await post(env, "activity", { issue: 7, type: "response", body: "done", options }, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(linear[1]?.variables.i, { agentSessionId: "sess1", content: { type: "response", body: "done" } });
+	r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options: [] }, token());
+	assert.deepEqual(linear[2]?.variables.i, { agentSessionId: "sess1", content: { type: "elicitation", body: "Which?" } });
+	// Malformed options are a bad request.
+	r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options: [{ label: "x" }] }, token());
+	assert.equal(r.status, 400);
+});
+
+test("a question Linear rejects with options is posted without them", async (t) => {
+	const { env, linear } = await setup(t, (q) =>
+		q.variables.i.signal ? Response.json({ errors: [{ message: "bad signal" }] }) : Response.json({ data: { ok: true } }),
+	);
+	const options = [{ label: "Yes", value: "yes" }];
+	const r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options }, token());
+	assert.equal(r.status, 200);
+	assert.equal(linear.length, 2);
+	assert.equal(linear[0]?.variables.i.signal, "select");
+	assert.deepEqual(linear[1]?.variables.i, { agentSessionId: "sess1", content: { type: "elicitation", body: "Which?" } });
 });
 
 test("/runner validates the payload", async (t) => {

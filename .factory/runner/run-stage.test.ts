@@ -51,6 +51,16 @@ test("extractResult takes the last json block", () => {
 	assert.equal(extractResult("```json\n{oops\n```"), null);
 });
 
+test("extractResult reads a waiting stage's options, and drops malformed ones", () => {
+	const options = [{ label: "Go with the recommendations", reply: "go with the recommendations" }];
+	const ok = extractResult(`\`\`\`json\n${JSON.stringify({ next: "wait", message: "Which?", options })}\n\`\`\``);
+	assert.deepEqual(ok?.options, options);
+	const bad = extractResult('```json\n{"next":"wait","message":"Which?","options":[{"label":"x"}]}\n```');
+	assert.equal(bad?.next, "wait");
+	assert.equal(bad?.message, "Which?");
+	assert.equal(bad?.options, undefined);
+});
+
 test("state round-trips through a comment, even with -- in it", () => {
 	const state = {
 		issue: 3,

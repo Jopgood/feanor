@@ -1,4 +1,5 @@
 // What one GitHub Actions event asks the runner to do, and the state it works on.
+import type { ResultOption } from "../schemas/claude.ts";
 import type { TaskState } from "../schemas/state.ts";
 
 export interface Task {
@@ -44,11 +45,21 @@ export interface StageReport {
 	next?: string;
 	message?: string;
 	outputs?: Record<string, unknown>;
+	/** Choices offered with a waiting stage's question, recommended first. */
+	options?: ResultOption[] | null | undefined;
+}
+
+/** One choice of an elicitation's `select` signal: Linear shows `label` and sends `value` as the reply. */
+export interface ActivityOption {
+	label: string;
+	value: string;
 }
 
 export interface Activity {
 	type: "error" | "elicitation" | "response" | "thought";
 	body: string;
+	/** Only on an elicitation: shown as choices to select. */
+	options?: ActivityOption[];
 }
 
 export interface MentionConfig {

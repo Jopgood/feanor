@@ -12,8 +12,12 @@ export const RunnerMessage = z.looseObject({
 	thread: z.union([z.string(), z.number()]).nullish(),
 });
 
-/** `/runner/activity`: an agent activity. */
-export const RunnerActivity = z.looseObject({ type: z.enum(ACTIVITY_TYPES), body: z.string() });
+/** `/runner/activity`: an agent activity, with choices when it is an elicitation. */
+export const RunnerActivity = z.looseObject({
+	type: z.enum(ACTIVITY_TYPES),
+	body: z.string(),
+	options: z.array(z.looseObject({ label: z.string(), value: z.string() })).nullish(),
+});
 
 /** `/runner/state`: the stage that started. */
 export const RunnerState = z.looseObject({ stage: z.union([z.string(), z.number()]).nullish() });
