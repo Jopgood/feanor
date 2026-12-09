@@ -60,6 +60,7 @@ jobs:
           sparse-checkout: |
             .factory
             !.factory/relay
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Keep Feanor's files out of commits
         run: echo ".feanor/" >> .git/info/exclude
@@ -145,6 +146,7 @@ jobs:
           sparse-checkout: |
             .factory
             !.factory/relay
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Keep Feanor's files out of commits
         run: echo ".feanor/" >> .git/info/exclude
