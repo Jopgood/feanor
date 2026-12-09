@@ -4,16 +4,23 @@
 // holds no Linear credential.
 //
 //   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
-//   /runner/activity  {issue, type, body}      an activity in the task's agent session
+//   /runner/activity  {issue, type, body, options?}  an activity in the task's agent session
 //   /runner/state     {issue, stage, status}   a progress thought in the session
 //   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
 //   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
+//   GET /runner/issue?id=<Linear issue id>   the task's issue now: title, description, status, latest comments (issue.ts)
+//
+// Every route takes only a token from Feanor's own workflow: a `job_workflow_ref` of
+// `<FEANOR_WORKFLOW_REPO>/.github/workflows/factory.yml@<any ref>`, run for one of the events the
+// caller template runs on. A valid token from any other workflow gets 403; a missing or bad one 401.
+import { selectOptions } from "../../runner/activity.ts";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { agentConfig, installationToken, linkedOrg } from "./config.ts";
 import { all, first } from "./db.ts";
 import { errorText } from "./errors.ts";
+import { handleIssue } from "./issue.ts";
 import { gql, postActivity } from "./linear-agent.ts";
 import { AgentSessionRow, OrgRow } from "./schemas/d1.ts";
 import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
@@ -119,31 +126,55 @@ async function handleAttachment(request: Request, env: Env, repo: string): Promi
 	});
 }
 
-/** The repository of a request's verified OIDC token, lowercased; null without one. */
-async function callerRepo(request: Request): Promise<string | null> {
+/** The events the factory's caller workflow runs on (templates/factory-caller.yml). */
+const FACTORY_EVENTS = new Set(["issues", "issue_comment", "repository_dispatch", "workflow_dispatch"]);
+
+/** Whether a verified token's job runs Feanor's own workflow, for an event the factory runs on. */
+export function isFactoryWorkflow(claims: OidcClaims, env: Env): boolean {
+	const prefix = `${env.FEANOR_WORKFLOW_REPO || "Jopgood/feanor"}/.github/workflows/factory.yml@`.toLowerCase();
+	const ref = claims.job_workflow_ref?.toLowerCase() ?? "";
+	return ref.startsWith(prefix) && ref.length > prefix.length && FACTORY_EVENTS.has(claims.event_name ?? "");
+}
+
+/**
+ * The repository of a request's verified OIDC token, lowercased; else the response refusing it:
+ * 401 without a valid token, 403 for a valid token from any workflow but Feanor's.
+ */
+async function callerRepo(request: Request, env: Env): Promise<string | Response> {
 	const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
 	const claims = bearer && (await verifyOidc(bearer, new URL(request.url).origin));
-	return claims ? claims.repository.toLowerCase() : null;
+	if (!claims) return text("unauthorized", 401);
+	if (!isFactoryWorkflow(claims, env)) {
+		console.log(`runner: refused ${claims.repository} ${claims.job_workflow_ref ?? "(no job_workflow_ref)"} on ${claims.event_name ?? "(no event)"}`);
+		return text("only the Feanor factory workflow may call the relay", 403);
+	}
+	return claims.repository.toLowerCase();
 }
 
 export async function handleRunner(request: Request, env: Env, body: string): Promise<Response> {
 	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
 	if (route === "attachment") {
 		if (request.method !== "GET") return text("method not allowed", 405);
-		const repo = await callerRepo(request);
-		if (!repo) return text("unauthorized", 401);
+		const repo = await callerRepo(request, env);
+		if (repo instanceof Response) return repo;
 		return handleAttachment(request, env, repo);
+	}
+	if (route === "issue") {
+		if (request.method !== "GET") return text("method not allowed", 405);
+		const repo = await callerRepo(request, env);
+		if (repo instanceof Response) return repo;
+		return handleIssue(request, env, repo);
 	}
 	if (route === "sub-issues") {
 		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request);
-		if (!repo) return text("unauthorized", 401);
+		const repo = await callerRepo(request, env);
+		if (repo instanceof Response) return repo;
 		return handleSubIssues(env, repo, body);
 	}
 	if (route === "token") {
 		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request);
-		if (!repo) return text("unauthorized", 401);
+		const repo = await callerRepo(request, env);
+		if (repo instanceof Response) return repo;
 		try {
 			// Scoped to the token's own repository; never logged.
 			return Response.json({ token: await installationToken(env, repo) }, { headers: { "cache-control": "no-store" } });
@@ -153,8 +184,8 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		}
 	}
 	if (!["message", "activity", "state"].includes(route)) return text("not found", 404);
-	const repo = await callerRepo(request);
-	if (!repo) return text("unauthorized", 401);
+	const repo = await callerRepo(request, env);
+	if (repo instanceof Response) return repo;
 
 	let json: unknown;
 	try {
@@ -186,7 +217,17 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		if (!session.agent_session_id) return text("no agent session", 404);
 		if (route === "activity") {
 			const p = parseBody(RunnerActivity, json, "runner activity");
-			await postActivity(cfg.appToken, session.agent_session_id, { type: p.type, body: p.body.slice(0, 9500) });
+			const sessionId = session.agent_session_id;
+			const act = { type: p.type, body: p.body.slice(0, 9500) };
+			const options = p.type === "elicitation" ? selectOptions(p.options) : [];
+			// The question matters more than its choices: if Linear rejects the
+			// select signal, it is logged and the question is posted without it.
+			await (options.length
+				? postActivity(cfg.appToken, sessionId, { ...act, options }).catch((e: unknown) => {
+						console.log(`runner activity options ${repo}#${issue}: ${errorText(e)}`);
+						return postActivity(cfg.appToken, sessionId, act);
+					})
+				: postActivity(cfg.appToken, sessionId, act));
 		} else {
 			const stage = String(parseBody(RunnerState, json, "runner state").stage ?? "").slice(0, 60);
 			if (!stage) return text("bad request", 400);

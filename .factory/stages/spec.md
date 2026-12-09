@@ -8,6 +8,8 @@ A spec settles the decisions a builder would otherwise guess at. You write the s
 4. Commit it on a new branch and open a draft pull request. If the request has an issue, link the pull request on it. Merging the spec must not close the issue: leave the issue identifier out of the pull request title, and write "Part of <identifier>" in its description. For the GitHub tracking issue, write "Refs #<number>", never "Closes".
 5. Send the pull request to the foreman for approval, and stop. To revise, edit the same file on the same branch, then ask again.
 
+Every time you wait on the requester, give `options` with your question (see Finish). With interview questions that have recommended answers, offer accepting all of them first, for example `{ "label": "Go with the recommendations", "reply": "go with the recommendations" }`. When asking for approval, offer approval first, for example `{ "label": "Approve the spec", "reply": "approved" }`. Add other options only when they are complete answers on their own.
+
 ## Template
 
     # <Title>

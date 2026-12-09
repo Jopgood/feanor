@@ -10,6 +10,8 @@ export interface Env {
 	/** Where /error-monitor alerts are dispatched (a var). */
 	GITHUB_REPO?: string;
 	AGENT_NAME?: string;
+	/** The repository whose `.github/workflows/factory.yml` may call /runner/* (a var); default Jopgood/feanor. */
+	FEANOR_WORKFLOW_REPO?: string;
 
 	TOKEN_ENCRYPTION_KEY?: string;
 

@@ -46,12 +46,22 @@ export async function gql(token: string, query: string, variables: Record<string
 	return json.data;
 }
 
-/** Posts an agent activity: `{type: thought|elicitation|response|error, body}`. */
-export const postActivity = (token: string, sessionId: string, { type, body }: Activity): Promise<unknown> =>
+/**
+ * Posts an agent activity: `{type: thought|elicitation|response|error, body}`.
+ * An elicitation with options carries Linear's `select` signal, so the session
+ * shows them as choices; a picked one comes back as an ordinary `prompted` reply.
+ */
+export const postActivity = (token: string, sessionId: string, { type, body, options }: Activity): Promise<unknown> =>
 	gql(
 		token,
 		"mutation($i:AgentActivityCreateInput!){agentActivityCreate(input:$i){success}}",
-		{ i: { agentSessionId: sessionId, content: { type, body } } },
+		{
+			i: {
+				agentSessionId: sessionId,
+				content: { type, body },
+				...(type === "elicitation" && options?.length && { signal: "select", signalMetadata: { options } }),
+			},
+		},
 	);
 
 /** Maps a stage result to an activity and posts it. */

@@ -4,7 +4,9 @@
 	"compatibility_date": "2026-11-01",
 	"compatibility_flags": ["nodejs_compat"],
 	// GITHUB_REPO is only where /error-monitor alerts are dispatched; everything else names its repository.
-	"vars": { "GITHUB_REPO": "Jopgood/feanor" },
+	// FEANOR_WORKFLOW_REPO is the repository whose .github/workflows/factory.yml may call /runner/*: the
+	// relay refuses an OIDC token from any other workflow with 403. A fork running its own relay sets its own.
+	"vars": { "GITHUB_REPO": "Jopgood/feanor", "FEANOR_WORKFLOW_REPO": "Jopgood/feanor" },
 	"observability": { "enabled": true },
 	// The console: its static build, served by the Worker to a signed-in user (see serveConsole in
 	// src/index.ts). Build it before `wrangler deploy` or `wrangler dev`: `pnpm --dir console build`.

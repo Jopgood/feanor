@@ -22,20 +22,31 @@ const jwkPub = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256"
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function token(over: Record<string, unknown> = {}, key: KeyObject = privateKey): string {
 	const now = Math.floor(Date.now() / 1000);
-	const claims = { iss: "https://token.actions.githubusercontent.com", aud: ORIGIN, repository: "o/r", iat: now, exp: now + 300, ...over };
+	const claims = {
+		iss: "https://token.actions.githubusercontent.com",
+		aud: ORIGIN,
+		repository: "o/r",
+		// A repository calling Feanor's reusable workflow at its version tag.
+		job_workflow_ref: "Jopgood/feanor/.github/workflows/factory.yml@refs/tags/v1",
+		event_name: "issues",
+		iat: now,
+		exp: now + 300,
+		...over,
+	};
 	const input = `${b64({ alg: "RS256", kid: "k1", typ: "JWT" })}.${b64(claims)}`;
 	return `${input}.${createSign("RSA-SHA256").update(input).sign(key).toString("base64url")}`;
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, reply: (q: Gql) => Response = () => Response.json({ data: { ok: true } })) {
 	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear: Gql[] = [];
 	mockFetch(t, async (url, init) => {
 		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
-		linear.push(sentJson<Gql>(init));
-		return Response.json({ data: { ok: true } });
+		const q = sentJson<Gql>(init);
+		linear.push(q);
+		return reply(q);
 	});
 	return { env, linear };
 }
@@ -66,6 +77,61 @@ test("/runner rejects missing, expired, wrong-audience, forged and wrong-reposit
 	assert.equal(linear.length, 0);
 });
 
+test("/runner accepts only Feanor's factory workflow, for the events it runs on", async (t) => {
+	const { env, linear } = await setup(t);
+	const body = { issue: 7, type: "thought", body: "hi" };
+	const ok = (tok: string) => post(env, "activity", body, tok).then((r) => r.status);
+	const FACTORY = "Jopgood/feanor/.github/workflows/factory.yml";
+	// The reusable workflow called at a tag, Feanor's own factory-self.yml on main, any event the caller runs on.
+	assert.equal(await ok(token()), 200);
+	assert.equal(await ok(token({ job_workflow_ref: `${FACTORY}@refs/heads/main`, repository: "o/r" })), 200);
+	assert.equal(await ok(token({ job_workflow_ref: `jopgood/FEANOR/.github/workflows/factory.yml@refs/tags/v1.0.0` })), 200);
+	for (const event_name of ["issue_comment", "repository_dispatch", "workflow_dispatch"]) assert.equal(await ok(token({ event_name })), 200, event_name);
+	assert.equal(linear.length, 6);
+
+	const refused = [
+		// Another workflow in the same repository, and an old copied factory.yml.
+		{ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" },
+		{ job_workflow_ref: "o/r/.github/workflows/factory.yml@refs/heads/main" },
+		// Another of Feanor's workflows, a look-alike path or repository, no ref, no claim.
+		{ job_workflow_ref: "Jopgood/feanor/.github/workflows/ci.yml@refs/heads/main" },
+		{ job_workflow_ref: "Jopgood/feanor/.github/workflows/factory.yml.evil@refs/heads/main" },
+		{ job_workflow_ref: "Jopgood/feanor-fork/.github/workflows/factory.yml@refs/heads/main" },
+		{ job_workflow_ref: `${FACTORY}@` },
+		{ job_workflow_ref: undefined },
+		// Feanor's workflow, but called for an event the factory doesn't run on, or none.
+		{ event_name: "push" },
+		{ event_name: "pull_request_target" },
+		{ event_name: undefined },
+	];
+	for (const over of refused) {
+		const r = await post(env, "activity", body, token(over));
+		assert.equal(r.status, 403, JSON.stringify(over));
+		assert.equal(await r.text(), "only the Feanor factory workflow may call the relay");
+	}
+	assert.equal(linear.length, 6);
+});
+
+test("every /runner route refuses another workflow's token with 403", async (t) => {
+	const { env, linear } = await setup(t);
+	const other = token({ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" });
+	for (const route of ["message", "activity", "state", "sub-issues", "token"])
+		assert.equal((await post(env, route, { issue: 7, text: "x", type: "thought", body: "x", stage: "s" }, other)).status, 403, route);
+	for (const route of ["attachment?url=https://uploads.linear.app/a/b", "issue?id=lin-issue"]) {
+		const r = await relay.fetch(new Request(`${ORIGIN}/runner/${route}`, { headers: { authorization: `Bearer ${other}` } }), env);
+		assert.equal(r.status, 403, route);
+	}
+	assert.equal(linear.length, 0);
+});
+
+test("FEANOR_WORKFLOW_REPO names the repository whose factory workflow is trusted", async (t) => {
+	const { env } = await setup(t);
+	env.FEANOR_WORKFLOW_REPO = "Fork/feanor";
+	const body = { issue: 7, type: "thought", body: "hi" };
+	assert.equal((await post(env, "activity", body, token())).status, 403);
+	assert.equal((await post(env, "activity", body, token({ job_workflow_ref: "fork/feanor/.github/workflows/factory.yml@refs/tags/v1" }))).status, 200);
+});
+
 test("a valid token posts to the right agent session", async (t) => {
 	const { env, linear } = await setup(t);
 	let r = await post(env, "activity", { issue: 7, type: "response", body: "done" }, token({ repository: "O/R" }));
@@ -79,6 +145,54 @@ test("a valid token posts to the right agent session", async (t) => {
 	r = await post(env, "message", { issue: 7, text: "hello", thread: "c1" }, token());
 	assert.equal(r.status, 200);
 	assert.deepEqual(linear[2]?.variables.i, { issueId: "lin-issue", body: "hello", parentId: "c1" });
+});
+
+test("an elicitation's options post as Linear's select signal", async (t) => {
+	const { env, linear } = await setup(t);
+	const options = [
+		{ label: "Go with the recommendations", value: "go with the recommendations" },
+		{ label: "  ", value: "change the first one" },
+		{ label: "Duplicate", value: "go with the recommendations" },
+		{ label: "Blank", value: " " },
+		...["a", "b", "c", "d"].map((v) => ({ label: v, value: v })),
+	];
+	let r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options }, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(linear[0]?.variables.i, {
+		agentSessionId: "sess1",
+		content: { type: "elicitation", body: "Which?" },
+		signal: "select",
+		signalMetadata: {
+			options: [
+				{ label: "Go with the recommendations", value: "go with the recommendations" },
+				{ label: "change the first one", value: "change the first one" },
+				{ label: "a", value: "a" },
+				{ label: "b", value: "b" },
+				{ label: "c", value: "c" },
+			],
+		},
+	});
+	// Options on any other activity type, or an empty list, post no signal.
+	r = await post(env, "activity", { issue: 7, type: "response", body: "done", options }, token());
+	assert.equal(r.status, 200);
+	assert.deepEqual(linear[1]?.variables.i, { agentSessionId: "sess1", content: { type: "response", body: "done" } });
+	r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options: [] }, token());
+	assert.deepEqual(linear[2]?.variables.i, { agentSessionId: "sess1", content: { type: "elicitation", body: "Which?" } });
+	// Malformed options are a bad request.
+	r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options: [{ label: "x" }] }, token());
+	assert.equal(r.status, 400);
+});
+
+test("a question Linear rejects with options is posted without them", async (t) => {
+	const { env, linear } = await setup(t, (q) =>
+		q.variables.i.signal ? Response.json({ errors: [{ message: "bad signal" }] }) : Response.json({ data: { ok: true } }),
+	);
+	const options = [{ label: "Yes", value: "yes" }];
+	const r = await post(env, "activity", { issue: 7, type: "elicitation", body: "Which?", options }, token());
+	assert.equal(r.status, 200);
+	assert.equal(linear.length, 2);
+	assert.equal(linear[0]?.variables.i.signal, "select");
+	assert.deepEqual(linear[1]?.variables.i, { agentSessionId: "sess1", content: { type: "elicitation", body: "Which?" } });
 });
 
 test("/runner validates the payload", async (t) => {
@@ -148,6 +262,115 @@ test("/runner/attachment streams the bytes with the upstream content type", asyn
 	assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [1, 2, 3]);
 	const up = seen.find((s) => s.url === UP);
 	assert.equal(header(up?.init, "Authorization"), "Bearer lin_tok");
+});
+
+// ---------- /runner/issue ----------
+
+const ISSUE = {
+	id: "lin-issue",
+	identifier: "JOP-68",
+	title: "Give each run the current issue",
+	description: "New description",
+	url: "https://linear.app/x/issue/JOP-68",
+	state: { name: "In Progress", type: "started" },
+	parent: null,
+	children: { nodes: [] },
+	comments: {
+		nodes: [
+			{ body: "second", createdAt: "2026-12-04T10:00:00.000Z", user: null, botActor: { name: "Feanor" } },
+			{ body: "first", createdAt: "2026-12-03T10:00:00.000Z", user: { name: "James" }, botActor: null },
+		],
+	},
+};
+
+async function issueSetup(t: TestContext, issue: object | null = ISSUE) {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/r', 'org1', 'team1')");
+	const calls: (Gql & { auth: string | undefined })[] = [];
+	mockFetch(t, async (url, init) => {
+		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		const { query, variables } = sentJson<Gql>(init);
+		calls.push({ query, variables, auth: header(init, "Authorization") });
+		return Response.json({ data: { issue } });
+	});
+	return { env, calls };
+}
+
+const getIssue = (env: TestEnv, id: string, tok?: string, method = "GET") =>
+	relay.fetch(
+		new Request(`${ORIGIN}/runner/issue?id=${encodeURIComponent(id)}`, {
+			method,
+			headers: tok === undefined ? {} : { authorization: `Bearer ${tok}` },
+		}),
+		env,
+	);
+
+test("/runner/issue returns the task's issue as it is now, comments oldest first", async (t) => {
+	const { env, calls } = await issueSetup(t);
+	const r = await getIssue(env, "lin-issue", token({ repository: "O/R" }));
+	assert.equal(r.status, 200);
+	assert.equal(r.headers.get("cache-control"), "no-store");
+	assert.deepEqual(await r.json(), {
+		id: "lin-issue",
+		identifier: "JOP-68",
+		title: "Give each run the current issue",
+		description: "New description",
+		url: "https://linear.app/x/issue/JOP-68",
+		status: "In Progress",
+		comments: [
+			{ author: "James", createdAt: "2026-12-03T10:00:00.000Z", body: "first" },
+			{ author: "Feanor", createdAt: "2026-12-04T10:00:00.000Z", body: "second" },
+		],
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0]?.auth, "Bearer lin_tok");
+	assert.match(calls[0]?.query ?? "", /comments\(last:20\)/);
+	assert.deepEqual(calls[0]?.variables, { id: "lin-issue" });
+});
+
+test("/runner/issue serves the parent and the sub-issues of a task's issue", async (t) => {
+	// A sub-issue: its parent is the task's issue.
+	let s = await issueSetup(t, { ...ISSUE, id: "child", parent: { id: "lin-issue" } });
+	assert.equal((await getIssue(s.env, "child", token())).status, 200);
+	// The parent: one of its sub-issues is the task's issue.
+	s = await issueSetup(t, { ...ISSUE, id: "parent", children: { nodes: [{ id: "x" }, { id: "lin-issue" }] } });
+	assert.equal((await getIssue(s.env, "parent", token())).status, 200);
+});
+
+test("/runner/issue refuses without a valid OIDC token, and any method but GET", async (t) => {
+	const { env, calls } = await issueSetup(t);
+	assert.equal((await getIssue(env, "lin-issue")).status, 401);
+	assert.equal((await getIssue(env, "lin-issue", "junk")).status, 401);
+	assert.equal((await getIssue(env, "lin-issue", token({ aud: "https://other" }))).status, 401);
+	const past = Math.floor(Date.now() / 1000) - 10;
+	assert.equal((await getIssue(env, "lin-issue", token({ exp: past }))).status, 401);
+	assert.equal((await getIssue(env, "lin-issue", token(), "POST")).status, 405);
+	assert.equal(calls.length, 0);
+});
+
+test("/runner/issue refuses an unlinked repository and an issue that isn't the task's", async (t) => {
+	const { env, calls } = await issueSetup(t, { ...ISSUE, id: "someone-else" });
+	assert.equal((await getIssue(env, "lin-issue", token({ repository: "o/unlinked" }))).status, 403);
+	assert.equal(calls.length, 0);
+	// Linked, but the issue belongs to no task of this repository.
+	const r = await getIssue(env, "someone-else", token());
+	assert.equal(r.status, 403);
+	assert.equal(await r.text(), "not a task issue of this repository");
+	// Another repository's task issue, in the same workspace.
+	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/other', 'org1', 'team2')");
+	env.DB.raw.exec("INSERT INTO sessions VALUES ('someone-else', 'o/other', 3, 's2')");
+	assert.equal((await getIssue(env, "someone-else", token())).status, 403);
+	assert.equal((await getIssue(env, "someone-else", token({ repository: "o/other" }))).status, 200);
+});
+
+test("/runner/issue returns 400 without an id, 404 for no issue and 502 when Linear fails", async (t) => {
+	let s = await issueSetup(t);
+	assert.equal((await getIssue(s.env, "", token())).status, 400);
+	assert.equal((await getIssue(s.env, "x".repeat(101), token())).status, 400);
+	s = await issueSetup(t, null);
+	assert.equal((await getIssue(s.env, "nope", token())).status, 404);
+	s = await issueSetup(t, { id: "lin-issue" });
+	assert.equal((await getIssue(s.env, "lin-issue", token())).status, 502);
 });
 
 // ---------- /runner/sub-issues ----------

@@ -14,10 +14,16 @@ export const ResultLine = z.looseObject({
 });
 export type ResultLine = z.infer<typeof ResultLine>;
 
+/** A choice offered with a question: what it shows, and the reply it sends. */
+export const ResultOption = z.looseObject({ label: z.string(), reply: z.string() });
+export type ResultOption = z.infer<typeof ResultOption>;
+
 /** The ```json block that ends the worker's final reply. */
 export const ResultBlock = z.looseObject({
 	next: z.string(),
 	outputs: StageOutputs.nullish(),
 	message: z.string().nullish(),
+	// Options are a convenience: malformed ones are dropped, not the whole result.
+	options: z.array(ResultOption).nullish().catch(undefined),
 });
 export type ResultBlock = z.infer<typeof ResultBlock>;
