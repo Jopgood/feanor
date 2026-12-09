@@ -13,15 +13,16 @@ A web console for watching and steering the factory: tasks, their threads and ga
 
 The relay Worker serves the console's build (`console/dist`) as [Worker static assets](https://developers.cloudflare.com/workers/static-assets/), from the same origin as `/api`, so there is no CORS and no second deployment. `run_worker_first` is on: the Worker sees every request, answers its own routes (`/api`, `/console/auth`, `/setup`, `/install`, `/signin`, `/runner`, the webhooks) and hands the rest to the build, with the single-page-app fallback, only when the request has a console session. Without one, a page redirects to `/console/auth/start` and back after sign-in; a 401 from `/api` does the same from inside the page, keeping the address. "Sign out" in the sidebar footer goes to `/console/auth/signout`, which clears the cookie and shows a signed-out page. It doesn't return to the console, since GitHub would sign you straight back in.
 
-Deploy, build first, as `wrangler` uploads whatever is in `console/dist`. The build also typechecks the fixtures server, which reads the runner's and the relay's source, so install both first:
+Deploy, build first, as `wrangler` uploads whatever is in `console/dist`. The build also typechecks the fixtures server, which reads the runner's and the relay's source, so install both first. The relay's `pnpm run build` does all of that:
 
 ```bash
-pnpm install --dir .factory/runner --no-lockfile
-pnpm install --dir .factory/relay --frozen-lockfile
-pnpm install --dir console --frozen-lockfile
-pnpm --dir console build
-cd .factory/relay && npx wrangler deploy
+cd .factory/relay
+pnpm install --frozen-lockfile
+pnpm run build   # installs the runner and the console, then builds the console
+npx wrangler deploy
 ```
+
+Feanor's own hosted Worker deploys itself on every push to `main` with Workers Builds; see the README's [Feanor's hosted Worker](../README.md#feanors-hosted-worker).
 
 Once, on the GitHub App: add `<worker>/console/auth/callback` as a callback URL, next to `<worker>/install/github`. The console uses the App's own user authorization, the same as `/setup`, so it needs `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and `TOKEN_ENCRYPTION_KEY`, which signs the console cookie and encrypts the GitHub token inside it.
 
@@ -42,7 +43,7 @@ pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runne
 pnpm install --dir .factory/relay --frozen-lockfile
 cd .factory/relay
 cp .dev.vars.example .dev.vars   # App secrets, TOKEN_ENCRYPTION_KEY
-npx wrangler d1 migrations apply feanor --local   # then link a repo through /setup on `wrangler dev`
+npx wrangler d1 migrations apply DB --local   # then link a repo through /setup on `wrangler dev`
 pnpm --dir ../../console build  # the Worker serves this build; wrangler needs it to exist
 npx wrangler dev                 # the console and API on http://localhost:8787
 

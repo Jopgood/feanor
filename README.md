@@ -63,19 +63,17 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
 
 1. **Create the Linear app** (Settings → API → OAuth applications) with `actor=app` and the scopes `read`, `write`, `app:assignable` and `app:mentionable`. Set the redirect URL to `https://<your worker>/install/linear/callback` and the webhook URL to `https://<your worker>/linear-agent`, with Agent session events, OAuth app events (so an uninstall removes the token) and Issues data change events (so a Done or Canceled issue closes its tracking issue).
 2. **Create the GitHub App** with Contents, Pull requests and Workflows write, webhook URL `https://<your worker>/github` (Installation, Installation repositories and Pull request review events), and "Request user authorization (OAuth) during installation" on. Set the callback and setup URLs to `https://<your worker>/install/github`. Download the private key and convert it: `openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem`.
-3. **Create the D1 database and apply the migrations** in `.factory/relay/migrations/`, then bind it as `DB` in `wrangler.jsonc`:
+3. **Build, deploy, and apply the migrations.** `wrangler.jsonc` already binds a D1 database as `DB`, with no ID: the first `npx wrangler deploy` creates it (named after the Worker) and writes its ID back to `wrangler.jsonc`. Apply the migrations in `.factory/relay/migrations/` after that first deploy:
 
 ```sh
-pnpm install --dir .factory/runner --no-lockfile   # the relay bundles the runner's state, yaml and zod
-pnpm install --dir .factory/relay --frozen-lockfile # the relay's own zod, and the pinned wrangler
 cd .factory/relay
-npx wrangler d1 create feanor
-npx wrangler d1 migrations apply feanor --remote
-pnpm install --dir ../../console --frozen-lockfile
-pnpm --dir ../../console build   # the Worker serves the console's build; deploy fails without it
+pnpm install --frozen-lockfile   # the relay's own zod, and the pinned wrangler
+pnpm run build                   # installs the runner and the console, then builds the console; deploy fails without it
+npx wrangler deploy              # creates the D1 database the first time
+npx wrangler d1 migrations apply DB --remote
 ```
 
-4. **Set the variables and secrets**, then deploy with `npx wrangler deploy` from `.factory/relay` (rebuild the console first whenever it changes). Wrangler bundles `src/index.ts` directly; there is no build step. `pnpm typecheck` there checks the Worker, and `npx wrangler deploy --dry-run` bundles it without deploying. A webhook body that fails its schema now gets `400` with the failing fields, and is logged; check the Worker's logs if Linear or GitHub reports failed deliveries after a deploy. Set: `GITHUB_APP_SLUG` as a var; `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. `TEMPLATE_REPO` and `TEMPLATE_REF` choose where the installer reads the template from. `FEANOR_WORKFLOW_REPO` (default `Jopgood/feanor`) names the repository whose `.github/workflows/factory.yml` may call the relay's `/runner/*` routes: the relay accepts an Actions OIDC token only when its `job_workflow_ref` is that workflow, at any ref, and its `event_name` is `issues`, `issue_comment`, `repository_dispatch` or `workflow_dispatch`. A token from any other workflow, including a copied `factory.yml` in the repository itself, gets `403`. A fork that runs its own relay and its own reusable workflow sets it to the fork. Optionally `MONITOR_WEBHOOK_SECRET` (a Standard Webhooks `whsec_` secret) enables `/error-monitor`.
+4. **Set the variables and secrets**, then deploy again with `npx wrangler deploy` from `.factory/relay` (`pnpm run build` first whenever the console changes, and `npx wrangler d1 migrations apply DB --remote` whenever `migrations/` does). Wrangler bundles `src/index.ts` directly; `pnpm run build` only builds the console. `pnpm typecheck` there checks the Worker, and `npx wrangler deploy --dry-run` bundles it without deploying. A webhook body that fails its schema now gets `400` with the failing fields, and is logged; check the Worker's logs if Linear or GitHub reports failed deliveries after a deploy. Set: `GITHUB_APP_SLUG` as a var in `wrangler.jsonc`'s `vars` (or as a secret: Wrangler replaces the Worker's vars on every deploy, so a var set only in the dashboard is lost); `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. `TEMPLATE_REPO` and `TEMPLATE_REF` choose where the installer reads the template from. `FEANOR_WORKFLOW_REPO` (default `Jopgood/feanor`) names the repository whose `.github/workflows/factory.yml` may call the relay's `/runner/*` routes: the relay accepts an Actions OIDC token only when its `job_workflow_ref` is that workflow, at any ref, and its `event_name` is `issues`, `issue_comment`, `repository_dispatch` or `workflow_dispatch`. A token from any other workflow, including a copied `factory.yml` in the repository itself, gets `403`. A fork that runs its own relay and its own reusable workflow sets it to the fork. Optionally `MONITOR_WEBHOOK_SECRET` (a Standard Webhooks `whsec_` secret) enables `/error-monitor`.
 5. **Install both apps and link repositories.** Open `https://<your worker>/install/linear` and `https://<your worker>/install/github`, then `https://<your worker>/setup` to link a Linear team or project to a repository and open the template pull request, as in "Use the hosted Feanor".
 6. **Open the console.** Add `https://<your worker>/console/auth/callback` as a callback URL on the GitHub App, then open `https://<your worker>/` and sign in with GitHub. See [`console/README.md`](console/README.md#hosting).
 7. **Connect the repository.** Set the repository variable `FEANOR_RELAY_URL` to your Worker's URL, so runs report back through it. The runner posts to Linear only through the relay: with `FEANOR_RELAY_URL` unset it posts nothing. It also reads through the relay: at the start of every run, replies included, it fetches the task's Linear issue as it is now (`GET /runner/issue`: title, description, status and the last 20 comments), gives it to the stage, and says when the description has changed since the task started. A stage can read it again mid-run with `node .factory/runner/linear-issue.ts <issue id>`. The route only serves the calling repository's task issues and their parents and sub-issues. Add the Claude secret (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) as above.
@@ -83,6 +81,26 @@ pnpm --dir ../../console build   # the Worker serves the console's build; deploy
 The factory pushes and opens pull requests as the Feanor GitHub App, not with the workflow's own token, so no repository setting needs changing: neither "Read and write permissions" nor "Allow GitHub Actions to create and approve pull requests". The runner gets a short-lived installation token for its own repository from the relay (`POST /runner/token`, authenticated by the job's OIDC token) and renews it during long runs. GitHub starts no workflows for work done with a workflow's own token, so this is what makes CI start on factory pull requests without approval. The App needs Contents, Pull requests, Issues and Workflows write. Pull requests and comments show as the App's bot; commits are authored as `feanor[bot]`. If the relay can't be reached, the run falls back to the workflow token and warns.
 
 Work starts only when someone mentions or assigns Feanor in Linear. Workers follow your repository's `AGENTS.md` for which checks to run; the Install step runs `pnpm install --frozen-lockfile` when the repository has a `pnpm-lock.yaml`, and workers can run any other setup themselves.
+
+### Feanor's hosted Worker
+
+The hosted control plane is the `feanor-hosted` Worker, deployed from `.factory/relay` with the `hosted` environment in `wrangler.jsonc`: its name, its D1 database ID and `GITHUB_APP_SLUG`, on top of the default config. Its secrets are set in Cloudflare, not in the repository. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys it on every push to `main` that touches the relay, the runner or the console, and each build shows as Cloudflare's check run on the commit. It doesn't wait for GitHub Actions; every change reaches `main` through a pull request whose checks passed, and "Require status checks to pass" on `main` enforces that.
+
+One-time setup, in the Cloudflare dashboard (Workers & Pages → `feanor-hosted` → Settings → Builds):
+
+1. **Connect** the repository, and approve Cloudflare's GitHub App for `Jopgood/feanor` only.
+2. **Production branch:** `main`. **Root directory:** `.factory/relay`.
+3. **Build command:** `pnpm run build` (installs the runner and the console, then builds the console, which Wrangler uploads from `console/dist`). **Deploy command:** `pnpm run deploy:hosted` (applies any new D1 migrations with `wrangler d1 migrations apply DB --remote --env hosted`, then `wrangler deploy --env hosted`).
+4. **Build watch paths:** include `.factory/relay/*`, `.factory/runner/*` and `console/*`, so a docs-only merge doesn't deploy.
+5. **Preview builds:** off.
+
+Manual fallback, from `.factory/relay` with `npx wrangler login` done:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm run deploy:hosted   # or only the Worker: npx wrangler deploy --env hosted
+```
 
 ## Layout, versions and releasing
 

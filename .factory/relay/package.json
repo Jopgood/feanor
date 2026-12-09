@@ -4,10 +4,12 @@
 	"packageManager": "pnpm@10.34.9",
 	"type": "module",
 	"scripts": {
+		"build": "pnpm install --dir ../runner --no-lockfile && pnpm install --frozen-lockfile && pnpm install --dir ../../console --frozen-lockfile && pnpm --dir ../../console build",
 		"test": "node --test src/*.test.ts",
 		"types": "wrangler types --include-env=false",
 		"typecheck": "wrangler types --include-env=false && tsc -p .",
-		"deploy": "wrangler deploy"
+		"deploy": "wrangler deploy",
+		"deploy:hosted": "wrangler d1 migrations apply DB --remote --env hosted && wrangler deploy --env hosted"
 	},
 	"dependencies": {
 		"zod": "4.6.7"
