@@ -1,6 +1,6 @@
 // The setup pull request (specs/add-a-project.md, behavior 6): it adds the caller workflow and a
 // starter `.factory/factory.yaml` from the template, only where the default branch has none, and the
-// console merges it with the App's token once nothing blocks the merge. /setup opens it too.
+// console merges it with the App's token once nothing blocks the merge.
 import type * as z from "zod";
 import { parse } from "../../runner/schemas/parse.ts";
 import { githubAuth } from "./config.ts";
@@ -110,13 +110,13 @@ export async function templateFiles(env: Env, paths: string[], repo: string, rel
 
 /**
  * Opens a pull request on `repo` adding the caller workflow and a starter `.factory/factory.yaml`.
- * Skips any path already on the default branch and never overwrites. With `relayUrl`, the caller
- * passes it as the `relay-url` input. Returns the pull request, or null when both already exist.
+ * Skips any path already on the default branch and never overwrites. The caller passes `relayUrl`
+ * as the `relay-url` input. Returns the pull request, or null when both already exist.
  */
 export async function openTemplatePr(
 	env: Env,
 	repo: string,
-	relayUrl?: string,
+	relayUrl: string,
 	auth: AuthFn = githubAuth,
 ): Promise<{ url: string; number: number } | null> {
 	const { token } = await auth(env, repo);

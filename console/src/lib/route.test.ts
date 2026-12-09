@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatHash, pageFor, parseHash, repoApi, switchTo, visibleRepo } from "./route.ts";
+import { formatHash, pageFor, parseHash, projectApi, repoApi, switchTo, visibleRepo } from "./route.ts";
 
 test("the router parses #/all and #/owner/name/view", () => {
 	assert.deepEqual(parseHash("#/all"), { kind: "all" });
@@ -21,8 +21,26 @@ test("addresses that aren't a repository view are unknown", () => {
 		assert.deepEqual(parseHash(hash), { kind: "unknown" }, hash);
 });
 
+test("#/add is Add a project, and #/add/o/n is its steps for one repository", () => {
+	assert.deepEqual(parseHash("#/add"), { kind: "add", repo: null });
+	assert.deepEqual(parseHash("#/add/"), { kind: "add", repo: null });
+	assert.deepEqual(parseHash("#/add/o/n"), { kind: "add", repo: "o/n" });
+	assert.deepEqual(parseHash("#/add/Jopgood/web.site-2"), { kind: "add", repo: "Jopgood/web.site-2" });
+	// `add` is reserved: it is never read as an owner.
+	for (const hash of ["#/add/o", "#/add/o/n/tasks", "#/add/a b/n", "#/add/o/%E0%A4%A"]) assert.deepEqual(parseHash(hash), { kind: "unknown" }, hash);
+	assert.equal(formatHash({ kind: "add", repo: null }), "#/add");
+	assert.equal(formatHash({ kind: "add", repo: "o/n" }), "#/add/o/n");
+	// The flow checks access itself, so the page doesn't wait on the visible repositories.
+	assert.equal(pageFor(parseHash("#/add/o/n")!, null), "add");
+	assert.equal(pageFor(parseHash("#/add")!, []), "add");
+	assert.equal(visibleRepo(parseHash("#/add/Jopgood/feanor")!, ["Jopgood/feanor"]), null);
+	assert.equal(switchTo(parseHash("#/add/o/n")!, "Jopgood/marky"), "#/Jopgood/marky/tasks");
+	assert.equal(projectApi("o/n"), "/api/projects/o/n");
+	assert.equal(projectApi("o/n", "setup-pr", "merge"), "/api/projects/o/n/setup-pr/merge");
+});
+
 test("formatHash round-trips through parseHash", () => {
-	for (const hash of ["#/all", "#/Jopgood/feanor/tasks", "#/Jopgood/feanor/tasks/12", "#/Jopgood/marky/automations"])
+	for (const hash of ["#/all", "#/add", "#/add/o/n", "#/Jopgood/feanor/tasks", "#/Jopgood/feanor/tasks/12", "#/Jopgood/marky/automations"])
 		assert.equal(formatHash(parseHash(hash)!), hash);
 });
 

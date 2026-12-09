@@ -27,7 +27,7 @@ import {
 } from "./schemas/linear.ts";
 import type { Actor, AgentSession, SessionIssue } from "./schemas/linear.ts";
 import { consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
-import { readSession, sessionCookie } from "./setup.ts";
+import { ADD_PROJECT } from "./github-install.ts";
 import type { AgentConfig } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 
@@ -103,9 +103,7 @@ export async function handleInstall(request: Request, env: Env): Promise<Respons
 			"Linear organization",
 		);
 		await saveWorkspace(env, organization.id, viewer.id, t);
-		const prior = readSession(env, request);
-		const headers = new Headers({ Location: "/setup" });
-		headers.append("Set-Cookie", sessionCookie(env, { org: organization.id, inst: prior?.inst ?? [] }));
+		const headers = new Headers({ Location: ADD_PROJECT });
 		// A console user who adds Feanor to Linear is connected to that workspace too.
 		const console_ = readConsoleSession(env, request);
 		if (console_) headers.append("Set-Cookie", consoleCookieWithOrg(env, console_, organization.id));
@@ -358,7 +356,7 @@ export async function handleAgent(request: Request, env: Env, body: string): Pro
 		if (!repo) {
 			await postActivity(cfg.appToken, s.id, {
 				type: "response",
-				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it on ${new URL(request.url).origin}/setup, then mention Feanor again.`,
+				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${new URL(request.url).origin}/#/add), then mention Feanor again.`,
 			}).catch(() => {});
 			return text("not linked");
 		}
