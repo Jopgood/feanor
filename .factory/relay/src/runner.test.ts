@@ -22,7 +22,17 @@ const jwkPub = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256"
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function token(over: Record<string, unknown> = {}, key: KeyObject = privateKey): string {
 	const now = Math.floor(Date.now() / 1000);
-	const claims = { iss: "https://token.actions.githubusercontent.com", aud: ORIGIN, repository: "o/r", iat: now, exp: now + 300, ...over };
+	const claims = {
+		iss: "https://token.actions.githubusercontent.com",
+		aud: ORIGIN,
+		repository: "o/r",
+		// A repository calling Feanor's reusable workflow at its version tag.
+		job_workflow_ref: "Jopgood/feanor/.github/workflows/factory.yml@refs/tags/v1",
+		event_name: "issues",
+		iat: now,
+		exp: now + 300,
+		...over,
+	};
 	const input = `${b64({ alg: "RS256", kid: "k1", typ: "JWT" })}.${b64(claims)}`;
 	return `${input}.${createSign("RSA-SHA256").update(input).sign(key).toString("base64url")}`;
 }
@@ -65,6 +75,61 @@ test("/runner rejects missing, expired, wrong-audience, forged and wrong-reposit
 	// A valid token for another repository finds no session for issue 7.
 	assert.equal((await post(env, "activity", body, token({ repository: "o/other" }))).status, 404);
 	assert.equal(linear.length, 0);
+});
+
+test("/runner accepts only Feanor's factory workflow, for the events it runs on", async (t) => {
+	const { env, linear } = await setup(t);
+	const body = { issue: 7, type: "thought", body: "hi" };
+	const ok = (tok: string) => post(env, "activity", body, tok).then((r) => r.status);
+	const FACTORY = "Jopgood/feanor/.github/workflows/factory.yml";
+	// The reusable workflow called at a tag, Feanor's own factory-self.yml on main, any event the caller runs on.
+	assert.equal(await ok(token()), 200);
+	assert.equal(await ok(token({ job_workflow_ref: `${FACTORY}@refs/heads/main`, repository: "o/r" })), 200);
+	assert.equal(await ok(token({ job_workflow_ref: `jopgood/FEANOR/.github/workflows/factory.yml@refs/tags/v1.0.0` })), 200);
+	for (const event_name of ["issue_comment", "repository_dispatch", "workflow_dispatch"]) assert.equal(await ok(token({ event_name })), 200, event_name);
+	assert.equal(linear.length, 6);
+
+	const refused = [
+		// Another workflow in the same repository, and an old copied factory.yml.
+		{ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" },
+		{ job_workflow_ref: "o/r/.github/workflows/factory.yml@refs/heads/main" },
+		// Another of Feanor's workflows, a look-alike path or repository, no ref, no claim.
+		{ job_workflow_ref: "Jopgood/feanor/.github/workflows/ci.yml@refs/heads/main" },
+		{ job_workflow_ref: "Jopgood/feanor/.github/workflows/factory.yml.evil@refs/heads/main" },
+		{ job_workflow_ref: "Jopgood/feanor-fork/.github/workflows/factory.yml@refs/heads/main" },
+		{ job_workflow_ref: `${FACTORY}@` },
+		{ job_workflow_ref: undefined },
+		// Feanor's workflow, but called for an event the factory doesn't run on, or none.
+		{ event_name: "push" },
+		{ event_name: "pull_request_target" },
+		{ event_name: undefined },
+	];
+	for (const over of refused) {
+		const r = await post(env, "activity", body, token(over));
+		assert.equal(r.status, 403, JSON.stringify(over));
+		assert.equal(await r.text(), "only the Feanor factory workflow may call the relay");
+	}
+	assert.equal(linear.length, 6);
+});
+
+test("every /runner route refuses another workflow's token with 403", async (t) => {
+	const { env, linear } = await setup(t);
+	const other = token({ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" });
+	for (const route of ["message", "activity", "state", "sub-issues", "token"])
+		assert.equal((await post(env, route, { issue: 7, text: "x", type: "thought", body: "x", stage: "s" }, other)).status, 403, route);
+	for (const route of ["attachment?url=https://uploads.linear.app/a/b", "issue?id=lin-issue"]) {
+		const r = await relay.fetch(new Request(`${ORIGIN}/runner/${route}`, { headers: { authorization: `Bearer ${other}` } }), env);
+		assert.equal(r.status, 403, route);
+	}
+	assert.equal(linear.length, 0);
+});
+
+test("FEANOR_WORKFLOW_REPO names the repository whose factory workflow is trusted", async (t) => {
+	const { env } = await setup(t);
+	env.FEANOR_WORKFLOW_REPO = "Fork/feanor";
+	const body = { issue: 7, type: "thought", body: "hi" };
+	assert.equal((await post(env, "activity", body, token())).status, 403);
+	assert.equal((await post(env, "activity", body, token({ job_workflow_ref: "fork/feanor/.github/workflows/factory.yml@refs/tags/v1" }))).status, 200);
 });
 
 test("a valid token posts to the right agent session", async (t) => {

@@ -158,7 +158,7 @@ describe("schemas/runner-token.ts", () => {
 	test("Actions OIDC claims and GitHub's JWKS pass, keeping unknown fields", () => {
 		const c = parse(OidcClaims, claims, "claims");
 		assert.equal(c.repository, "Jopgood/feanor");
-		assert.equal(c["job_workflow_ref"], claims.job_workflow_ref);
+		assert.equal(c.job_workflow_ref, claims.job_workflow_ref);
 		const jwks = parse(Jwks, { keys: [{ kty: "RSA", kid: "k1", n: "abc", e: "AQAB", alg: "RS256", use: "sig" }] }, "jwks");
 		assert.equal(jwks.keys?.[0]?.["use"], "sig");
 		assert.deepEqual(parse(JwtHeader, { alg: "RS256", typ: "JWT" }, "header"), { alg: "RS256", typ: "JWT" });
@@ -168,6 +168,7 @@ describe("schemas/runner-token.ts", () => {
 	test("a wrong type names the source and path", () => {
 		rejects(() => parse(OidcClaims, { ...claims, exp: "soon" }, "OIDC claims"), "OIDC claims", "exp");
 		rejects(() => parse(OidcClaims, { ...claims, repository: undefined }, "OIDC claims"), "OIDC claims", "repository");
+		rejects(() => parse(OidcClaims, { ...claims, job_workflow_ref: 1 }, "OIDC claims"), "OIDC claims", "job_workflow_ref");
 		rejects(() => parse(Jwks, { keys: [{ kid: "k" }] }, "GitHub Actions JWKS"), "GitHub Actions JWKS", "keys[0].kty");
 	});
 });
