@@ -28,6 +28,10 @@
 		}
 	],
 	"observability": { "enabled": true },
+	// Pull request builds run `npx wrangler preview`, which needs this block. It is empty on purpose:
+	// a Preview inherits none of the vars and bindings above, so it has no D1 database and never
+	// touches production data. Its URL builds and deploys but doesn't serve a working relay.
+	"previews": {},
 	// The console: its static build, served by the Worker to a signed-in user (see serveConsole in
 	// src/index.ts). Build it before `wrangler deploy` or `wrangler dev`: `pnpm --dir console build`.
 	// run_worker_first sends every request to the Worker, so the pages need a session too and the
