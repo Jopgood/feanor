@@ -10,6 +10,8 @@
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
 //   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
 //   GET /runner/issue?id=<Linear issue id>   the task's issue now: title, description, status, latest comments (issue.ts)
+//   /runner/trace     StepRecord               one finished run of a stage, stored in D1 (steps.ts)
+//   GET /runner/steps?issue=<tracking issue>   the task's step records (steps.ts)
 //
 // Every route takes only a token from Feanor's own workflow: a `job_workflow_ref` of
 // `<FEANOR_WORKFLOW_REPO>/.github/workflows/factory.yml@<any ref>`, run for one of the events the
@@ -26,6 +28,7 @@ import { AgentSessionRow, OrgRow } from "./schemas/d1.ts";
 import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
 import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
+import { handleSteps, handleTrace } from "./steps.ts";
 import { handleSubIssues } from "./sub-issues.ts";
 import type { Env } from "./types/env.ts";
 
@@ -164,6 +167,18 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		const repo = await callerRepo(request, env);
 		if (repo instanceof Response) return repo;
 		return handleIssue(request, env, repo);
+	}
+	if (route === "steps") {
+		if (request.method !== "GET") return text("method not allowed", 405);
+		const repo = await callerRepo(request, env);
+		if (repo instanceof Response) return repo;
+		return handleSteps(request, env, repo);
+	}
+	if (route === "trace") {
+		if (request.method !== "POST") return text("method not allowed", 405);
+		const repo = await callerRepo(request, env);
+		if (repo instanceof Response) return repo;
+		return handleTrace(env, repo, body);
 	}
 	if (route === "sub-issues") {
 		if (request.method !== "POST") return text("method not allowed", 405);

@@ -14,6 +14,7 @@ import { readConsoleSession, visibleRepos } from "./console-auth.ts";
 import { appJwt, githubAuth } from "./config.ts";
 import { errorText, StatusError } from "./errors.ts";
 import { handleProjects } from "./projects.ts";
+import { stepsFor } from "./steps.ts";
 import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import {
 	CheckRuns,
@@ -35,6 +36,7 @@ import type {
 	PullRequestPanel,
 	RunView,
 	StageSegment,
+	TaskDetail,
 	TaskStatus,
 	TaskView,
 } from "./types/api.ts";
@@ -622,7 +624,9 @@ export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn =
 			if (rest[0] === "tasks" && rest.length === 2) {
 				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
-				return json(t);
+				// Only the detail reads the task's step traces from D1; the list stays GitHub-only.
+				const detail: TaskDetail = { ...t, steps: await stepsFor(env, repo, t.issue) };
+				return json(detail);
 			}
 			if (rest[0] === "runs" && rest.length === 1) return json({ runs: await listRunViews(gh, repo) });
 			if (rest[0] === "blueprint" && rest.length === 1)

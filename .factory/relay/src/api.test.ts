@@ -15,8 +15,8 @@ import {
 	trustedReview,
 } from "./api.ts";
 import type { Review } from "./schemas/github.ts";
-import { header, reply, rowsDb, sentJson, testEnv } from "./testing.ts";
-import type { AutomationView, BlueprintView, PullRequestPanel, RunView, TaskView } from "./types/api.ts";
+import { d1, header, reply, rowsDb, sentJson, testEnv } from "./testing.ts";
+import type { AutomationView, BlueprintView, PullRequestPanel, RunView, TaskDetail, TaskView } from "./types/api.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
@@ -150,6 +150,37 @@ test("GET /api/tasks derives status from state and runs", async () => {
 	assert.equal(by[8]?.status, "running");
 	assert.equal(by[7]?.status, "done");
 	assert.equal(by[9]?.progress[1]?.status, "waiting");
+});
+
+test("GET /api/tasks/:issue returns the task's steps, oldest first, only for that repository and issue", async () => {
+	const DB = d1();
+	DB.raw.exec(`INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES ('org', 'x');
+		INSERT INTO links VALUES ('org', 'team', '', 'o/r');
+		INSERT INTO installations VALUES (1, 'o/r');`);
+	const step = (repo: string, issue: number, stage: string, at: string, cost: number) =>
+		DB.raw
+			.prepare(
+				`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions)
+				VALUES (?, ?, 'l', ?, 'https://github.com/o/r/actions/runs/55', 'pipeline', 'builder', 'opus', NULL, NULL, ?, ?, 60000, 'wait', 1)`,
+			)
+			.run(repo, issue, stage, cost, at);
+	step("o/r", 9, "spec", "2026-11-28T10:05:00.000Z", 2);
+	step("o/r", 9, "triage", "2026-11-28T10:00:00.000Z", 0.5);
+	step("o/r", 8, "triage", "2026-11-28T10:00:00.000Z", 9);
+	step("o/other", 9, "triage", "2026-11-28T10:00:00.000Z", 9);
+	const e: Env = { ...env, DB };
+	const gh = fakeGitHub({ states });
+	const r = await handleApi(req("/api/repos/O/R/tasks/9"), e, gh.fetchImpl, devAuth);
+	assert.equal(r.status, 200);
+	const detail = await r.json<TaskDetail>();
+	assert.equal(detail.issue, 9);
+	assert.deepEqual(detail.steps.map((s) => [s.stage, s.cost_usd, s.effort, s.questions]), [["triage", 0.5, null, 1], ["spec", 2, null, 1]]);
+	// The list doesn't carry steps.
+	const { tasks } = await (await handleApi(req("/api/repos/o/r/tasks"), e, gh.fetchImpl, devAuth)).json<{ tasks: TaskView[] }>();
+	assert.ok(tasks.every((t) => !("steps" in t)));
+	// A task with no traces has an empty list.
+	const none = await (await handleApi(req("/api/repos/o/r/tasks/7"), e, gh.fetchImpl, devAuth)).json<TaskDetail>();
+	assert.deepEqual(none.steps, []);
 });
 
 test("GET /api/runs joins stage from task state", async () => {

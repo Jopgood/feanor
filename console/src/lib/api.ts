@@ -24,6 +24,28 @@ export interface Task {
 	progress: { stage: string; status: StageStatus }[];
 }
 
+/** One finished run of a stage, as the runner traced it (the relay's D1 `steps`). */
+export interface TaskStep {
+	issue: number;
+	linear: string | null;
+	stage: string;
+	run_url: string;
+	preset: string;
+	worker: string;
+	model: string;
+	effort: string | null;
+	budget_usd: number | null;
+	cost_usd: number;
+	started_at: string;
+	duration_ms: number;
+	/** The route taken, `wait`, `failed` or `gate:<name>`. */
+	result: string;
+	questions: number;
+}
+
+/** `GET /api/repos/:owner/:repo/tasks/:issue`: the task with its steps, oldest first. */
+export type TaskDetail = Task & { steps: TaskStep[] };
+
 export type CheckState = "passed" | "failed" | "pending" | "held";
 
 /** A row of `GET /api/tasks?scope=all`: a task labelled with its repository. */

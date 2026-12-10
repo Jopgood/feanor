@@ -26,6 +26,8 @@ import { isMention, mentionConfig } from "./mention.ts";
 import { readState, writeState } from "./state.ts";
 import { ensureAppToken } from "./app-token.ts";
 import { relayUrl, report } from "./report.ts";
+import { resolveSettings } from "./settings.ts";
+import { stepRecord } from "./trace.ts";
 import {
 	AutomationMeta,
 	ErrorMonitorTrigger,
@@ -53,7 +55,7 @@ import {
 } from "./schemas/github.ts";
 import { parse, parseOrNull } from "./schemas/parse.ts";
 import type { StageOutputs, TaskState } from "./schemas/state.ts";
-import type { Definition, NormalRoute, ParsedFrontmatter } from "./types/definition.ts";
+import type { Definition, NormalRoute, ParsedFrontmatter, Settings } from "./types/definition.ts";
 import type { GhFn, Log, UploadOptions } from "./types/io.ts";
 import type { ClaudeRun, CreateStepIssues, CurrentIssue, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
 
@@ -473,29 +475,37 @@ ${routeLines}
 When \`next\` is \`"wait"\` and your question has a few clear answers, also add \`"options"\`: up to ${MAX_OPTIONS} choices, recommended first, for example \`[{ "label": "Go with the recommendations", "reply": "go with the recommendations" }]\`. Keep each \`label\` short (at most ${MAX_LABEL} characters). Each \`reply\` is sent as the requester's answer, so it must make sense on its own. The requester can still type any other reply, so \`message\` must still ask the question in full. Leave \`options\` out for open questions.`;
 }
 
-function runClaude(prompt: string, workerName: string, def: Definition, stageName: string): ClaudeRun {
-	const { meta, body } = def.worker(workerName);
-	const model = meta.model ?? def.factory.agentDefaults?.model ?? "sonnet";
-	const bin = process.env.FACTORY_CLAUDE_BIN ?? "claude";
-	const args = [
+/** The arguments `claude` runs a stage with. */
+export function claudeArgs(prompt: string, system: string, settings: Pick<Settings, "model" | "effort">): string[] {
+	return [
 		"-p",
 		prompt,
 		"--model",
-		model,
+		settings.model,
+		...(settings.effort ? ["--effort", settings.effort] : []),
 		"--append-system-prompt",
-		body,
+		system,
 		"--permission-mode",
 		"bypassPermissions",
 		"--output-format",
 		"stream-json",
 		"--verbose",
 	];
-	console.log(`::group::${stageName} (${workerName}, ${model})`);
+}
+
+/** Runs one stage with `claude` (`FACTORY_CLAUDE_BIN` in tests). */
+export function runClaude(prompt: string, def: Pick<Definition, "worker">, stageName: string, settings: Settings): ClaudeRun {
+	const { body } = def.worker(settings.worker);
+	const bin = process.env.FACTORY_CLAUDE_BIN ?? "claude";
+	const args = claudeArgs(prompt, body, settings);
+	const started = Date.now();
+	console.log(`::group::${stageName} (${settings.worker}, ${settings.model}${settings.effort ? `, ${settings.effort} effort` : ""})`);
 	const r = spawnSync(bin, args, {
 		encoding: "utf8",
 		maxBuffer: 512 * 1024 * 1024,
 		stdio: ["ignore", "pipe", "inherit"],
 	});
+	const duration_ms = Date.now() - started;
 	console.log("::endgroup::");
 	const out = r.stdout ?? "";
 	const dir = process.env.FACTORY_ARTIFACTS;
@@ -519,6 +529,8 @@ function runClaude(prompt: string, workerName: string, def: Definition, stageNam
 		text: final?.result ?? "",
 		cost: final?.total_cost_usd ?? 0,
 		failed: r.status !== 0 || !final || Boolean(final.is_error),
+		started_at: new Date(started).toISOString(),
+		duration_ms,
 	};
 }
 
@@ -645,18 +657,15 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		if (!stage) throw new Error(`Blueprint has no stage "${name}"`);
 		if (viaRelay && state.agentSession)
 			await report("state", { issue: task.issue, stage: name, status: "running" }).catch(warnRelay);
-		const worker = stage.worker ?? blueprint.worker;
-		if (!worker) throw new Error(`Stage "${name}" has no worker, and the blueprint names none`);
+		const settings = resolveSettings(def, name);
 		await ensureAppToken();
-		const run = runClaude(
-			buildPrompt(def, name, stage, state, uploads, current),
-			worker,
-			def,
-			name,
-		);
+		const run = runClaude(buildPrompt(def, name, stage, state, uploads, current), def, name, settings);
 		state.cost_usd = (state.cost_usd ?? 0) + run.cost;
 		const result = extractResult(run.text);
 		const next = run.failed ? "wait" : chooseNext(stage, result);
+		// Every finished run is traced, failed ones included.
+		if (viaRelay)
+			await report("trace", stepRecord({ issue: task.issue, linear: state.linear, stage: name, runUrl, settings, run, next })).catch(warnRelay);
 		const message =
 			result?.message ||
 			(run.failed || !result

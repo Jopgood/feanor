@@ -7,6 +7,7 @@ import { StatusBadge } from "@/components/status";
 import { StatusBadge as ToneBadge } from "@feanor/status-badge";
 import { Button } from "@/components/ui/button";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
+import { StepsTable } from "@/components/StepsTable";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
@@ -202,6 +203,7 @@ function Detail({
 			</div>
 
 			<PullRequestPanel repo={repo} issue={task.issue} onError={onError} refreshTask={refresh} />
+			<StepsTable repo={repo} issue={task.issue} />
 
 			<Separator />
 			<div className="flex">
