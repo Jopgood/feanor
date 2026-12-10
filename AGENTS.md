@@ -19,6 +19,16 @@ pnpm --dir console test
 
 Pass the test files, not the folders: Node 22 reads a folder path as a file. Install the runner and the relay before building the console: the fixtures server's typecheck reads their source, their `zod`, and the Workers types that `wrangler types` writes.
 
+## Where things live
+
+Anything that changes on its own schedule, rather than with the code, is stored outside the repository: in the relay's D1 (`.factory/relay/migrations/`). A self-hoster's relay has its own D1, so they choose where their data lives.
+
+- **Outside the repository:** task state, step traces, cost and budget spent, and settings that are tuned rather than reviewed (preset, model, effort, budget), along with blueprints and prompts shared across repositories. Don't add new state to the hidden state comment on the tracking issue; it is the small resume point only, until task state moves to D1.
+- **In the repository:** what changes with the code: `AGENTS.md`, checks, rules and gates tied to the code, and skills and prompts that describe the codebase. A change to these is reviewed in a pull request.
+- **Feanor's defaults** (`.factory/` here) change only with a release, through the version tag.
+
+Settings resolve in one place, in this order: Feanor's defaults, then the relay's settings (once they exist; today settings are in `factory.yaml`), then the repository's own files, so a repository's code-bound rules always win.
+
 ## TypeScript
 
 The runner (`.factory/runner/`), the relay Worker (`.factory/relay/src/`), `.factory/migrate.ts` and the console's fixtures server (`console/fixtures/server.ts`) are strict TypeScript, and no JavaScript remains outside config files that must be JavaScript. Node 22 runs the `.ts` files directly by stripping types, and Wrangler bundles the relay from `src/index.ts`, so there is no build step and no `dist/`. `tsc` only checks them, with the shared settings in `.factory/tsconfig.base.json`. The fixtures server has its own `console/tsconfig.fixtures.json` extending them; `pnpm --dir console build` runs it (`typecheck:fixtures`). The console app keeps its own `tsconfig.json`. The relay imports the runner's `.ts` files (`state`, `yaml`, `mention`, `activity`, `schemas/parse.ts`, `schemas/state.ts`), so the state shape and the error format are defined once.
