@@ -1,17 +1,32 @@
 {
-	"name": "feanor-relay",
+	// Feanor's own hosted Worker. Workers Builds deploys it on every push to main and builds every pull
+	// request (see the README). Self-hosting: set your own name and vars, and delete database_name and
+	// database_id, so the first `wrangler deploy` creates your own database. Nothing here is secret; the
+	// Worker's secrets are set in Cloudflare.
+	"name": "feanor-hosted",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-11-01",
 	"compatibility_flags": ["nodejs_compat"],
 	// GITHUB_REPO is only where /error-monitor alerts are dispatched; everything else names its repository.
 	// FEANOR_WORKFLOW_REPO is the repository whose .github/workflows/factory.yml may call /runner/*: the
 	// relay refuses an OIDC token from any other workflow with 403. A fork running its own relay sets its own.
-	"vars": { "GITHUB_REPO": "Jopgood/feanor", "FEANOR_WORKFLOW_REPO": "Jopgood/feanor" },
-	// D1, with migrations/ applied. No database_id: `wrangler deploy` creates the database the first
-	// time (named after the Worker) and writes its ID back here; a deploy from the dashboard or the
-	// "Deploy to Cloudflare" button creates it too, and the ID is only in the dashboard. Apply the
+	"vars": {
+		"GITHUB_REPO": "Jopgood/feanor",
+		"FEANOR_WORKFLOW_REPO": "Jopgood/feanor",
+		"GITHUB_APP_SLUG": "feanor-factory"
+	},
+	// D1, with migrations/ applied. Without database_id, `wrangler deploy` creates the database the
+	// first time (named after the Worker) and writes its ID back here; a deploy from the dashboard or
+	// the "Deploy to Cloudflare" button creates it too, and the ID is only in the dashboard. Apply the
 	// migrations after that first deploy: `npx wrangler d1 migrations apply DB --remote`.
-	"d1_databases": [{ "binding": "DB", "migrations_dir": "migrations" }],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "feanor-hosted",
+			"database_id": "2c7abe8a-632f-4a4b-9ac2-426ef27c6a34",
+			"migrations_dir": "migrations"
+		}
+	],
 	"observability": { "enabled": true },
 	// The console: its static build, served by the Worker to a signed-in user (see serveConsole in
 	// src/index.ts). Build it before `wrangler deploy` or `wrangler dev`: `pnpm --dir console build`.
@@ -22,30 +37,6 @@
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
 		"run_worker_first": true
-	},
-	// Feanor's own hosted Worker: `--env hosted`. Workers Builds deploys it on every push to main
-	// (`pnpm run build`, then `pnpm run deploy:hosted`; see the README). An environment inherits
-	// main, compatibility_*, observability and assets, but not vars or bindings, so those are
-	// repeated here. Without `name` it would deploy as feanor-relay-hosted. database_id pins the
-	// existing database: without it, Wrangler would create a new, empty one. Nothing here is
-	// secret; the Worker's secrets are set in Cloudflare.
-	"env": {
-		"hosted": {
-			"name": "feanor-hosted",
-			"vars": {
-				"GITHUB_REPO": "Jopgood/feanor",
-				"FEANOR_WORKFLOW_REPO": "Jopgood/feanor",
-				"GITHUB_APP_SLUG": "feanor-factory"
-			},
-			"d1_databases": [
-				{
-					"binding": "DB",
-					"database_name": "feanor-hosted",
-					"database_id": "2c7abe8a-632f-4a4b-9ac2-426ef27c6a34",
-					"migrations_dir": "migrations"
-				}
-			]
-		}
 	}
 	// Setup steps are in the README (Self-hosting); these comments agree with it.
 	// Secrets (wrangler secret put), with the DB binding above and migrations/ applied: LINEAR_CLIENT_ID,
