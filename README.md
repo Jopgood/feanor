@@ -84,7 +84,7 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
    - The **Issues** data change event, so a Done or Canceled issue closes its tracking issue. No other data change events are needed.
 
    Keep the webhook signing secret for `LINEAR_AGENT_WEBHOOK_SECRET`.
-3. **Build, deploy, and apply the migrations.** `wrangler.jsonc` already binds a D1 database as `DB`, with no ID: the first `npx wrangler deploy` creates it (named after the Worker) and writes its ID back to `wrangler.jsonc`. Apply the migrations in `.factory/relay/migrations/` after that first deploy:
+3. **Build, deploy, and apply the migrations.** `wrangler.jsonc` is set up for Feanor's own Worker. Set your Worker's `name` and its `vars`, and delete `database_name` and `database_id` from the D1 binding: the first `npx wrangler deploy` then creates your own database (named after the Worker) and writes its ID back to `wrangler.jsonc`. Apply the migrations in `.factory/relay/migrations/` after that first deploy:
 
 ```sh
 cd .factory/relay
@@ -94,7 +94,7 @@ npx wrangler deploy              # creates the D1 database the first time
 npx wrangler d1 migrations apply DB --remote
 ```
 
-4. **Set the variables and secrets**, then deploy again with `npx wrangler deploy` from `.factory/relay` (`pnpm run build` first whenever the console changes, and `npx wrangler d1 migrations apply DB --remote` whenever `migrations/` does). Wrangler bundles `src/index.ts` directly; `pnpm run build` only builds the console. `pnpm typecheck` there checks the Worker, and `npx wrangler deploy --dry-run` bundles it without deploying. A webhook body that fails its schema now gets `400` with the failing fields, and is logged; check the Worker's logs if Linear or GitHub reports failed deliveries after a deploy. Set: `GITHUB_APP_SLUG` as a var in `wrangler.jsonc`'s `vars` (or as a secret: Wrangler replaces the Worker's vars on every deploy, so a var set only in the dashboard is lost); `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. GitHub downloads the private key as PKCS#1 and the Worker needs PKCS#8 (`BEGIN PRIVATE KEY`), so convert and load it in one step, then delete the downloaded file:
+4. **Set the variables and secrets**, then deploy again with `pnpm run deploy` from `.factory/relay`, which applies any new migrations and then deploys (`pnpm run build` first whenever the console changes). Wrangler bundles `src/index.ts` directly; `pnpm run build` only builds the console. `pnpm typecheck` there checks the Worker, and `npx wrangler deploy --dry-run` bundles it without deploying. A webhook body that fails its schema now gets `400` with the failing fields, and is logged; check the Worker's logs if Linear or GitHub reports failed deliveries after a deploy. Set: `GITHUB_APP_SLUG` as a var in `wrangler.jsonc`'s `vars` (or as a secret: Wrangler replaces the Worker's vars on every deploy, so a var set only in the dashboard is lost); `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_AGENT_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET` and `GITHUB_APP_PRIVATE_KEY` as secrets with `npx wrangler secret put <NAME>`. GitHub downloads the private key as PKCS#1 and the Worker needs PKCS#8 (`BEGIN PRIVATE KEY`), so convert and load it in one step, then delete the downloaded file:
 
    ```sh
    openssl pkcs8 -topk8 -nocrypt -in ~/Downloads/<slug>.<date>.private-key.pem | npx wrangler secret put GITHUB_APP_PRIVATE_KEY
@@ -110,15 +110,15 @@ Work starts only when someone mentions or assigns Feanor in Linear. Workers foll
 
 ### Feanor's hosted Worker
 
-The hosted control plane is the `feanor-hosted` Worker, deployed from `.factory/relay` with the `hosted` environment in `wrangler.jsonc`: its name, its D1 database ID and `GITHUB_APP_SLUG`, on top of the default config. Its secrets are set in Cloudflare, not in the repository. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys it on every push to `main` that touches the relay, the runner or the console, and each build shows as Cloudflare's check run on the commit. It doesn't wait for GitHub Actions; every change reaches `main` through a pull request whose checks passed, and "Require status checks to pass" on `main` enforces that.
+The hosted control plane is the `feanor-hosted` Worker, deployed from `.factory/relay` with `wrangler.jsonc` as committed. Its secrets are set in Cloudflare, not in the repository. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys it on every push to `main` that touches the relay, the runner or the console, and builds every pull request that does, uploading a preview version without deploying it. Each build shows as Cloudflare's check run on the commit. It doesn't wait for GitHub Actions; every change reaches `main` through a pull request whose checks passed, and "Require status checks to pass" on `main` enforces that.
 
 One-time setup, in the Cloudflare dashboard (Workers & Pages → `feanor-hosted` → Settings → Builds):
 
 1. **Connect** the repository, and approve Cloudflare's GitHub App for `Jopgood/feanor` only.
 2. **Production branch:** `main`. **Root directory:** `.factory/relay`.
-3. **Build command:** `pnpm run build` (installs the runner and the console, then builds the console, which Wrangler uploads from `console/dist`). **Deploy command:** `pnpm run deploy:hosted` (applies any new D1 migrations with `wrangler d1 migrations apply DB --remote --env hosted`, then `wrangler deploy --env hosted`).
+3. **Build command:** `pnpm run build` (installs the runner and the console, then builds the console, which Wrangler uploads from `console/dist`). **Deploy command:** `pnpm run deploy` (applies any new D1 migrations with `wrangler d1 migrations apply DB --remote`, then `wrangler deploy`).
 4. **Build watch paths:** include `.factory/relay/*`, `.factory/runner/*` and `console/*`, so a docs-only merge doesn't deploy.
-5. **Preview builds:** off.
+5. **Builds for non-production branches:** on, with the deploy command `npx wrangler versions upload`. A pull request's build then checks the relay and the console build, and uploads a version with its own preview URL; live traffic stays on `main`'s version. That version uses the production D1 database, without applying migrations, so a request to its preview URL reads and writes real data.
 6. **Build token:** the token Workers Builds creates can deploy the Worker but can't change D1, so the migrations step fails without more access. In My Profile → API Tokens, edit that token and add **Account → D1 → Edit**.
 
 Manual fallback, from `.factory/relay` with `npx wrangler login` done:
@@ -126,7 +126,7 @@ Manual fallback, from `.factory/relay` with `npx wrangler login` done:
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm run deploy:hosted   # or only the Worker: npx wrangler deploy --env hosted
+pnpm run deploy   # or only the Worker: npx wrangler deploy
 ```
 
 ## Layout, versions and releasing
