@@ -15,8 +15,8 @@ export function NoRepos() {
 	return (
 		<EmptyState className="h-48 flex-col gap-2">
 			<span>No repositories you can write to are linked yet.</span>
-			<a className="text-link hover:underline" href="/setup">
-				Link a repository in setup
+			<a className="text-link hover:underline" href={formatHash({ kind: "add", repo: null })}>
+				Add a project
 			</a>
 		</EmptyState>
 	);

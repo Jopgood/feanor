@@ -55,3 +55,44 @@ export type GitHubBody = Partial<Dispatch> & {
 	query?: string;
 	variables?: { owner: string; name: string; n?: number };
 };
+
+/** A pull request a fixture repository has open, from a `feanor/setup-*` branch. */
+export interface FixtureSetupPull {
+	number: number;
+	branch: string;
+	title: string;
+	/** The files it adds, by path. */
+	files: Record<string, string>;
+	mergeable_state: string;
+}
+
+/** A repository in the Add a project fixtures: what its default branch has and what the App may do. */
+export interface FixtureProject {
+	repo: string;
+	installation: number;
+	/** Whether the signed-in user has admin on it. */
+	admin: boolean;
+	/** Files on the default branch, by path. */
+	files: Record<string, string>;
+	pr: FixtureSetupPull | null;
+	/** Branch rules: the names of required checks. */
+	requiredChecks: string[];
+	secrets: Set<string>;
+}
+
+/** A GitHub App installation in the fixtures. */
+export interface FixtureInstallation {
+	id: number;
+	account: { login: string; type: "User" | "Organization" };
+	permissions: Record<string, string>;
+	events: string[];
+}
+
+/** The bodies the Add a project fake reads: a new git tree, a pull request, a sealed secret. */
+export interface ProjectBody {
+	tree?: { path: string; content: string }[];
+	head?: string;
+	title?: string;
+	encrypted_value?: string;
+	key_id?: string;
+}

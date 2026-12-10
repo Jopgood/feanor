@@ -17,7 +17,7 @@ The console becomes one hosted app served by the relay Worker, behind "Sign in w
 7. **Address.** `#/owner/name/tasks` (and `/blueprint`, `/automations`, `/runs`); `#/all` is the all-repositories view. The bare address opens `#/all`. An unknown or inaccessible repository shows "Not found or no access" with the switcher still usable. A link opens the same repository and view.
 8. **Switcher.** The sidebar header lists visible repositories plus "All repositories". Choosing one changes the address. The PR panel and send review use the repository from the address, not a constant. The hard-coded `Jopgood/feanor` is removed.
 9. **Per-repository views** show that repository's own blueprint and automations from its `.factory/`.
-10. **Adding a repository** uses `/install/github` and `/setup`; it appears after the next list refresh. No new flow.
+10. **Adding a repository** is the console's **Add a project** flow (`#/add`), specified in [`add-a-project.md`](add-a-project.md); it appears in the switcher once its steps are done. `/setup` is removed.
 11. **Local development.** `pnpm fixtures` / `pnpm dev` runs with a fixed fake user and two fixture repositories, with no GitHub. It must not be reachable in production: the fake user is enabled only by an explicit dev flag in `.dev.vars` and the Vite dev server.
 
 ## Technical design
