@@ -110,7 +110,7 @@ Work starts only when someone mentions or assigns Feanor in Linear. Workers foll
 
 ### Feanor's hosted Worker
 
-The hosted control plane is the `feanor-hosted` Worker, deployed from `.factory/relay` with `wrangler.jsonc` as committed. Its secrets are set in Cloudflare, not in the repository. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys it on every push to `main` that touches the relay, the runner or the console, and builds every pull request that does, uploading a preview version without deploying it. Each build shows as Cloudflare's check run on the commit. It doesn't wait for GitHub Actions; every change reaches `main` through a pull request whose checks passed, and "Require status checks to pass" on `main` enforces that.
+The hosted control plane is the `feanor-hosted` Worker, deployed from `.factory/relay` with `wrangler.jsonc` as committed. Its secrets are set in Cloudflare, not in the repository. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys it on every push to `main` that touches the relay, the runner or the console, and builds every pull request that does as a Worker Preview, without touching production. Each build shows as Cloudflare's check run on the commit. It doesn't wait for GitHub Actions; every change reaches `main` through a pull request whose checks passed, and "Require status checks to pass" on `main` enforces that.
 
 One-time setup, in the Cloudflare dashboard (Workers & Pages → `feanor-hosted` → Settings → Builds):
 
@@ -118,7 +118,7 @@ One-time setup, in the Cloudflare dashboard (Workers & Pages → `feanor-hosted`
 2. **Production branch:** `main`. **Root directory:** `.factory/relay`.
 3. **Build command:** `pnpm run build` (installs the runner and the console, then builds the console, which Wrangler uploads from `console/dist`). **Deploy command:** `pnpm run deploy` (applies any new D1 migrations with `wrangler d1 migrations apply DB --remote`, then `wrangler deploy`).
 4. **Build watch paths:** include `.factory/relay/*`, `.factory/runner/*` and `console/*`, so a docs-only merge doesn't deploy.
-5. **Builds for non-production branches:** on, with the deploy command `npx wrangler versions upload`. A pull request's build then checks the relay and the console build, and uploads a version with its own preview URL; live traffic stays on `main`'s version. That version uses the production D1 database, without applying migrations, so a request to its preview URL reads and writes real data.
+5. **Previews Base:** turn on **Builds for Preview branches** and keep the Preview command `npx wrangler preview`. A pull request's build then builds the relay and the console and deploys a [Worker Preview](https://developers.cloudflare.com/workers/previews/), so the check run shows whether the change builds. Previews don't inherit production's vars, bindings or secrets, and `wrangler.jsonc` has no `previews` block, so a Preview has no D1 database and never touches production data; its URL doesn't serve a working relay.
 6. **Build token:** the token Workers Builds creates can deploy the Worker but can't change D1, so the migrations step fails without more access. In My Profile → API Tokens, edit that token and add **Account → D1 → Edit**.
 
 Manual fallback, from `.factory/relay` with `npx wrangler login` done:
