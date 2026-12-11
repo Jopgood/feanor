@@ -6,7 +6,7 @@ import { clearCache, handleApi } from "./api.ts";
 import { saveWorkspace } from "./config.ts";
 import { clearVisibleCache, consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
 import { clearManageCache } from "./projects.ts";
-import { d1, fakeAuth, header, mockFetch, sentJson } from "./testing.ts";
+import { d1, fakeAuth, header, mockFetch, sentJson, workersFetch } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 import type { ProjectState } from "./types/projects.ts";
 
@@ -117,7 +117,8 @@ const read = async (r: Response): Promise<Answer> => (await r.json()) as Answer;
 async function api(e: TestEnv, method: string, path: string, c: string, body?: unknown): Promise<Response> {
 	const init: RequestInit = { method, headers: { cookie: c, "Content-Type": "application/json" } };
 	if (body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
-	return handleApi(new Request(`https://w.example/api${path}`, init), e, fetch, auth);
+	// fetch as Workers runs it, so a `deps.fetch(…)` call fails here as it does in production.
+	return handleApi(new Request(`https://w.example/api${path}`, init), e, workersFetch, auth);
 }
 
 /** Every row the tests could have written, to check a route wrote nothing. */
