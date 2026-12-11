@@ -11,7 +11,7 @@ import { cancelRunsWith } from "./api.ts";
 import { parseBody } from "./body.ts";
 import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.ts";
 import { first } from "./db.ts";
-import { firstDelivery } from "./deliveries.ts";
+import { claimDelivery, finishDelivery, forgetDelivery } from "./deliveries.ts";
 import { sendDispatch } from "./dispatch.ts";
 import { errorText } from "./errors.ts";
 import { verifyLinear } from "./index.ts";
@@ -28,7 +28,7 @@ import {
 import type { Actor, AgentSession, SessionIssue } from "./schemas/linear.ts";
 import { consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
 import { ADD_PROJECT } from "./github-install.ts";
-import type { AgentConfig } from "./types/config.ts";
+import type { AgentConfig, GitHubAuth } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 
 const SCOPES = "read,write,app:assignable,app:mentionable";
@@ -173,8 +173,7 @@ async function startIssue(cfg: AgentConfig, issueId: string): Promise<void> {
 }
 
 /** The tracking issue for a Linear issue in `repo`: from its attachments, else a new one. */
-async function trackingIssue(env: Env, cfg: AgentConfig, issue: SessionIssue, repo: string): Promise<number> {
-	const { token } = await githubAuth(env, repo);
+async function trackingIssue(cfg: AgentConfig, issue: SessionIssue, { repo, token }: GitHubAuth): Promise<number> {
 	const [attached] = await attachedIssues(cfg, issue.id, repo);
 	if (attached !== undefined) return attached;
 	const r = await fetch(`https://api.github.com/repos/${repo}/issues`, {
@@ -207,7 +206,6 @@ const ghHeaders = (token: string) => ({
 	"User-Agent": "feanor-relay",
 });
 
-/** The tracking issue of a Linear issue Feanor already worked on: its session, else its attachment. */
 /** The issue numbers in `repo` that a Linear issue's attachments link to, in order. */
 async function attachedIssues(cfg: AgentConfig, issueId: string, repo: string): Promise<number[]> {
 	const { issue } = parse(
@@ -297,7 +295,29 @@ async function stopSession(env: Env, cfg: AgentConfig, s: AgentSession, issue: S
 	return text("stopped");
 }
 
-export async function handleAgent(request: Request, env: Env, body: string): Promise<Response> {
+/**
+ * Runs a delivery's work after answering, so Linear's webhook timeout (about 5 s) can't cancel it:
+ * when Linear hangs up, Cloudflare stops a request's unfinished work, unless it is in `waitUntil`.
+ * The delivery is marked done when the work ends, or forgotten when it fails (5xx), so Linear's
+ * retry gets through. Without a `ctx` (some tests) the work runs before answering.
+ */
+function inBackground(env: Env, ctx: ExecutionContext | undefined, delivery: string, work: () => Promise<Response>): Response | Promise<Response> {
+	const done = work()
+		.catch((e: unknown) => {
+			console.log(`linear-agent ${delivery}: ${errorText(e)}`);
+			return text("failed", 500);
+		})
+		.then(async (r) => {
+			await (r.status >= 500 ? forgetDelivery(env, delivery) : finishDelivery(env, delivery));
+			console.log(`linear-agent ${delivery}: ${r.status} ${await r.clone().text()}`);
+			return r;
+		});
+	if (!ctx) return done;
+	ctx.waitUntil(done);
+	return text("accepted", 202);
+}
+
+export async function handleAgent(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
 	const secret = env.LINEAR_AGENT_WEBHOOK_SECRET;
 	if (!verifyLinear(secret, request.headers.get("linear-signature"), body))
 		return text("bad signature", 401);
@@ -307,14 +327,20 @@ export async function handleAgent(request: Request, env: Env, body: string): Pro
 		await removeWorkspace(env, p.organizationId);
 		return text("removed");
 	}
-	const s = p.agentSession;
-	const activity = p.agentActivity;
 	const delivery =
 		request.headers.get("linear-delivery") ??
-		`${p.type}:${p.action}:${s?.id ?? p.data?.id}:${activity?.id ?? p.webhookTimestamp}`;
+		`${p.type}:${p.action}:${p.agentSession?.id ?? p.data?.id}:${p.agentActivity?.id ?? p.webhookTimestamp}`;
 	const cfg = await agentConfig(env, p.organizationId);
 	if (!cfg) return text("unknown workspace", 202);
-	if (!(await firstDelivery(env, delivery))) return text("duplicate");
+	if (!(await claimDelivery(env, delivery))) return text("duplicate");
+	const origin = new URL(request.url).origin;
+	return inBackground(env, ctx, delivery, () => handleEvent(env, cfg, p, origin));
+}
+
+/** A claimed delivery's work: closing a finished issue's tracking issue, or an agent session event. */
+async function handleEvent(env: Env, cfg: AgentConfig, p: LinearWebhook, origin: string): Promise<Response> {
+	const s = p.agentSession;
+	const activity = p.agentActivity;
 
 	// Done and Canceled close the tracking issue; every other issue event is ignored.
 	const data = p.data;
@@ -326,7 +352,6 @@ export async function handleAgent(request: Request, env: Env, body: string): Pro
 			return await closeFinished(env, cfg, p, { id: data.id, identifier: data.identifier }, data.state?.type === "completed");
 		} catch (e) {
 			console.log(`close tracking issue for ${data.id}: ${errorText(e)}`);
-			await env.DB.prepare("DELETE FROM events WHERE delivery_id = ?").bind(delivery).run().catch(() => {});
 			return text("close failed", 502);
 		}
 	}
@@ -356,20 +381,21 @@ export async function handleAgent(request: Request, env: Env, body: string): Pro
 		if (!repo) {
 			await postActivity(cfg.appToken, s.id, {
 				type: "response",
-				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${new URL(request.url).origin}/#/add), then mention Feanor again.`,
+				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${origin}/#/add), then mention Feanor again.`,
 			}).catch(() => {});
 			return text("not linked");
 		}
 		await startIssue(cfg, issue.id);
-		const number = known?.tracking_issue ?? (await trackingIssue(env, cfg, issue, repo));
+		// One installation token for every GitHub call below.
+		const auth = await githubAuth(env, repo);
+		const number = known?.tracking_issue ?? (await trackingIssue(cfg, issue, auth));
 		await remember(env, issue.id, repo, number, s.id);
 		// Picked up again after being finished: a closed tracking issue reopens.
-		await githubAuth(env, repo).then(({ token }) =>
-			fetch(`https://api.github.com/repos/${repo}/issues/${number}`, {
-				method: "PATCH",
-				headers: ghHeaders(token),
-				body: JSON.stringify({ state: "open" }),
-			})).catch((e: unknown) => console.log(`reopen tracking issue: ${errorText(e)}`));
+		await fetch(`https://api.github.com/repos/${repo}/issues/${number}`, {
+			method: "PATCH",
+			headers: ghHeaders(auth.token),
+			body: JSON.stringify({ state: "open" }),
+		}).catch((e: unknown) => console.log(`reopen tracking issue: ${errorText(e)}`));
 		const reply =
 			p.action === "prompted" ? (activity?.content?.body ?? activity?.body ?? "") : (s.comment?.body ?? "");
 		const r = await sendDispatch(env, "linear-agent", {
@@ -386,13 +412,11 @@ export async function handleAgent(request: Request, env: Env, body: string): Pro
 				description: (issue.description ?? "").slice(0, 50000),
 				creator: s.creator?.name ?? "unknown",
 			},
-		}, repo);
+		}, auth);
 		if (r.ok) return text("dispatched", 202);
 		throw new Error(`dispatch ${r.status}`);
 	} catch (e) {
 		console.log(`agent session ${s.id}: ${errorText(e)}`);
-		// Let Linear's retry of this delivery through.
-		await env.DB.prepare("DELETE FROM events WHERE delivery_id = ?").bind(delivery).run().catch(() => {});
 		await postActivity(cfg.appToken, s.id, {
 			type: "error",
 			body: "Feanor could not start the run. Check the relay's logs and try again.",

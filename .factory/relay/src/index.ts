@@ -3,7 +3,7 @@
 // GitHub repository_dispatch events, which start .github/workflows/factory.yml.
 //
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
-//   POST /linear-agent   Linear agent sessions (see linear-agent.ts).
+//   POST /linear-agent   Linear agent sessions (see linear-agent.ts): answered at once, worked in waitUntil.
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
 //   GET /runner/attachment|issue|steps   reads for the runner, same authentication.
@@ -112,12 +112,13 @@ async function answerBodyErrors(handle: () => Promise<Response>): Promise<Respon
 }
 
 export default {
-	fetch(request: Request, env: Env): Promise<Response> {
-		return answerBodyErrors(() => route(request, env));
+	// ctx is always given by the runtime; tests that don't need waitUntil leave it out.
+	fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+		return answerBodyErrors(() => route(request, env, ctx));
 	},
 } satisfies ExportedHandler<Env>;
 
-async function route(request: Request, env: Env): Promise<Response> {
+async function route(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {
 	const { pathname } = new URL(request.url);
 	if (pathname.startsWith("/console/auth/")) return handleConsoleAuth(request, env);
 	if (pathname.startsWith("/api/")) return handleApi(request, env);
@@ -130,7 +131,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 	const body = await request.text();
 
 	if (pathname === "/linear-agent")
-		return handleAgent(request, env, body);
+		return handleAgent(request, env, body, ctx);
 
 	if (pathname.startsWith("/runner/"))
 		return handleRunner(request, env, body);

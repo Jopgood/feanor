@@ -1,10 +1,14 @@
 import { githubAuth } from "./config.ts";
+import type { GitHubAuth } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 
-/** Sends a repository_dispatch to the factory's repo (default: GITHUB_REPO); returns the response. */
-export async function sendDispatch(env: Env, event_type: string, client_payload: unknown = {}, repo?: string): Promise<Response> {
-	const { repo: target, token } = await githubAuth(env, repo);
-	const r = await fetch(`https://api.github.com/repos/${target}/dispatches`, {
+/**
+ * Sends a repository_dispatch and returns the response. `target` is the repository (default:
+ * GITHUB_REPO), or a repository and the installation token a caller already holds for it.
+ */
+export async function sendDispatch(env: Env, event_type: string, client_payload: unknown = {}, target?: string | GitHubAuth): Promise<Response> {
+	const { repo, token } = typeof target === "object" ? target : await githubAuth(env, target);
+	const r = await fetch(`https://api.github.com/repos/${repo}/dispatches`, {
 		method: "POST",
 		headers: {
 			Authorization: `Bearer ${token}`,

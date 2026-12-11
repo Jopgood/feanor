@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 import { saveWorkspace } from "./config.ts";
 import { decrypt } from "./crypto.ts";
 import relay from "./index.ts";
-import { d1, mockFetch, sentJson } from "./testing.ts";
+import { d1, fakeCtx, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 
 // Hosted mode has no personal token: the App's key mints one per dispatch.
@@ -94,16 +94,24 @@ const event = (over: Record<string, unknown> = {}, session: Record<string, unkno
 	...over,
 });
 
-const post = (env: TestEnv, payload: unknown, { delivery = "d1", sig }: { delivery?: string; sig?: string } = {}) => {
+const request = (payload: unknown, delivery: string, sig?: string) => {
 	const body = JSON.stringify(payload);
-	return relay.fetch(
-		new Request("https://relay.test/linear-agent", {
-			method: "POST",
-			headers: { "linear-signature": sig ?? sign(body), "linear-delivery": delivery },
-			body,
-		}),
-		env,
-	);
+	return new Request("https://relay.test/linear-agent", {
+		method: "POST",
+		headers: { "linear-signature": sig ?? sign(body), "linear-delivery": delivery },
+		body,
+	});
+};
+
+/**
+ * Posts a webhook and waits for the work the relay does after answering. Returns that work's
+ * outcome, or the answer itself when there was no work after it (a refusal, a duplicate).
+ */
+const post = async (env: TestEnv, payload: unknown, { delivery = "d1", sig }: { delivery?: string; sig?: string } = {}) => {
+	const ctx = fakeCtx();
+	const answer = await relay.fetch(request(payload, delivery, sig), env, ctx);
+	const [outcome] = await ctx.settled();
+	return outcome instanceof Response ? outcome : answer;
 };
 const dispatches = (calls: Call[]) => calls.filter((c) => c.url.includes("/dispatches"));
 const activities = (calls: Call[]) => calls.flatMap((c) => c.body?.variables?.i?.content ?? []);
@@ -131,6 +139,57 @@ test("a created event posts the first activity and dispatches once", async (t) =
 	const before = calls.length;
 	assert.equal(await (await post(env, event())).text(), "duplicate");
 	assert.equal(calls.length, before);
+});
+
+test("Linear is answered before the work runs, so its timeout can't cancel it", async (t) => {
+	const { env, calls } = await setup(t);
+	// Hold GitHub's token call, as a slow GitHub would.
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	const inner = globalThis.fetch;
+	mockFetch(t, async (url, init) => {
+		if (url.includes("/access_tokens")) await held;
+		return inner(url, init);
+	});
+	const ctx = fakeCtx();
+	const answer = await relay.fetch(request(event(), "d1"), env, ctx);
+	assert.equal(answer.status, 202);
+	assert.equal(await answer.text(), "accepted");
+	assert.equal(dispatches(calls).length, 0);
+	release();
+	const [outcome] = await ctx.settled();
+	assert.ok(outcome instanceof Response && (await outcome.text()) === "dispatched");
+	assert.equal(dispatches(calls).length, 1);
+	assert.equal(env.DB.raw.prepare("select done from events").get()?.done, 1);
+});
+
+test("the tracking issue, its reopen and the dispatch share one installation token", async (t) => {
+	const { env, calls } = await setup(t);
+	// No attachment, so the tracking issue is created too.
+	const inner = globalThis.fetch;
+	mockFetch(t, async (url, init) =>
+		url.endsWith("/graphql") && (sentJson<SentBody>(init).query ?? "").includes("attachments{nodes")
+			? Response.json({ data: { issue: { attachments: { nodes: [] } } } })
+			: inner(url, init));
+	await post(env, event());
+	assert.equal(dispatches(calls)[0]?.body?.client_payload?.issue, 8);
+	assert.equal(calls.filter((c) => c.url.includes("/access_tokens")).length, 1);
+});
+
+test("a delivery whose work died is taken again by Linear's retry", async (t) => {
+	const { env, calls } = await setup(t);
+	// Claimed a minute ago and never finished: the Worker was stopped mid-work.
+	env.DB.raw.exec("INSERT INTO events (delivery_id, received_at, done) VALUES ('d1', datetime('now', '-60 seconds'), 0)");
+	assert.equal(await (await post(env, event())).text(), "dispatched");
+	assert.equal(dispatches(calls).length, 1);
+	assert.equal(env.DB.raw.prepare("select done from events").get()?.done, 1);
+});
+
+test("a delivery still being worked on is a duplicate", async (t) => {
+	const { env, calls } = await setup(t);
+	env.DB.raw.exec("INSERT INTO events (delivery_id, done) VALUES ('d1', 0)");
+	assert.equal(await (await post(env, event())).text(), "duplicate");
+	assert.equal(calls.length, 0);
 });
 
 test("the session is stored under the lowercase repository name the runner looks up", async (t) => {
