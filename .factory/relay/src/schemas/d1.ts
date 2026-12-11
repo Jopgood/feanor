@@ -1,5 +1,6 @@
 // D1 rows, for the columns each query selects (migrations/).
 import * as z from "zod";
+import { StepRecord } from "../../../runner/schemas/step.ts";
 
 export const WorkspaceRow = z.looseObject({
 	app_token_enc: z.string(),
@@ -37,3 +38,6 @@ export const AnyRow = z.looseObject({});
 
 /** `SELECT count(*) AS n`. */
 export const CountRow = z.looseObject({ n: z.number() });
+
+/** A `steps` row, without `id` and `repo`: the step record the runner posted. */
+export const StepRow = StepRecord;

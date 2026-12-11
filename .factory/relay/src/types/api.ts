@@ -1,5 +1,6 @@
 // What the console API (api.ts) builds and sends back. The console reads these.
 import type { StageOutputs, ThreadEntry } from "../../../runner/schemas/state.ts";
+import type { StepRecord } from "../../../runner/schemas/step.ts";
 
 export type TaskStatus = "done" | "running" | "failed" | "waiting";
 
@@ -26,6 +27,9 @@ export interface TaskView {
 	costUsd: number;
 	progress: StageSegment[];
 }
+
+/** `GET /api/repos/:owner/:repo/tasks/:issue`: the task with its step traces, oldest first. */
+export type TaskDetail = TaskView & { steps: StepRecord[] };
 
 /** The fields `taskView` reads from a GitHub issue. */
 export interface IssueSummary {

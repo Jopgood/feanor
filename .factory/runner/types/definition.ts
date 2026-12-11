@@ -1,5 +1,5 @@
 // The loaded factory definition (run-stage.ts `loadFactory`).
-import type { AutomationMeta, FactoryFile, Frontmatter, Stage, WorkerMeta } from "../schemas/blueprint.ts";
+import type { AutomationMeta, Effort, FactoryFile, Frontmatter, Stage, WorkerMeta } from "../schemas/blueprint.ts";
 
 export interface DefinitionFile<M> {
 	meta: M;
@@ -19,4 +19,15 @@ export interface Definition {
 export interface NormalRoute {
 	stage: string;
 	when?: string;
+}
+
+/** The settings one run of a stage uses (settings.ts `resolveSettings`). */
+export interface Settings {
+	/** The blueprint preset. Only `pipeline` exists until presets ship. */
+	preset: string;
+	worker: string;
+	model: string;
+	effort: Effort | null;
+	/** The task's budget; off (null) until budgets ship. */
+	budget_usd: number | null;
 }

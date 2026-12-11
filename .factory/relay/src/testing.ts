@@ -13,7 +13,7 @@ export type FakeD1 = D1Database & { raw: DatabaseSync };
 export type TestEnv = Env & { DB: FakeD1 };
 
 /** D1's statement methods the relay uses, over node:sqlite, with the migrations applied. */
-export function d1(migrations: string[] = ["0001_init.sql", "0002_agent.sql"]): FakeD1 {
+export function d1(migrations: string[] = ["0001_init.sql", "0002_agent.sql", "0003_steps.sql"]): FakeD1 {
 	const db = new DatabaseSync(":memory:");
 	for (const f of migrations) db.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"));
 	const stmt = (sql: string, args: SQLInputValue[] = []) => ({

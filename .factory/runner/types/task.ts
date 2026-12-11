@@ -1,5 +1,6 @@
 // What one GitHub Actions event asks the runner to do, and the state it works on.
 import type { ResultOption } from "../schemas/claude.ts";
+import type { Settings } from "./definition.ts";
 import type { LinearIssue } from "../schemas/relay.ts";
 import type { TaskState } from "../schemas/state.ts";
 
@@ -35,6 +36,21 @@ export interface ClaudeRun {
 	text: string;
 	cost: number;
 	failed: boolean;
+	/** ISO 8601, when `claude` started. */
+	started_at: string;
+	duration_ms: number;
+}
+
+/** What `stepRecord` (trace.ts) needs besides the settings. */
+export interface TraceInput {
+	issue: number;
+	linear: string | null | undefined;
+	stage: string;
+	runUrl: string;
+	settings: Settings;
+	run: ClaudeRun;
+	/** The route the stage took, or `wait`. */
+	next: string;
 }
 
 export interface Upload {

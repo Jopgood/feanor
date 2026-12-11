@@ -1,6 +1,11 @@
 // The factory definition: `factory.yaml` and the frontmatter of worker and automation files.
 import * as z from "zod";
 
+/** `claude --effort` levels. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const Effort = z.enum(EFFORTS);
+export type Effort = z.infer<typeof Effort>;
+
 export const Route = z.looseObject({ stage: z.string(), when: z.string().optional() });
 export type Route = z.infer<typeof Route>;
 
@@ -11,6 +16,10 @@ export const Stage = z.looseObject({
 	prompt: z.union([z.string(), z.looseObject({ file: z.string() })]).optional(),
 	to: z.union([z.string(), z.array(Route)]).optional(),
 	creates: z.string().optional(),
+	/** Overrides the worker's model for this stage. */
+	model: z.string().optional(),
+	/** Passed to `claude` as `--effort`. */
+	effort: Effort.optional(),
 });
 export type Stage = z.infer<typeof Stage>;
 
@@ -33,7 +42,7 @@ export type RunnableBlueprint = z.infer<typeof RunnableBlueprint>;
 /** One `factory.yaml` file. An empty file parses as `{}`. */
 export const FactoryFile = z.looseObject({
 	name: z.string().optional(),
-	agentDefaults: z.looseObject({ model: z.string().optional() }).optional(),
+	agentDefaults: z.looseObject({ model: z.string().optional(), effort: Effort.optional() }).optional(),
 	blueprint: Blueprint.optional(),
 });
 export type FactoryFile = z.infer<typeof FactoryFile>;

@@ -253,6 +253,36 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 const KEY = "fixtures";
 const DB = d1();
 await seedProjects(DB.raw, KEY, !process.env.FIXTURES_NO_REPOS);
+if (!process.env.FIXTURES_EMPTY) seedSteps(DB.raw);
+
+/** Step traces for the seeded tasks, as the runner would post them to `/runner/trace`. */
+function seedSteps(db: typeof DB.raw): void {
+	const insert = db.prepare(
+		`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions)
+		VALUES (?, ?, ?, ?, ?, 'pipeline', ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+	);
+	const steps: [string, number, string | null, string, number, string, string, string | null, number, number, number, string, number][] = [
+		[FEANOR, 9, "l9", "triage", 901, "builder", "sonnet", null, 0.38, 22, 58_000, "spec", 0],
+		[FEANOR, 9, "l9", "spec", 902, "builder", "opus", "high", 1.84, 15, 146_000, "wait", 1],
+		[FEANOR, 7, null, "triage", 701, "builder", "sonnet", null, 0.21, 70, 41_000, "implement", 0],
+		[FEANOR, 7, null, "implement", 702, "builder", "opus", "xhigh", 3.12, 63, 409_000, "failed", 0],
+		[FEANOR, 10, "l10", "triage", 1001, "builder", "sonnet", null, 0.29, 1460, 52_000, "implement", 0],
+		[FEANOR, 10, "l10", "implement", 1002, "builder", "opus", "high", 4.06, 1452, 871_000, "handoff", 0],
+		[FEANOR, 10, "l10", "handoff", 1002, "foreman", "sonnet", null, 0.11, 1437, 24_000, "end", 0],
+		[MARKY, 3, "l3", "triage", 301, "builder", "sonnet", "medium", 0.44, 13, 93_000, "wait", 1],
+	];
+	const traced = new Set<string>();
+	for (const [repo, issue, linearId, stage, runId, worker, model, effort, cost, min, ms, result, questions] of steps) {
+		insert.run(repo.toLowerCase(), issue, linearId, stage, run(runId, repo), worker, model, effort, cost, ago(min), ms, result, questions);
+		// The state's running total is the sum of the task's steps, as the runner keeps it.
+		const s = DATA[repo]?.issues.find((i) => i.number === issue)?.state;
+		if (s) {
+			if (!traced.has(`${repo}#${issue}`)) s.cost_usd = 0;
+			traced.add(`${repo}#${issue}`);
+			s.cost_usd = (s.cost_usd ?? 0) + cost;
+		}
+	}
+}
 const env: Env = {
 	DB,
 	TOKEN_ENCRYPTION_KEY: KEY,

@@ -115,9 +115,9 @@ test("/runner accepts only Feanor's factory workflow, for the events it runs on"
 test("every /runner route refuses another workflow's token with 403", async (t) => {
 	const { env, linear } = await setup(t);
 	const other = token({ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" });
-	for (const route of ["message", "activity", "state", "sub-issues", "token"])
+	for (const route of ["message", "activity", "state", "sub-issues", "token", "trace"])
 		assert.equal((await post(env, route, { issue: 7, text: "x", type: "thought", body: "x", stage: "s" }, other)).status, 403, route);
-	for (const route of ["attachment?url=https://uploads.linear.app/a/b", "issue?id=lin-issue"]) {
+	for (const route of ["attachment?url=https://uploads.linear.app/a/b", "issue?id=lin-issue", "steps?issue=7"]) {
 		const r = await relay.fetch(new Request(`${ORIGIN}/runner/${route}`, { headers: { authorization: `Bearer ${other}` } }), env);
 		assert.equal(r.status, 403, route);
 	}
@@ -476,4 +476,86 @@ test("/runner/token returns an installation token for the calling repository onl
 	assert.deepEqual(minted?.body, { repositories: ["r"] });
 	assert.equal((await post(env, "token", {}, token({ repository: "o/other" }))).status, 404);
 	assert.equal((await post(env, "token", {}, undefined)).status, 401);
+});
+
+const record = (over: Record<string, unknown> = {}) => ({
+	issue: 7,
+	linear: "lin-issue",
+	stage: "implement",
+	run_url: "https://github.com/o/r/actions/runs/1",
+	preset: "pipeline",
+	worker: "builder",
+	model: "opus",
+	effort: "high",
+	budget_usd: null,
+	cost_usd: 1.5,
+	started_at: "2026-12-10T10:00:00.000Z",
+	duration_ms: 60_000,
+	result: "handoff",
+	questions: 0,
+	...over,
+});
+const getSteps = (env: TestEnv, query: string, tok?: string) =>
+	relay.fetch(new Request(`${ORIGIN}/runner/steps${query}`, { headers: tok === undefined ? {} : { authorization: `Bearer ${tok}` } }), env);
+
+test("/runner/trace stores a step for the calling repository, and /runner/steps reads it back", async (t) => {
+	const { env, linear } = await setup(t);
+	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r'), (2, 'o/other')");
+	assert.equal((await post(env, "trace", record(), token())).status, 200);
+	// The repository comes from the token, in any case, never from the body.
+	assert.equal((await post(env, "trace", record({ stage: "handoff", started_at: "2026-12-10T10:02:00.000Z", repo: "o/other" }), token({ repository: "O/R" }))).status, 200);
+	assert.equal((await post(env, "trace", record({ issue: 8 }), token())).status, 200);
+	assert.deepEqual(
+		env.DB.raw.prepare("SELECT repo, issue, stage FROM steps ORDER BY id").all().map((r) => ({ ...r })),
+		[
+			{ repo: "o/r", issue: 7, stage: "implement" },
+			{ repo: "o/r", issue: 7, stage: "handoff" },
+			{ repo: "o/r", issue: 8, stage: "implement" },
+		],
+	);
+	const r = await getSteps(env, "?issue=7", token());
+	assert.equal(r.status, 200);
+	const { steps } = await r.json<{ steps: Record<string, unknown>[] }>();
+	assert.deepEqual(steps, [record(), record({ stage: "handoff", started_at: "2026-12-10T10:02:00.000Z" })]);
+	// Another repository sees none of them.
+	assert.deepEqual(await (await getSteps(env, "?issue=7", token({ repository: "o/other" }))).json(), { steps: [] });
+	// Nothing went to Linear.
+	assert.equal(linear.length, 0);
+});
+
+test("/runner/trace and /runner/steps refuse without a valid token, with the wrong method, and for a repository without the App", async (t) => {
+	const { env } = await setup(t);
+	assert.equal((await post(env, "trace", record())).status, 401);
+	assert.equal((await post(env, "trace", record(), "junk")).status, 401);
+	assert.equal((await getSteps(env, "?issue=7")).status, 401);
+	assert.equal((await post(env, "steps", {}, token())).status, 405);
+	// o/r has no installation in this test.
+	assert.equal((await post(env, "trace", record(), token())).status, 403);
+	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM steps").get()?.n, 0);
+});
+
+test("/runner/trace and /runner/steps reject bad bodies and queries with 400", async (t) => {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r')");
+	const bad = [
+		record({ issue: "7" }),
+		record({ issue: 0 }),
+		record({ stage: "" }),
+		record({ effort: "huge" }),
+		record({ cost_usd: -1 }),
+		record({ started_at: "yesterday" }),
+		record({ duration_ms: 1.5 }),
+		record({ questions: 2 }),
+		record({ result: undefined }),
+		record({ model: "x".repeat(101) }),
+	];
+	for (const body of bad) {
+		const r = await post(env, "trace", body, token());
+		assert.equal(r.status, 400, JSON.stringify(body));
+		assert.match(await r.text(), /runner trace/);
+	}
+	const raw = await relay.fetch(new Request(`${ORIGIN}/runner/trace`, { method: "POST", headers: { authorization: `Bearer ${token()}` }, body: "{oops" }), env);
+	assert.equal(raw.status, 400);
+	for (const q of ["", "?issue=", "?issue=abc", "?issue=0", "?issue=-1", "?issue=1.5"]) assert.equal((await getSteps(env, q, token())).status, 400, q);
+	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM steps").get()?.n, 0);
 });
