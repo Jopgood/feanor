@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
 	agentSessionFor,
+	buildPrompt,
 	chooseNext,
+	claudeArgs,
+	decideStep,
+	HOOK_SETTINGS,
+	HOOKS_DIR,
+	runClaude,
 	consoleTask,
 	isEnabled,
 	loadFactory,
@@ -21,7 +28,12 @@ import {
 	routes,
 	writeState,
 } from "./run-stage.ts";
+import { Blueprint } from "./schemas/blueprint.ts";
 import type { GitHubEvent } from "./schemas/github.ts";
+import { stepRecord } from "./trace.ts";
+import { parse as parseYaml } from "yaml";
+import * as z from "zod";
+import { parse } from "./schemas/parse.ts";
 
 const spec = {
 	to: [
@@ -322,4 +334,140 @@ test("a run without its own Linear session keeps the task's, so it doesn't post 
 	// A task that never had one, or a new task, has none.
 	assert.equal(agentSessionFor({ review: true }, { state: {} }), null);
 	assert.equal(agentSessionFor({ review: true }, undefined), null);
+});
+
+// ---------- gates (specs/blueprint-harness.md, behaviors 10–16) ----------
+
+const gatedSpec = {
+	to: [
+		{ stage: "implement", when: "approved", gate: "approval" as const },
+		{ stage: "spec", when: "feedback" },
+	],
+};
+const asked = (...replies: string[]) => ({
+	thread: [{ from: "factory/spec", text: "Approve the spec?" }, ...replies.map((text) => ({ from: "requester", text }))],
+});
+const ok = { failed: false };
+
+test("approval gate: an explicit approval since the stage waited passes", () => {
+	for (const reply of ["J (in console): approved", "J (in Linear): Approved.", "@j: approved"]) {
+		const d = decideStep({ name: "spec", stage: gatedSpec, state: asked(reply), run: ok, result: { next: "implement", message: "On to implement." } });
+		assert.deepEqual(d, { next: "implement", gate: null, stop: false, message: "On to implement.", options: null }, reply);
+	}
+});
+
+test("approval gate: without an approval the stage waits, asks with an Approve option, and records gate:approval", () => {
+	const state = asked("@j: looks great, go ahead");
+	const d = decideStep({ name: "spec", stage: gatedSpec, state, run: ok, result: { next: "implement", message: "Approved, implementing." } });
+	assert.equal(d.next, "wait");
+	assert.equal(d.gate, "approval");
+	assert.equal(d.stop, false);
+	assert.deepEqual(d.options, [{ label: "Approve", reply: "approved" }]);
+	assert.match(d.message, /needs your approval/);
+	// The first time through, the stage has never waited, so nothing has approved it.
+	assert.equal(decideStep({ name: "spec", stage: gatedSpec, state: { thread: [] }, run: ok, result: { next: "implement" } }).gate, "approval");
+	// The step is traced with the gate as its result, and counts as a question.
+	const settings = { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null };
+	const run = { text: "", cost: 1, failed: false, started_at: "2026-12-11T10:00:00.000Z", duration_ms: 5 };
+	const r = stepRecord({ issue: 1, linear: null, stage: "spec", runUrl: "u", settings, run, next: d.next, gate: d.gate });
+	assert.equal(r.result, "gate:approval");
+	assert.equal(r.questions, 1);
+});
+
+test("approval gate: feedback and ungated routes are untouched", () => {
+	// Feedback: the worker routes back to spec, which isn't gated, and re-runs on it.
+	const fb = decideStep({ name: "spec", stage: gatedSpec, state: asked("@j: rename the file"), run: ok, result: { next: "spec" } });
+	assert.deepEqual([fb.next, fb.gate], ["spec", null]);
+	// Waiting is never gated.
+	const w = decideStep({ name: "spec", stage: gatedSpec, state: asked(), run: ok, result: { next: "wait", message: "Approve?" } });
+	assert.deepEqual([w.next, w.gate, w.message], ["wait", null, "Approve?"]);
+	// A failed run waits as before.
+	const f = decideStep({ name: "spec", stage: gatedSpec, state: asked(), run: { failed: true }, result: null, runUrl: "https://run" });
+	assert.equal(f.next, "wait");
+	assert.match(f.message, /did not finish cleanly.*https:\/\/run/);
+});
+
+test("merge gate: a merge found after the run stops the task with gate:merge", () => {
+	const merged = { number: 7, html_url: "https://github.com/o/r/pull/7", merge_commit_sha: "b", merged_by: { login: "feanor[bot]" } };
+	const d = decideStep({
+		name: "implement",
+		stage: { to: "handoff" },
+		state: { thread: [] },
+		run: ok,
+		result: { next: "handoff", message: "Merged as asked." },
+		merge: { found: { commit: "b", pulls: [merged] }, branch: "main" },
+	});
+	assert.equal(d.stop, true);
+	assert.equal(d.gate, "merge");
+	assert.match(d.message, /never merges/);
+	assert.match(d.message, /`main` moved to/);
+	assert.match(d.message, /pull\/7 was merged by `feanor\[bot\]`/);
+	// Even a route that would otherwise be approved: the merge wins.
+	const g = decideStep({ name: "spec", stage: gatedSpec, state: asked("@j: approved"), run: ok, result: { next: "implement" }, merge: { found: { commit: "b", pulls: [] }, branch: "main" } });
+	assert.equal(g.gate, "merge");
+	const settings = { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null };
+	const run = { text: "", cost: 1, failed: false, started_at: "2026-12-11T10:00:00.000Z", duration_ms: 5 };
+	const r = stepRecord({ issue: 1, linear: null, stage: "implement", runUrl: "u", settings, run, next: d.next, gate: d.gate });
+	assert.deepEqual([r.result, r.questions], ["gate:merge", 0]);
+});
+
+test("the pipeline preset gates spec's routes to implement and breakdown, and nothing else", () => {
+	const preset = parse(Blueprint, parseYaml(readFileSync(join(import.meta.dirname, "../presets/pipeline.yaml"), "utf8")), "presets/pipeline.yaml");
+	const gated = Object.entries(preset.stages ?? {}).flatMap(([name, st]) =>
+		routes(st).filter((r) => r.gate).map((r) => `${name}→${r.stage}:${r.gate}`),
+	);
+	assert.deepEqual(gated, ["spec→implement:approval", "spec→breakdown:approval"]);
+	// An unknown gate fails to parse.
+	assert.equal(Blueprint.safeParse({ stages: { a: { to: [{ stage: "b", gate: "vibes" }] } } }).success, false);
+});
+
+test("buildPrompt tells the worker a route needs approval", () => {
+	const def = { factory: {}, automation: () => ({ meta: {}, body: "" }), worker: () => ({ meta: {}, body: "" }), prompt: () => "do it" };
+	const prompt = buildPrompt(def, "spec", gatedSpec, { issue: 1 });
+	assert.match(prompt, /- `implement`: approved \(The runner takes this route only after the requester's explicit approval\.\)/);
+	assert.match(prompt, /- `spec`: feedback\n/);
+});
+
+test("every claude run gets --settings with the merge hook, and the hook finds itself", (t) => {
+	assert.equal(claudeArgs("p", "", { model: "opus", effort: null }).includes(HOOK_SETTINGS), true);
+	const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
+	const argsFile = join(dir, "args");
+	const envFile = join(dir, "env");
+	const bin = join(dir, "claude");
+	const result = JSON.stringify({ type: "result", result: "done", total_cost_usd: 0, is_error: false });
+	writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nprintf '%s\\n' "$FEANOR_HOOKS_DIR" "$FEANOR_DEFAULT_BRANCH" > '${envFile}'\necho '${result}'\n`);
+	chmodSync(bin, 0o755);
+	const saved = process.env.FACTORY_CLAUDE_BIN;
+	process.env.FACTORY_CLAUDE_BIN = bin;
+	t.after(() => {
+		if (saved === undefined) delete process.env.FACTORY_CLAUDE_BIN;
+		else process.env.FACTORY_CLAUDE_BIN = saved;
+	});
+	const def = { worker: () => ({ meta: {}, body: "" }) };
+	runClaude("the prompt", def, "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null }, "trunk");
+	const args = readFileSync(argsFile, "utf8").split("\n");
+	const settingsPath = args[args.indexOf("--settings") + 1] ?? "";
+	assert.equal(settingsPath, HOOK_SETTINGS);
+	assert.deepEqual(readFileSync(envFile, "utf8").split("\n").slice(0, 2), [HOOKS_DIR, "trunk"]);
+	// The settings file registers a PreToolUse hook on Bash whose command, run as Claude Code
+	// runs it (a shell, with the run's environment), blocks a merge and allows the rest.
+	const HookSettings = z.object({
+		hooks: z.object({ PreToolUse: z.array(z.object({ matcher: z.string(), hooks: z.array(z.object({ type: z.literal("command"), command: z.string() })) })) }),
+	});
+	const groups = parse(HookSettings, JSON.parse(readFileSync(settingsPath, "utf8")), "hooks/settings.json").hooks.PreToolUse;
+	assert.equal(groups.length, 1);
+	assert.equal(groups[0]?.matcher, "Bash");
+	const command = groups[0]?.hooks[0]?.command ?? "";
+	const call = (c: string) =>
+		spawnSync("sh", ["-c", command], {
+			input: JSON.stringify({ tool_name: "Bash", cwd: dir, tool_input: { command: c } }),
+			encoding: "utf8",
+			env: { ...process.env, FEANOR_HOOKS_DIR: HOOKS_DIR, FEANOR_DEFAULT_BRANCH: "trunk" },
+		});
+	const blocked = call("gh pr merge 1 --squash");
+	assert.equal(blocked.status, 2);
+	assert.match(blocked.stderr, /Merging is the requester's job/);
+	assert.equal(call("git push origin HEAD:trunk").status, 2);
+	assert.equal(call("gh api -X PUT repos/o/r/pulls/1/merge").status, 2);
+	assert.equal(call("git push origin feature").status, 0);
 });

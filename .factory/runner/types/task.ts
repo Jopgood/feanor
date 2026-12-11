@@ -51,6 +51,8 @@ export interface TraceInput {
 	run: ClaudeRun;
 	/** The route the stage took, or `wait`. */
 	next: string;
+	/** The gate that decided the step, if any. */
+	gate?: "approval" | "merge" | null;
 }
 
 export interface Upload {

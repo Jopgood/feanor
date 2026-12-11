@@ -155,6 +155,15 @@ blueprint:
 
 The rest of your `blueprint:` merges over the preset. A top-level key (`worker`, `start`) replaces the preset's. `stages` merge by name: a stage in both gets its fields merged, yours winning, and `to` is replaced whole. A stage only in yours is added. For example, `stages: { bare: { model: sonnet } }` runs `bare` on Sonnet, and a full blueprint written out before presets keeps working, merged over `pipeline`. A preset with no file fails the run with an error that names it.
 
+### Gates
+
+The runner enforces these itself, whatever a prompt or a requester says.
+
+- **No merges.** The factory never merges, even when asked. Every `claude` run gets [`runner/hooks/settings.json`](.factory/runner/hooks/settings.json) with `--settings`, which registers a `PreToolUse` hook on `Bash` ([`hooks/block-merge.ts`](.factory/runner/hooks/block-merge.ts)). It blocks `gh pr merge`, `gh api` calls to a `/merge` or `/merges` endpoint (and the GraphQL merge mutations), and `git push` to the default branch, whether through an explicit refspec (`main`, `HEAD:main`) or a bare push while on it. The model is told merging is your job. After each run the runner also compares the default branch's head with the one it recorded before the run, and lists pull requests merged during the run by the factory's bot. If it finds either, it stops the task with the result `gate:merge` and tells you the commit or pull request. It reverts nothing; check the change, then mention the factory to restart. A head that moved because someone else merged a pull request during the run doesn't count.
+- **Approval.** A route can carry `gate: approval`. The runner takes it only if your newest reply since the stage last waited is an explicit approval: the console's **Approve** button, or a reply of "approved" (capitals and punctuation don't matter). Otherwise the stage waits with the result `gate:approval` and an **Approve** option. Any other reply is feedback, and the stage runs again on it. The `pipeline` preset gates spec's routes to `implement` and `breakdown`.
+
+**Protect your default branch.** The hook and the check are the factory's own guard, not GitHub's. Branch protection (or a ruleset) on the default branch that requires a pull request and a review is the guard GitHub enforces, and we recommend it. The runner works without it.
+
 ### Moving a repository that carries a copy
 
 A repository set up before the reusable workflow holds a full copy of `.factory/`. Check it out, then from a checkout of Feanor:
