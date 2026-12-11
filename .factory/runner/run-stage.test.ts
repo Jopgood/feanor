@@ -411,6 +411,41 @@ test("merge gate: a merge found after the run stops the task with gate:merge", (
 	assert.deepEqual([r.result, r.questions], ["gate:merge", 0]);
 });
 
+test("rule gate: a pull request that breaks a rule makes the stage wait with gate:rule:<name>", () => {
+	const rules = { pr: "https://github.com/o/r/pull/9", failures: [{ rule: "sql-needs-test", files: ["m/1.sql"], require: ["**/*.test.ts"] }] };
+	const d = decideStep({ name: "implement", stage: { to: "handoff" }, state: { thread: [] }, run: ok, result: { next: "handoff", message: "PR opened." }, rules });
+	assert.deepEqual([d.next, d.gate, d.stop, d.options], ["wait", "rule:sql-needs-test", false, null]);
+	assert.match(d.message, /pull\/9 breaks the repository's rules/);
+	assert.match(d.message, /`sql-needs-test`\*\*: `m\/1\.sql` changed/);
+	assert.match(d.message, /The stage said:\n\nPR opened\.$/);
+	// It's traced as gate:rule:<name>, and asks the requester.
+	const settings = { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null };
+	const run = { text: "", cost: 1, failed: false, started_at: "2026-12-11T10:00:00.000Z", duration_ms: 5 };
+	const r = stepRecord({ issue: 1, linear: null, stage: "implement", runUrl: "u", settings, run, next: d.next, gate: d.gate });
+	assert.deepEqual([r.result, r.questions], ["gate:rule:sql-needs-test", 1]);
+	// The rule wins over an approved route, and a merge wins over the rule.
+	assert.equal(decideStep({ name: "spec", stage: gatedSpec, state: asked("@j: approved"), run: ok, result: { next: "implement" }, rules }).gate, "rule:sql-needs-test");
+	assert.equal(decideStep({ name: "implement", stage: { to: "handoff" }, state: { thread: [] }, run: ok, result: { next: "handoff" }, rules, merge: { found: { commit: "b", pulls: [] }, branch: "main" } }).gate, "merge");
+	// No failure: the route stands.
+	assert.equal(decideStep({ name: "implement", stage: { to: "handoff" }, state: { thread: [] }, run: ok, result: { next: "handoff" }, rules: null }).next, "handoff");
+});
+
+test("a budget stop is traced as gate:budget, at no cost, and counts as a question", () => {
+	const settings = { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: 5 };
+	const run = { text: "", cost: 0, failed: false, started_at: "2026-12-11T10:00:00.000Z", duration_ms: 0 };
+	const r = stepRecord({ issue: 1, linear: null, stage: "implement", runUrl: "u", settings, run, next: "wait", gate: "budget" });
+	assert.deepEqual([r.result, r.questions, r.cost_usd, r.budget_usd], ["gate:budget", 1, 0, 5]);
+});
+
+test("buildPrompt lists the repository's rules, and leaves them out when there are none", () => {
+	const blueprint = { rules: [{ name: "sql-needs-test", changed: ["**/*.sql"], require: ["**/*.test.ts"] }, { name: "no-lockfile", changed: ["pnpm-lock.yaml"], require: [] }] };
+	const def = { factory: { blueprint }, automation: () => ({ meta: {}, body: "" }), worker: () => ({ meta: {}, body: "" }), prompt: () => "do it" };
+	const prompt = buildPrompt(def, "implement", { to: "handoff" }, { issue: 1 });
+	assert.match(prompt, /- `sql-needs-test`: a change to `\*\*\/\*\.sql` needs a change to `\*\*\/\*\.test\.ts` in the same pull request\./);
+	assert.match(prompt, /- `no-lockfile`: a change to `pnpm-lock\.yaml` is not allowed\./);
+	assert.doesNotMatch(buildPrompt({ ...def, factory: {} }, "implement", { to: "handoff" }, { issue: 1 }), /path rules/);
+});
+
 test("the pipeline preset gates spec's routes to implement and breakdown, and nothing else", () => {
 	const preset = parse(Blueprint, parseYaml(readFileSync(join(import.meta.dirname, "../presets/pipeline.yaml"), "utf8")), "presets/pipeline.yaml");
 	const gated = Object.entries(preset.stages ?? {}).flatMap(([name, st]) =>

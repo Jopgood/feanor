@@ -28,12 +28,35 @@ export const Stage = z.looseObject({
 export type Stage = z.infer<typeof Stage>;
 
 /**
+ * A repository path rule (specs/blueprint-harness.md, behavior 17): it fails when the pull request
+ * touches a file matching `changed` and no file in it matches `require`. Globs match the whole path
+ * from the repository root: `*` and `?` stay within one segment, `**` spans any, `{a,b}` is either.
+ */
+export const Rule = z.looseObject({
+	name: z
+		.string()
+		.max(60)
+		.regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/, "expected a name of letters, digits, `.`, `_` and `-`"),
+	changed: z.array(z.string().min(1)).min(1),
+	/** When empty, a change matching `changed` always fails the rule. */
+	require: z.array(z.string().min(1)).default([]),
+});
+export type Rule = z.infer<typeof Rule>;
+
+/** A task's budget in US dollars. */
+export const BudgetUsd = z.number().positive().finite();
+
+/**
  * A blueprint as one `factory.yaml` or preset file gives it. A repository's names a `preset`
  * (`presets/<name>.yaml`, default `pipeline`) and may leave the rest to it.
  */
 export const Blueprint = z.looseObject({
 	preset: z.string().optional(),
 	worker: z.string().optional(),
+	/** The task's budget; off when unset. */
+	budget_usd: BudgetUsd.optional(),
+	/** Path rules checked against the pull request after any stage that outputs `pr`. */
+	rules: z.array(Rule).optional(),
 	start: z.looseObject({ to: z.string() }).optional(),
 	stages: z.record(z.string(), Stage).optional(),
 });
@@ -43,6 +66,10 @@ export type Blueprint = z.infer<typeof Blueprint>;
 export const RunnableBlueprint = z.looseObject({
 	preset: z.string().optional(),
 	worker: z.string().optional(),
+	/** The task's budget; off when unset. */
+	budget_usd: BudgetUsd.optional(),
+	/** Path rules checked against the pull request after any stage that outputs `pr`. */
+	rules: z.array(Rule).optional(),
 	start: z.looseObject({ to: z.string() }),
 	stages: z.record(z.string(), Stage),
 });

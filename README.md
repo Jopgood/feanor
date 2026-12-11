@@ -162,6 +162,20 @@ The runner enforces these itself, whatever a prompt or a requester says.
 - **No merges.** The factory never merges, even when asked. Every `claude` run gets [`runner/hooks/settings.json`](.factory/runner/hooks/settings.json) with `--settings`, which registers a `PreToolUse` hook on `Bash` ([`hooks/block-merge.ts`](.factory/runner/hooks/block-merge.ts)). It blocks `gh pr merge`, `gh api` calls to a `/merge` or `/merges` endpoint (and the GraphQL merge mutations), and `git push` to the default branch, whether through an explicit refspec (`main`, `HEAD:main`) or a bare push while on it. The model is told merging is your job. After each run the runner also compares the default branch's head with the one it recorded before the run, and lists pull requests merged during the run by the factory's bot. If it finds either, it stops the task with the result `gate:merge` and tells you the commit or pull request. It reverts nothing; check the change, then mention the factory to restart. A head that moved because someone else merged a pull request during the run doesn't count.
 - **Approval.** A route can carry `gate: approval`. The runner takes it only if your newest reply since the stage last waited is an explicit approval: the console's **Approve** button, or a reply of "approved" (capitals and punctuation don't matter). Otherwise the stage waits with the result `gate:approval` and an **Approve** option. Any other reply is feedback, and the stage runs again on it. The `pipeline` preset gates spec's routes to `implement` and `breakdown`.
 
+- **Repository rules.** `blueprint.rules` lists path rules, each `{name, changed, require}`. A rule fails when the pull request changes a file matching one of its `changed` globs and no changed file matches one of its `require` globs. With no `require`, any change matching `changed` fails it. After any stage that outputs `pr`, the runner reads that pull request's changed files (a renamed file counts under both names) and checks every rule. A failure makes the stage wait with the result `gate:rule:<name>`, naming the rule and the files that broke it. Your reply runs the stage again, and its prompt includes the failure. Every stage's prompt also lists the rules. Globs match the whole path from the repository root: `*` and `?` stay within one folder, `**` spans any number, `{a,b}` is either, and dots are ordinary characters, so `**/*.yml` matches `.github/workflows/ci.yml`. A path ending in `/` means everything under it.
+- **Budget.** `blueprint.budget_usd` sets a budget per task, in US dollars. It's off when unset, and neither preset sets one. Before each run, the runner reads the task's cost so far from the relay, along with an estimate for the stage: its highest cost earlier in the task, or $0 the first time. If the cost so far plus the estimate would go over, the stage doesn't run. It waits with the result `gate:budget` and a message giving the spend, the budget and the estimate, with two options: **Raise the budget to $N** (the next whole dollar above the cost plus twice the estimate) and **Stop**. A reply of "raise the budget to $N" (any capitals, `$` optional, decimals allowed) with N above the spend stores the raise in the relay's D1 and runs the stage. "Stop" stops the task, and any other reply asks again. Each run also gets `--max-budget-usd` set to what's left of the budget, so one run can't go far over it. Without a relay, the cost so far is the state's running total, the estimate is $0, and a raise lasts only for that job.
+
+```yaml
+blueprint:
+  budget_usd: 20
+  rules:
+    - name: migrations-need-tests
+      changed: [".factory/relay/migrations/**"]
+      require: [".factory/relay/src/*.test.ts"]
+    - name: no-generated-types
+      changed: ["**/worker-configuration.d.ts"]
+```
+
 **Protect your default branch.** The hook and the check are the factory's own guard, not GitHub's. Branch protection (or a ruleset) on the default branch that requires a pull request and a review is the guard GitHub enforces, and we recommend it. The runner works without it.
 
 ### Moving a repository that carries a copy

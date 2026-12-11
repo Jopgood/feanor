@@ -115,6 +115,11 @@ export const Branch = z.looseObject({ commit: z.looseObject({ sha: z.string().mi
 /** `gh api repos/…/pulls?state=closed&sort=updated`: one page, newest update first. */
 export const ClosedPulls = z.array(z.looseObject({ number: z.number(), merged_at: z.string().nullish() }));
 
+/** `gh api --paginate --slurp repos/…/pulls/N/files`: the pull request's changed files, page by page. */
+export const PullFilesPages = z.array(
+	z.array(z.looseObject({ filename: z.string().min(1), previous_filename: z.string().min(1).optional() })),
+);
+
 /** `gh api repos/…/pulls/N` for a merged pull request: who merged it, and the commit it made. */
 export const MergedPull = z.looseObject({
 	number: z.number(),
