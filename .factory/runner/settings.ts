@@ -8,7 +8,8 @@ export const DEFAULT_MODEL = "sonnet";
 
 /**
  * The model comes from the stage, then the worker's frontmatter, then `agentDefaults.model`,
- * then `sonnet`. Effort comes from the stage, then `agentDefaults.effort`, else unset.
+ * then `sonnet`. Effort comes from the stage, then `agentDefaults.effort`, else unset. The budget is
+ * the blueprint's `budget_usd`, else off; a requester's raise is applied before the run (budget.ts).
  * Throws when the stage has no worker and the blueprint names none.
  */
 export function resolveSettings(def: Pick<Definition, "factory" | "worker">, stageName: string): Settings {
@@ -22,6 +23,6 @@ export function resolveSettings(def: Pick<Definition, "factory" | "worker">, sta
 		worker,
 		model: stage?.model ?? def.worker(worker).meta.model ?? defaults?.model ?? DEFAULT_MODEL,
 		effort: stage?.effort ?? defaults?.effort ?? null,
-		budget_usd: null,
+		budget_usd: blueprint?.budget_usd ?? null,
 	};
 }

@@ -29,6 +29,6 @@ export interface Settings {
 	worker: string;
 	model: string;
 	effort: Effort | null;
-	/** The task's budget; off (null) until budgets ship. */
+	/** The task's budget in US dollars, with any raise applied; null when off. */
 	budget_usd: number | null;
 }

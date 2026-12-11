@@ -4,7 +4,26 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approvalGiven, approvalMessage, detectMerge, isApproval, mergeMessage, replyText } from "./gates.ts";
+import {
+	approvalGiven,
+	approvalMessage,
+	budgetLeft,
+	budgetMessage,
+	budgetOptions,
+	checkRules,
+	detectMerge,
+	globRegExp,
+	isApproval,
+	isStop,
+	matchesAny,
+	mergeMessage,
+	overBudget,
+	parseBudgetRaise,
+	raiseTo,
+	replyText,
+	replyTo,
+	ruleMessage,
+} from "./gates.ts";
 import { BLOCKED, blocks, commands } from "./hooks/block-merge.ts";
 import { checkMerge, mergeBaseline } from "./merge-check.ts";
 import type { MergedPull } from "./schemas/github.ts";
@@ -232,4 +251,135 @@ test("checkMerge reads the head, then the pull requests merged since the baselin
 	// The bot unknown (viewer unreadable) is null, not a failure.
 	const noViewer = (args: string[]) => (args[1] === "graphql" ? "{}" : ghFn(args));
 	assert.equal(mergeBaseline(noViewer, "o/r", "main").bot, null);
+});
+
+// ---------- repository rules ----------
+
+test("globs match whole paths: * and ? within a segment, ** across, {a,b} either, dots included", () => {
+	const yes: [string, string][] = [
+		["README.md", "*.md"],
+		["docs/a.md", "docs/*.md"],
+		["docs/a/b/c.md", "docs/**"],
+		["docs/a/b/c.md", "docs/**/*.md"],
+		["docs/c.md", "docs/**/*.md"],
+		["a/b/c.ts", "**/*.ts"],
+		["c.ts", "**/*.ts"],
+		[".github/workflows/ci.yml", "**/*.yml"],
+		[".github/workflows/ci.yml", ".github/"],
+		["src/x.test.ts", "src/*.{test,spec}.ts"],
+		["src/x.spec.ts", "/src/*.{test,spec}.ts"],
+		["a1.txt", "a?.txt"],
+		["a+b(1).txt", "a+b(1).txt"],
+	];
+	for (const [path, glob] of yes) assert.equal(globRegExp(glob).test(path), true, `${glob} ~ ${path}`);
+	const no: [string, string][] = [
+		["docs/a.md", "*.md"],
+		["docs/a/b.md", "docs/*.md"],
+		["docsx/a.md", "docs/**"],
+		["src/x.ts", "src/*.{test,spec}.ts"],
+		["a12.txt", "a?.txt"],
+		["a/1.txt", "a?1.txt"],
+		["abc", "a.c"],
+	];
+	for (const [path, glob] of no) assert.equal(globRegExp(glob).test(path), false, `${glob} !~ ${path}`);
+	// An unclosed brace is literal rather than an error.
+	assert.equal(matchesAny("a{b", ["a{b"]), true);
+});
+
+test("checkRules: a change matching `changed` needs a file matching `require`", () => {
+	const rules = [
+		{ name: "migrations-need-tests", changed: [".factory/relay/migrations/**"], require: [".factory/relay/src/*.test.ts"] },
+		{ name: "no-lockfile", changed: ["**/pnpm-lock.yaml"], require: [] },
+		{ name: "runner-docs", changed: [".factory/runner/**/*.ts"], require: ["README.md", "specs/**"] },
+	];
+	assert.deepEqual(checkRules(rules, ["README.md"]), []);
+	assert.deepEqual(checkRules(rules, [".factory/relay/migrations/0005_x.sql", ".factory/relay/src/runner.test.ts"]), []);
+	assert.deepEqual(checkRules(rules, [".factory/relay/migrations/0005_x.sql", ".factory/relay/migrations/0006_y.sql", "README.md"]), [
+		{ rule: "migrations-need-tests", files: [".factory/relay/migrations/0005_x.sql", ".factory/relay/migrations/0006_y.sql"], require: [".factory/relay/src/*.test.ts"] },
+	]);
+	assert.deepEqual(
+		checkRules(rules, ["console/pnpm-lock.yaml", ".factory/runner/types/a.ts"]).map((f) => [f.rule, f.files]),
+		[
+			["no-lockfile", ["console/pnpm-lock.yaml"]],
+			["runner-docs", [".factory/runner/types/a.ts"]],
+		],
+	);
+	assert.deepEqual(checkRules(rules, [".factory/runner/gates.ts", "specs/blueprint-harness.md"]), []);
+	assert.deepEqual(checkRules([], ["anything"]), []);
+});
+
+test("ruleMessage names each rule and the files that broke it", () => {
+	const m = ruleMessage(
+		[
+			{ rule: "migrations-need-tests", files: ["m/1.sql"], require: ["**/*.test.ts"] },
+			{ rule: "no-lockfile", files: Array.from({ length: 25 }, (_, i) => `f${i}`), require: [] },
+		],
+		"implement",
+		"https://github.com/o/r/pull/5",
+		"Opened the PR.",
+	);
+	assert.match(m, /pull\/5 breaks the repository's rules/);
+	assert.match(m, /\*\*`migrations-need-tests`\*\*: `m\/1.sql` changed, and no changed file matches `\*\*\/\*.test.ts`/);
+	assert.match(m, /`no-lockfile`.*`f19` and 5 more changed, which this rule doesn't allow/);
+	assert.match(m, /Reply to run `implement` again/);
+	assert.match(m, /The stage said:\n\nOpened the PR\.$/);
+});
+
+// ---------- budget ----------
+
+test("parseBudgetRaise accepts any capitals, an optional $ and decimals", () => {
+	assert.equal(parseBudgetRaise("raise the budget to $12"), 12);
+	assert.equal(parseBudgetRaise("Raise The Budget To 12.50"), 12.5);
+	assert.equal(parseBudgetRaise("  RAISE THE BUDGET TO $ 7.25. "), 7.25);
+	assert.equal(parseBudgetRaise("raise the budget to $.5"), 0.5);
+	for (const t of ["raise the budget to $0", "raise the budget", "raise the budget to $ten", "please raise the budget to $5", "raise the budget to $5 and keep going", "raise the budget to -5", "lower the budget to $5", "raise the budget to $1e3"])
+		assert.equal(parseBudgetRaise(t), null, t);
+});
+
+test("overBudget: cost so far plus the estimate over the budget, or nothing left; never with no budget", () => {
+	assert.equal(overBudget(4, 2, 5), true);
+	assert.equal(overBudget(4, 1, 5), false);
+	assert.equal(overBudget(5, 0, 5), true);
+	assert.equal(overBudget(0, 0, 5), false);
+	assert.equal(overBudget(100, 100, null), false);
+});
+
+test("raiseTo is the next whole dollar above the cost plus twice the estimate", () => {
+	assert.equal(raiseTo(4.2, 1.3), 7);
+	assert.equal(raiseTo(5, 0), 6);
+	assert.equal(raiseTo(4, 0.5), 6);
+});
+
+test("budgetLeft is what's left, in cents and at least one, or null with no budget", () => {
+	assert.equal(budgetLeft(3.333, 10), 6.66);
+	assert.equal(budgetLeft(9.999, 10), 0.01);
+	assert.equal(budgetLeft(2, 4.3), 2.3);
+	assert.equal(budgetLeft(1, null), null);
+});
+
+test("the budget message gives spend, budget and estimate, with Raise and Stop", () => {
+	const check = { spent: 4.2, estimate: 1.3, budget: 5 };
+	const m = budgetMessage("implement", check);
+	assert.match(m, /Spent so far: \$4\.20 of \$5\.00/);
+	assert.match(m, /estimate for `implement` is its highest cost so far in this task, \$1\.30/);
+	assert.match(m, /"raise the budget to \$7"/);
+	assert.match(budgetMessage("triage", { spent: 5, estimate: 0, budget: 5 }), /is \$0, as it hasn't run/);
+	assert.match(budgetMessage("implement", check, 3), /^\$3 isn't above the \$4\.20 spent/);
+	assert.deepEqual(budgetOptions(check), [
+		{ label: "Raise the budget to $7", reply: "raise the budget to $7" },
+		{ label: "Stop", reply: "stop" },
+	]);
+	assert.equal(isStop("Stop."), true);
+	assert.equal(isStop("stop the presses"), false);
+});
+
+test("replyTo is the newest requester reply after the stage last posted, without its sender", () => {
+	const thread = [
+		{ from: "factory/implement", text: "Over budget." },
+		{ from: "requester", text: "@j: hmm" },
+		{ from: "requester", text: "Jo (in Linear): raise the budget to $9" },
+	];
+	assert.equal(replyTo({ thread }, "implement"), "raise the budget to $9");
+	assert.equal(replyTo({ thread }, "handoff"), null);
+	assert.equal(replyTo({ thread: [...thread, { from: "factory/implement", text: "Done." }] }, "implement"), null);
 });
