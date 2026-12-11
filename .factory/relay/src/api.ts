@@ -605,7 +605,9 @@ export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn =
 			return json(await tasksForAll(env, await repos(), login, fetchImpl, auth));
 
 		if (parts[0] === "projects" || (parts[0] === "linear" && parts[1] === "teams" && parts.length === 2))
-			return await handleProjects(request, env, session, parts, { fetch: fetchImpl, auth, jwt: appJwt });
+			// A wrapper, not fetchImpl itself: projects.ts calls deps.fetch(…), and Workers' fetch called
+			// as a method of another object throws "Illegal invocation".
+			return await handleProjects(request, env, session, parts, { fetch: (url, init) => fetchImpl(url, init), auth, jwt: appJwt });
 
 		if (parts[0] !== "repos" || parts.length < 4) throw new ApiError(404, "Not found.");
 		const want = `${parts[1]}/${parts[2]}`.toLowerCase();

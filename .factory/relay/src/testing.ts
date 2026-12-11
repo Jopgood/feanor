@@ -85,3 +85,13 @@ export function fakeCtx(): FakeCtx {
 		settled: () => Promise.all(pending),
 	} as unknown as FakeCtx;
 }
+
+/**
+ * `fetch` that refuses the wrong `this`, as Workers' does: called as a method of another object
+ * (`deps.fetch(…)`), it throws "Illegal invocation". Node's own fetch doesn't mind, so pass this one
+ * where the code under test may keep `fetch` on an object.
+ */
+export function workersFetch(this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+	if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation: function called with incorrect `this` reference.");
+	return fetch(input, init);
+}
