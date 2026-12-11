@@ -1,0 +1,10 @@
+{
+	"hooks": {
+		"PreToolUse": [
+			{
+				"matcher": "Bash",
+				"hooks": [{ "type": "command", "command": "node \"$FEANOR_HOOKS_DIR/block-merge.ts\"" }]
+			}
+		]
+	}
+}

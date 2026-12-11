@@ -6,7 +6,11 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const Effort = z.enum(EFFORTS);
 export type Effort = z.infer<typeof Effort>;
 
-export const Route = z.looseObject({ stage: z.string(), when: z.string().optional() });
+/** Gates a route can carry. `approval`: the runner takes it only after the requester's explicit approval. */
+export const Gate = z.literal("approval");
+export type Gate = z.infer<typeof Gate>;
+
+export const Route = z.looseObject({ stage: z.string(), when: z.string().optional(), gate: Gate.optional() });
 export type Route = z.infer<typeof Route>;
 
 export const Stage = z.looseObject({

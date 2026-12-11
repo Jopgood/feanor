@@ -5,5 +5,5 @@
 		"moduleResolution": "nodenext",
 		"types": ["node"]
 	},
-	"include": ["*.ts", "schemas/*.ts", "types/*.ts", "../migrate.ts"]
+	"include": ["*.ts", "hooks/*.ts", "schemas/*.ts", "types/*.ts", "../migrate.ts"]
 }

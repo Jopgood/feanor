@@ -29,6 +29,8 @@ import { relayUrl, report } from "./report.ts";
 import { resolveSettings } from "./settings.ts";
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "./blueprint.ts";
 import { stepRecord } from "./trace.ts";
+import { APPROVE_OPTION, approvalGiven, approvalMessage, mergeMessage } from "./gates.ts";
+import { checkMerge, defaultBranchName, mergeBaseline } from "./merge-check.ts";
 import {
 	AutomationMeta,
 	Blueprint,
@@ -59,6 +61,7 @@ import { parse, parseOrNull } from "./schemas/parse.ts";
 import type { StageOutputs, TaskState } from "./schemas/state.ts";
 import type { Definition, NormalRoute, ParsedFrontmatter, Settings } from "./types/definition.ts";
 import type { GhFn, Log, UploadOptions } from "./types/io.ts";
+import type { MergeBaseline, MergeFound, StepDecision } from "./types/gates.ts";
 import type { ClaudeRun, CreateStepIssues, CurrentIssue, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
 
 export { isMention, linearUploads, readState, writeState };
@@ -70,6 +73,9 @@ const defaultsDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const MAX_STAGES_PER_RUN = 8;
 const DRY = process.env.FACTORY_DRY_RUN === "1";
+/** The hook that blocks merges, and the settings file that registers it for every `claude` run. */
+export const HOOKS_DIR = join(dirname(fileURLToPath(import.meta.url)), "hooks");
+export const HOOK_SETTINGS = join(HOOKS_DIR, "settings.json");
 
 // ---------- pure helpers (covered by run-stage.test.ts) ----------
 
@@ -451,7 +457,7 @@ export const rereadCommand = (id: string): string =>
 
 export function buildPrompt(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[] = [], current?: CurrentIssue): string {
 	const routeLines = routes(stage)
-		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}`)
+		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}${r.gate === "approval" ? " (The runner takes this route only after the requester's explicit approval.)" : ""}`)
 		.join("\n");
 	return `You are running stage \`${stageName}\` of the Feanor blueprint, on a GitHub Actions runner for ${repo}.
 
@@ -506,14 +512,20 @@ export function claudeArgs(prompt: string, system: string, settings: Pick<Settin
 		...(system.trim() ? ["--append-system-prompt", system] : []),
 		"--permission-mode",
 		"bypassPermissions",
+		// The PreToolUse hook that blocks merges and pushes to the default branch.
+		"--settings",
+		HOOK_SETTINGS,
 		"--output-format",
 		"stream-json",
 		"--verbose",
 	];
 }
 
-/** Runs one stage with `claude` (`FACTORY_CLAUDE_BIN` in tests). */
-export function runClaude(prompt: string, def: Pick<Definition, "worker">, stageName: string, settings: Settings): ClaudeRun {
+/**
+ * Runs one stage with `claude` (`FACTORY_CLAUDE_BIN` in tests). The merge hook finds itself
+ * through `FEANOR_HOOKS_DIR`, and the default branch through `FEANOR_DEFAULT_BRANCH` when known.
+ */
+export function runClaude(prompt: string, def: Pick<Definition, "worker">, stageName: string, settings: Settings, defaultBranch?: string): ClaudeRun {
 	const { body } = def.worker(settings.worker);
 	const bin = process.env.FACTORY_CLAUDE_BIN ?? "claude";
 	const args = claudeArgs(prompt, body, settings);
@@ -523,6 +535,7 @@ export function runClaude(prompt: string, def: Pick<Definition, "worker">, stage
 		encoding: "utf8",
 		maxBuffer: 512 * 1024 * 1024,
 		stdio: ["ignore", "pipe", "inherit"],
+		env: { ...process.env, FEANOR_HOOKS_DIR: HOOKS_DIR, ...(defaultBranch && { FEANOR_DEFAULT_BRANCH: defaultBranch }) },
 	});
 	const duration_ms = Date.now() - started;
 	console.log("::endgroup::");
@@ -551,6 +564,39 @@ export function runClaude(prompt: string, def: Pick<Definition, "worker">, stage
 		started_at: new Date(started).toISOString(),
 		duration_ms,
 	};
+}
+
+/**
+ * Where a finished run goes, with the gates applied around `chooseNext`: a merge found after the
+ * run stops the task (`gate:merge`), and a route with `gate: approval` the requester hasn't approved
+ * since the stage last waited makes the stage wait instead (`gate:approval`).
+ */
+export function decideStep({
+	name,
+	stage,
+	state,
+	run,
+	result,
+	merge = null,
+	runUrl = "local",
+}: {
+	name: string;
+	stage: Pick<Stage, "to">;
+	state: Pick<TaskState, "thread">;
+	run: Pick<ClaudeRun, "failed">;
+	result: ResultBlock | null;
+	merge?: { found: MergeFound; branch: string } | null;
+	runUrl?: string;
+}): StepDecision {
+	const next = run.failed ? "wait" : chooseNext(stage, result);
+	const message =
+		result?.message ||
+		(run.failed || !result ? `The \`${name}\` stage did not finish cleanly. Reply here to retry it. Run: ${runUrl}` : "");
+	if (merge) return { next, gate: "merge", stop: true, message: mergeMessage(merge.found, merge.branch, repo), options: null };
+	const gated = routes(stage).find((r) => r.stage === next)?.gate === "approval";
+	if (gated && !approvalGiven(state, name))
+		return { next: "wait", gate: "approval", stop: false, message: approvalMessage(name, next, result?.message ?? ""), options: [APPROVE_OPTION] };
+	return { next, gate: null, stop: false, message, options: null };
 }
 
 // A stage marked `creates: linear-sub-issues` turns its `steps` output into
@@ -663,6 +709,15 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Pass the relay's URL as the caller's relay-url input (the setup pull request from Add a project in the console does this), or set the FEANOR_RELAY_URL repository variable.",
 		);
 	const warnRelay = (e: unknown) => console.log(`::warning::Relay report failed: ${errorText(e)}`);
+	const warnMerge = (e: unknown) => console.log(`::warning::Merge check skipped: ${errorText(e)}`);
+	// The merge check reads the default branch before and after each run (not in a dry run).
+	let branch: string | undefined;
+	if (!DRY)
+		try {
+			branch = defaultBranchName(gh, repo);
+		} catch (e) {
+			warnMerge(e);
+		}
 	for (let i = 0; i < MAX_STAGES_PER_RUN && state.next !== "end"; i++) {
 		// A stop from the console lands in state while this job runs.
 		if (i > 0 && loadState(task.issue)?.state.stopped) {
@@ -678,18 +733,29 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			await report("state", { issue: task.issue, stage: name, status: "running" }).catch(warnRelay);
 		const settings = resolveSettings(def, name);
 		await ensureAppToken();
-		const run = runClaude(buildPrompt(def, name, stage, state, uploads, current), def, name, settings);
+		let baseline: MergeBaseline | null = null;
+		if (branch)
+			try {
+				baseline = mergeBaseline(gh, repo, branch);
+			} catch (e) {
+				warnMerge(e);
+			}
+		const run = runClaude(buildPrompt(def, name, stage, state, uploads, current), def, name, settings, branch);
 		state.cost_usd = (state.cost_usd ?? 0) + run.cost;
 		const result = extractResult(run.text);
-		const next = run.failed ? "wait" : chooseNext(stage, result);
-		// Every finished run is traced, failed ones included.
+		let found: MergeFound | null = null;
+		if (baseline)
+			try {
+				await ensureAppToken();
+				found = checkMerge(gh, repo, baseline);
+			} catch (e) {
+				warnMerge(e);
+			}
+		const decision = decideStep({ name, stage, state, run, result, merge: found && baseline && { found, branch: baseline.branch }, runUrl });
+		const { next, message } = decision;
+		// Every finished run is traced, failed and gated ones included.
 		if (viaRelay)
-			await report("trace", stepRecord({ issue: task.issue, linear: state.linear, stage: name, runUrl, settings, run, next })).catch(warnRelay);
-		const message =
-			result?.message ||
-			(run.failed || !result
-				? `The \`${name}\` stage did not finish cleanly. Reply here to retry it. Run: ${runUrl}`
-				: "");
+			await report("trace", stepRecord({ issue: task.issue, linear: state.linear, stage: name, runUrl, settings, run, next, gate: decision.gate })).catch(warnRelay);
 
 		const earlier = outputs[name]?.sub_issues;
 		const stageOutputs: StageOutputs = result?.outputs ?? {};
@@ -702,10 +768,10 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			const text = `**Feanor · ${name}**\n\n${message}`;
 			// A Linear task talks only in Linear (no GitHub emails), and only when
 			// it needs the requester or is done. Other tasks get every stage here.
-			const posted = !state.linear || next === "wait" || next === "end";
+			const posted = !state.linear || next === "wait" || next === "end" || decision.stop;
 			if (!state.linear) comment(task.issue, text);
 			else if (viaRelay) {
-				const act = activityFor({ failed: run.failed, next, message, outputs: stageOutputs, options: result?.options });
+				const act = activityFor({ failed: run.failed || decision.stop, next, message, outputs: stageOutputs, options: decision.options ?? result?.options });
 				await (state.agentSession
 					? report("activity", { issue: task.issue, ...act })
 					: report("message", { issue: task.issue, text, thread: state.linearThread })
@@ -719,6 +785,13 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		}
 		// A failed stage is recorded, so the console can show it and retry it.
 		state.failed = run.failed ? { stage: name, error: message } : null;
+		if (decision.stop) {
+			// A merge was found: stop, reverting nothing. A mention restarts the task at this stage.
+			state.stopped = true;
+			state.next = name;
+			saved = saveState(task.issue, saved, state);
+			break;
+		}
 		if (next === "wait") state.waiting = name;
 		else state.next = next;
 		state.done = state.next === "end";

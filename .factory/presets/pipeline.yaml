@@ -33,10 +33,13 @@ stages:
     prompt:
       file: stages/spec.md
     to:
+      # gate: approval — the runner takes the route only after the requester's explicit approval.
       - stage: implement
         when: The requester approved the spec, and its Delivery section has one step.
+        gate: approval
       - stage: breakdown
         when: The requester approved the spec, and its Delivery section has more than one step.
+        gate: approval
       - stage: spec
         when: The requester gave feedback on the spec. Revise it on the same branch and pull request.
   implement:

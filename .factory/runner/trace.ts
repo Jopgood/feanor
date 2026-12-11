@@ -4,10 +4,11 @@ import type { StepRecord } from "./schemas/step.ts";
 import type { TraceInput } from "./types/task.ts";
 
 /**
- * The record for one finished run. `result` is the route taken, `wait` or `failed`;
+ * The record for one finished run. `result` is the gate that decided the step (`gate:approval`,
+ * `gate:merge`), else the route taken, `wait` or `failed`;
  * `questions` is 1 only when the stage waited with a question (a failed run's retry prompt is none).
  */
-export function stepRecord({ issue, linear, stage, runUrl, settings, run, next }: TraceInput): StepRecord {
+export function stepRecord({ issue, linear, stage, runUrl, settings, run, next, gate = null }: TraceInput): StepRecord {
 	return {
 		issue,
 		linear: linear ?? null,
@@ -21,7 +22,7 @@ export function stepRecord({ issue, linear, stage, runUrl, settings, run, next }
 		cost_usd: run.cost,
 		started_at: run.started_at,
 		duration_ms: run.duration_ms,
-		result: run.failed ? "failed" : next,
-		questions: !run.failed && next === "wait" ? 1 : 0,
+		result: gate ? `gate:${gate}` : run.failed ? "failed" : next,
+		questions: !run.failed && gate !== "merge" && next === "wait" ? 1 : 0,
 	};
 }

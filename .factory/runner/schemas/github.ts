@@ -105,3 +105,25 @@ export const ReviewCommentPages = z.array(
 
 /** The Actions OIDC token endpoint (`ACTIONS_ID_TOKEN_REQUEST_URL`). */
 export const OidcTokenResponse = z.looseObject({ value: z.string() });
+
+/** `gh api repos/{owner}/{repo}`. */
+export const Repository = z.looseObject({ default_branch: z.string().min(1) });
+
+/** `gh api repos/{owner}/{repo}/branches/{branch}`. */
+export const Branch = z.looseObject({ commit: z.looseObject({ sha: z.string().min(1) }) });
+
+/** `gh api repos/…/pulls?state=closed&sort=updated`: one page, newest update first. */
+export const ClosedPulls = z.array(z.looseObject({ number: z.number(), merged_at: z.string().nullish() }));
+
+/** `gh api repos/…/pulls/N` for a merged pull request: who merged it, and the commit it made. */
+export const MergedPull = z.looseObject({
+	number: z.number(),
+	html_url: z.string().optional(),
+	merged_at: z.string().nullish(),
+	merge_commit_sha: z.string().nullish(),
+	merged_by: z.looseObject({ login: z.string(), type: z.string().optional() }).nullish(),
+});
+export type MergedPull = z.infer<typeof MergedPull>;
+
+/** `gh api graphql` `{viewer{login}}`: the account `GH_TOKEN` acts as (the App's bot for an installation token). */
+export const Viewer = z.looseObject({ data: z.looseObject({ viewer: z.looseObject({ login: z.string().min(1) }) }) });

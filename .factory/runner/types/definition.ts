@@ -1,5 +1,5 @@
 // The loaded factory definition (run-stage.ts `loadFactory`).
-import type { AutomationMeta, Effort, FactoryFile, Frontmatter, Stage, WorkerMeta } from "../schemas/blueprint.ts";
+import type { AutomationMeta, Effort, Gate, FactoryFile, Frontmatter, Stage, WorkerMeta } from "../schemas/blueprint.ts";
 
 export interface DefinitionFile<M> {
 	meta: M;
@@ -19,6 +19,7 @@ export interface Definition {
 export interface NormalRoute {
 	stage: string;
 	when?: string;
+	gate?: Gate | undefined;
 }
 
 /** The settings one run of a stage uses (settings.ts `resolveSettings`). */
