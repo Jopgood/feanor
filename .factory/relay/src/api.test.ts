@@ -34,6 +34,8 @@ interface FakeGitHub {
 interface FakeOptions {
 	runs?: Record<string, unknown>[];
 	states?: Record<number, TaskState>;
+	/** Extra files under `.factory/`, by path. */
+	files?: Record<string, string>;
 }
 
 beforeEach(() => {
@@ -90,7 +92,7 @@ test("parseAutomation reads enabled, provider and event", () => {
 });
 
 // A fake GitHub: issues with state comments, workflow runs, and a record of writes.
-function fakeGitHub({ runs = [], states = {} }: FakeOptions = {}): FakeGitHub {
+function fakeGitHub({ runs = [], states = {}, files = {} }: FakeOptions = {}): FakeGitHub {
 	const calls: Call[] = [];
 	const issues = Object.entries(states).map(([n, state]) => ({
 		number: Number(n),
@@ -105,6 +107,8 @@ function fakeGitHub({ runs = [], states = {} }: FakeOptions = {}): FakeGitHub {
 		if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) return reply({ permissions: { pull: true, push: true } });
 		if (path === "/graphql") return reply({ data: { repository: { issues: { nodes: issues } } } });
 		if (/^\/repos\/[^/]+\/[^/]+\/actions\/runs\?per_page/.test(path)) return reply({ workflow_runs: runs });
+		const file = Object.entries(files).find(([p]) => path.endsWith(`/contents/.factory/${p}`));
+		if (file) return reply(file[1]);
 		if (path.endsWith("/factory.yaml"))
 			return reply("name: F\nblueprint:\n  worker: foreman\n  stages:\n    triage: { worker: builder, to: spec }\n    spec: { worker: builder, to: end, prompt: hello }\n");
 		if (path.endsWith("/contents/.factory/workers")) return reply([{ type: "dir", name: "builder" }]);
@@ -201,6 +205,20 @@ test("GET /api/blueprint and /api/automations read .factory", async () => {
 	assert.equal(bp.workers[0]?.model, "sonnet");
 	const { automations } = await (await handleApi(req("/api/repos/o/r/automations"), env, gh.fetchImpl, devAuth)).json<{ automations: AutomationView[] }>();
 	assert.equal(automations[0]?.enabled, false);
+});
+
+test("GET /api/blueprint merges the blueprint over its preset when the repository has the preset file", async () => {
+	const files = {
+		"factory.yaml": "name: F\nblueprint:\n  preset: solo\n  stages:\n    solo: { model: haiku, to: extra }\n    extra: { worker: foreman }\n",
+		"presets/solo.yaml": "worker: builder\nstart:\n  to: solo\nstages:\n  solo: { prompt: Do it., to: end }\n",
+	};
+	const bp = await (await handleApi(req("/api/repos/o/r/blueprint"), env, fakeGitHub({ files }).fetchImpl, devAuth)).json<BlueprintView>();
+	assert.equal(bp.start, "solo");
+	assert.equal(bp.defaultWorker, "builder");
+	assert.deepEqual(bp.stages.map((s) => [s.name, s.worker, s.instructions, s.routes.map((r) => r.stage)]), [
+		["solo", "builder", "Do it.", ["extra"]],
+		["extra", "foreman", "", []],
+	]);
 });
 
 test("reply, approve and retry dispatch console events with the actor", async () => {

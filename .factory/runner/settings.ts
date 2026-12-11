@@ -1,10 +1,10 @@
 // The settings of one run of a stage, resolved in one place. Every caller uses
 // `resolveSettings`, so a later layer (org-level settings in the relay) can sit
 // between Feanor's defaults and the repository's file without touching them.
+import { presetName } from "./blueprint.ts";
 import type { Definition, Settings } from "./types/definition.ts";
 
 export const DEFAULT_MODEL = "sonnet";
-export const DEFAULT_PRESET = "pipeline";
 
 /**
  * The model comes from the stage, then the worker's frontmatter, then `agentDefaults.model`,
@@ -18,7 +18,7 @@ export function resolveSettings(def: Pick<Definition, "factory" | "worker">, sta
 	if (!worker) throw new Error(`Stage "${stageName}" has no worker, and the blueprint names none`);
 	const defaults = def.factory.agentDefaults;
 	return {
-		preset: DEFAULT_PRESET,
+		preset: presetName(blueprint),
 		worker,
 		model: stage?.model ?? def.worker(worker).meta.model ?? defaults?.model ?? DEFAULT_MODEL,
 		effort: stage?.effort ?? defaults?.effort ?? null,

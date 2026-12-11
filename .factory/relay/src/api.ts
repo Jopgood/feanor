@@ -4,7 +4,8 @@
 // Every request needs a console session (console-auth.ts). Repositories live under
 // `/api/repos/:owner/:repo/...`; each request first asks `visibleRepos`, and a repository the
 // user can't see is a 404, for reads and actions alike. `/api/tasks?scope=all` fans out.
-import { AutomationMeta, FactoryFile, WorkerMeta } from "../../runner/schemas/blueprint.ts";
+import { isPresetName, mergeBlueprint, presetName, presetPath } from "../../runner/blueprint.ts";
+import { AutomationMeta, Blueprint, FactoryFile, WorkerMeta } from "../../runner/schemas/blueprint.ts";
 import { parse } from "../../runner/schemas/parse.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { readState, runEntries } from "../../runner/state.ts";
@@ -234,7 +235,13 @@ export const cancelRunsWith = (token: string, repo: string, issue: number | null
 async function loadBlueprint(gh: GitHubClient, repo: string): Promise<BlueprintView> {
 	const file = (p: string) => gh.text(`/repos/${repo}/contents/.factory/${p}`);
 	const factory = parse(FactoryFile, parseYaml(await file("factory.yaml")) ?? {}, `${repo} factory.yaml`);
-	const bp = factory.blueprint ?? {};
+	// The runner merges the blueprint over its preset. The view can read only the repository's
+	// own `.factory/`, so it merges when the preset file is there and shows the blueprint as written otherwise.
+	const name = presetName(factory.blueprint);
+	const presetText = isPresetName(name) ? await file(presetPath(name)).catch(() => null) : null;
+	const bp = presetText === null
+		? (factory.blueprint ?? {})
+		: mergeBlueprint(parse(Blueprint, parseYaml(presetText) ?? {}, `${repo} ${presetPath(name)}`), factory.blueprint);
 	const stages = await Promise.all(
 		Object.entries(bp.stages ?? {}).map(async ([name, s]) => ({
 			name,

@@ -2,7 +2,7 @@
 # A repository's own factory.yml calls this at a version tag
 # (<owner>/feanor/.github/workflows/factory.yml@v1). Triggers, run-name and
 # permissions live in the caller: a called workflow can't set them.
-# Each event runs run-stage.ts, which walks the blueprint in factory.yaml with
+# Each event runs run-stage.ts, which walks the blueprint (factory.yaml over its preset) with
 # headless Claude Code workers. The calling repository is the workspace root;
 # Feanor's own files are checked out at the called version into .feanor/.
 name: factory

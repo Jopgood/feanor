@@ -23,8 +23,12 @@ export const Stage = z.looseObject({
 });
 export type Stage = z.infer<typeof Stage>;
 
-/** A blueprint as one `factory.yaml` gives it: the repository's may leave parts to the default. */
+/**
+ * A blueprint as one `factory.yaml` or preset file gives it. A repository's names a `preset`
+ * (`presets/<name>.yaml`, default `pipeline`) and may leave the rest to it.
+ */
 export const Blueprint = z.looseObject({
+	preset: z.string().optional(),
 	worker: z.string().optional(),
 	start: z.looseObject({ to: z.string() }).optional(),
 	stages: z.record(z.string(), Stage).optional(),
@@ -33,6 +37,7 @@ export type Blueprint = z.infer<typeof Blueprint>;
 
 /** The merged blueprint a run walks. */
 export const RunnableBlueprint = z.looseObject({
+	preset: z.string().optional(),
 	worker: z.string().optional(),
 	start: z.looseObject({ to: z.string() }),
 	stages: z.record(z.string(), Stage),

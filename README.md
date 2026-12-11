@@ -18,7 +18,7 @@ This repository runs Feanor on itself: its own issues are built by its own facto
    - the `factory` label on a GitHub issue, or an `@feanor` comment there (`@factory` works as an alias)
    - an error monitor alert
 2. A Linear issue gets a GitHub tracking issue. The conversation stays in Linear; the tracking issue holds only the task state.
-3. The runner walks the blueprint in `.factory/factory.yaml`: triage → spec → implement → handoff. Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
+3. The runner walks the blueprint: by default the `pipeline` preset, triage → spec → implement → handoff (see [Blueprint presets](#blueprint-presets)). Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
 4. A spec too big for one pull request lists delivery steps. Once you approve it, the breakdown stage files each step as a Linear sub-issue of the task's issue, each blocked by the one before. Assign a step to Feanor to start it: it runs as its own task, and its pull request closes only that step.
 5. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage. So does a review (Comment or Request changes) you submit on the task's pull request: the factory reads it, pushes fixes to the same branch and says in its handoff how it handled each comment. An empty approval does nothing.
 6. The factory opens draft pull requests only. Merging stays with you.
@@ -134,12 +134,26 @@ pnpm run deploy   # or only the Worker: npx wrangler deploy
 Feanor's machinery lives in this repository, under version tags. A repository that uses it holds only a short caller, its own `.factory/factory.yaml` and any overrides.
 
 - **Caller.** `.github/workflows/factory.yml` in your repository is [`.factory/templates/factory-caller.yml`](.factory/templates/factory-caller.yml): the triggers, `run-name` and `permissions` (a called workflow can't set them), and one job, `uses: Jopgood/feanor/.github/workflows/factory.yml@v1` with `secrets: inherit`. `repository_dispatch` has no `types:` list, so a new dispatch type needs no edit in your repository.
-- **Two roots.** The reusable workflow checks out your repository at the workspace root, and Feanor at the called version into `.feanor/` (excluded through `.git/info/exclude`, so workers never commit it). The runner runs from `.feanor/.factory/runner/`. Stages, workers, skills, automations and any `file:` path resolve from your `.factory/` first, then Feanor's `.factory/` at the same version. A file in your repository replaces the default of the same path entirely. Your `factory.yaml` is merged over Feanor's per top-level key; a key you set wins whole, and a missing `blueprint` comes from Feanor.
+- **Two roots.** The reusable workflow checks out your repository at the workspace root, and Feanor at the called version into `.feanor/` (excluded through `.git/info/exclude`, so workers never commit it). The runner runs from `.feanor/.factory/runner/`. Stages, workers, skills, automations and any `file:` path resolve from your `.factory/` first, then Feanor's `.factory/` at the same version. A file in your repository replaces the default of the same path entirely. Your `factory.yaml` is merged over Feanor's per top-level key; a key you set wins whole. The blueprint is the exception: it merges over a preset, by stage name (see [Blueprint presets](#blueprint-presets)).
 - **Feanor on itself.** [`factory-self.yml`](.github/workflows/factory-self.yml) calls `./.github/workflows/factory.yml`, so a change is tested before it is tagged. Both roots are the same directory and the second checkout is skipped.
 - **Concurrency.** Set per job in the reusable workflow: one task per issue, queued rather than cancelled, and `console-stop` in its own group.
 - **Versions.** `v1` is a floating tag that callers pin to. Moving it upgrades every repository on it at once. A breaking change gets `v2`, with release notes saying what to change in callers.
 - **Upgrading.** Nothing to do for a move within `v1`. For a new major, change `@v1` in your caller.
-- **Overrides.** Add a file under your `.factory/` at the same path as a default (for example `.factory/stages/implement.md`) to replace it, or set a top-level key such as `blueprint` in your `factory.yaml`.
+- **Overrides.** Add a file under your `.factory/` at the same path as a default (for example `.factory/stages/implement.md`) to replace it, or set a top-level key such as `agentDefaults` in your `factory.yaml`. Change the blueprint through `blueprint:`, which merges over its preset.
+
+### Blueprint presets
+
+A preset is a whole blueprint in `.factory/presets/<name>.yaml`, found through the two roots like any other file, so you can add your own preset or replace one of Feanor's. Pick one in `factory.yaml`:
+
+```yaml
+blueprint:
+  preset: bare   # leave it out for pipeline
+```
+
+- **`pipeline`** (the default): triage, then spec or implement, breakdown for a spec with several steps, and handoff ([`presets/pipeline.yaml`](.factory/presets/pipeline.yaml)).
+- **`bare`**: one stage, `bare`, on `opus`. Its worker has an empty system prompt, and its short prompt says to do the issue, follow the repository's `AGENTS.md`, open a draft pull request and ask only for product decisions. The runner's rules and result format are still added. It can wait on you, and its message is the final report. It has no handoff and creates no sub-issues ([`presets/bare.yaml`](.factory/presets/bare.yaml)).
+
+The rest of your `blueprint:` merges over the preset. A top-level key (`worker`, `start`) replaces the preset's. `stages` merge by name: a stage in both gets its fields merged, yours winning, and `to` is replaced whole. A stage only in yours is added. For example, `stages: { bare: { model: sonnet } }` runs `bare` on Sonnet, and a full blueprint written out before presets keeps working, merged over `pipeline`. A preset with no file fails the run with an error that names it.
 
 ### Moving a repository that carries a copy
 

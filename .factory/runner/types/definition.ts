@@ -23,7 +23,7 @@ export interface NormalRoute {
 
 /** The settings one run of a stage uses (settings.ts `resolveSettings`). */
 export interface Settings {
-	/** The blueprint preset. Only `pipeline` exists until presets ship. */
+	/** The blueprint preset the run's blueprint was merged over. */
 	preset: string;
 	worker: string;
 	model: string;

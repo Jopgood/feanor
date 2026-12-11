@@ -273,25 +273,31 @@ test("resolve: both roots the same directory", () => {
 
 const yaml = (name: string, blueprint?: string) =>
 	`name: ${name}\n${blueprint ? `blueprint:\n  start:\n    to: ${blueprint}\n` : ""}`;
+/** A minimal pipeline preset for the defaults root. */
+const PIPELINE = "start:\n  to: triage\nstages:\n  triage:\n    worker: builder\n";
 
-test("blueprint merge: repo name kept, default blueprint when repo has none", () => {
-	const defaults = tree({ "factory.yaml": yaml("feanor", "triage") });
+test("blueprint merge: repo name kept, the pipeline preset when repo has no blueprint", () => {
+	const defaults = tree({ "factory.yaml": yaml("feanor"), "presets/pipeline.yaml": PIPELINE });
 	const repo = tree({ "factory.yaml": yaml("mine") });
 	const { factory } = loadFactory(repo, defaults);
 	assert.equal(factory.name, "mine");
 	assert.equal(factory.blueprint?.start?.to, "triage");
+	assert.equal(factory.blueprint?.preset, "pipeline");
 });
 
-test("blueprint merge: a repo blueprint replaces the default", () => {
-	const defaults = tree({ "factory.yaml": yaml("feanor", "triage") });
+test("blueprint merge: a repo's top-level blueprint key replaces the preset's", () => {
+	const defaults = tree({ "factory.yaml": yaml("feanor"), "presets/pipeline.yaml": PIPELINE });
 	const repo = tree({ "factory.yaml": yaml("mine", "custom") });
-	assert.equal(loadFactory(repo, defaults).factory.blueprint?.start?.to, "custom");
+	const bp = loadFactory(repo, defaults).factory.blueprint;
+	assert.equal(bp?.start?.to, "custom");
+	assert.deepEqual(Object.keys(bp?.stages ?? {}), ["triage"]);
 	assert.deepEqual(mergeFactory({ a: 1, b: { x: 1 } }, { b: { y: 2 } }), { a: 1, b: { y: 2 } });
 });
 
 test("loadFactory reads workers and prompt.file through both roots", () => {
 	const defaults = tree({
-		"factory.yaml": "name: f\nblueprint:\n  stages:\n    s:\n      prompt:\n        file: stages/s.md\n",
+		"factory.yaml": "name: f\n",
+		"presets/pipeline.yaml": "stages:\n  s:\n    prompt:\n      file: stages/s.md\n",
 		"stages/s.md": "default stage",
 		"workers/w/worker.md": "---\nmodel: x\n---\ndefault worker",
 	});
