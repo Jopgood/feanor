@@ -1,7 +1,7 @@
 // Feanor runner.
 //
-// Reads the factory definition in .factory/ (factory.yaml blueprint,
-// workers, stages, automations), turns one GitHub Actions event into a task,
+// Reads the factory definition in .factory/ (factory.yaml, the blueprint
+// preset it names, workers, stages, automations), turns one GitHub Actions event into a task,
 // and walks the blueprint. Each stage runs as a headless Claude Code session.
 // Task state lives in one hidden comment on the tracking issue, so a human
 // reply to a gated stage (spec, unclear triage) resumes the task later.
@@ -27,9 +27,11 @@ import { readState, writeState } from "./state.ts";
 import { ensureAppToken } from "./app-token.ts";
 import { relayUrl, report } from "./report.ts";
 import { resolveSettings } from "./settings.ts";
+import { isPresetName, mergeBlueprint, presetName, presetPath } from "./blueprint.ts";
 import { stepRecord } from "./trace.ts";
 import {
 	AutomationMeta,
+	Blueprint,
 	ErrorMonitorTrigger,
 	FactoryFile,
 	Frontmatter,
@@ -200,6 +202,22 @@ export function mergeFactory<T extends object>(defaults: T, mine: T): T {
 	return { ...defaults, ...mine };
 }
 
+/**
+ * The blueprint a run walks: the preset `blueprint.preset` names (default `pipeline`), found
+ * through both roots, with the repository's other `blueprint:` keys merged over it.
+ * An unknown preset throws an error that names it.
+ */
+export function loadBlueprint(mine: Blueprint | undefined, resolve: (path: string) => string): Blueprint {
+	const name = presetName(mine);
+	const path = isPresetName(name) ? resolve(presetPath(name)) : "";
+	if (!path || !existsSync(path))
+		throw new Error(
+			`Unknown blueprint preset "${name}": there is no ${presetPath(name)} in the repository's .factory/ or Feanor's. Set blueprint.preset in factory.yaml to pipeline, bare or a preset of your own.`,
+		);
+	const preset = parse(Blueprint, parseYaml(readFileSync(path, "utf8")) ?? {}, path);
+	return mergeBlueprint(preset, mine);
+}
+
 export function loadFactory(repo: string = repoDir, defaults: string = defaultsDir): Definition {
 	const resolve = makeResolver(repo, defaults);
 	if (!existsSync(join(repo, "factory.yaml")))
@@ -210,7 +228,8 @@ export function loadFactory(repo: string = repoDir, defaults: string = defaultsD
 		const path = join(dir, "factory.yaml");
 		return parse(FactoryFile, parseYaml(readFileSync(path, "utf8")) ?? {}, path);
 	};
-	const factory = mergeFactory(yamlFile(defaults), yamlFile(repo));
+	const merged = mergeFactory(yamlFile(defaults), yamlFile(repo));
+	const factory = { ...merged, blueprint: loadBlueprint(merged.blueprint, resolve) };
 	const read = (p: string) => {
 		const path = resolve(p);
 		return parseFrontmatter(readFileSync(path, "utf8"), `${path} frontmatter`);
@@ -483,8 +502,8 @@ export function claudeArgs(prompt: string, system: string, settings: Pick<Settin
 		"--model",
 		settings.model,
 		...(settings.effort ? ["--effort", settings.effort] : []),
-		"--append-system-prompt",
-		system,
+		// A worker with an empty system prompt (`bare`) keeps Claude Code's own.
+		...(system.trim() ? ["--append-system-prompt", system] : []),
 		"--permission-mode",
 		"bypassPermissions",
 		"--output-format",

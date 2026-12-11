@@ -156,12 +156,14 @@ describe("schemas/blueprint.ts", () => {
 	const yaml = (path: string): unknown => parseYaml(text(path));
 	const front = (path: string): unknown => parseYaml(text(path).split("---\n")[1] ?? "");
 
-	test("Feanor's own factory.yaml, workers and automations pass", () => {
+	test("Feanor's own factory.yaml, presets, workers and automations pass", () => {
 		const f = parse(FactoryFile, yaml("../factory.yaml"), "factory.yaml");
 		assert.equal(f.alias, "feanor");
-		const b = parse(RunnableBlueprint, f.blueprint, "blueprint");
+		assert.equal(f.blueprint, undefined);
+		const b = parse(RunnableBlueprint, yaml("../presets/pipeline.yaml"), "presets/pipeline.yaml");
 		assert.equal(b.start.to, "triage");
 		assert.equal(b.stages.breakdown?.creates, "linear-sub-issues");
+		assert.equal(parse(RunnableBlueprint, yaml("../presets/bare.yaml"), "presets/bare.yaml").stages.bare?.model, "opus");
 		assert.equal(parse(WorkerMeta, front("../workers/builder/worker.md"), "worker").model, "opus");
 		assert.equal(parse(WorkerMeta, front("../workers/foreman/worker.md"), "worker").agentType, "FOREMAN");
 		const meta = parse(AutomationMeta, front("../automations/github-issues/automation.md"), "automation");

@@ -1,0 +1,17 @@
+# The bare preset: one stage, `bare`, that does the issue end to end with an empty worker
+# system prompt and opens a draft pull request. No triage, spec, sub-issues or handoff.
+# Pick it with `blueprint: { preset: bare }`; `stages: { bare: { model: sonnet } }` changes its model.
+worker: bare
+start:
+  to: bare
+stages:
+  bare:
+    worker: bare
+    model: opus
+    inputs: |-
+      request: the requester's ask in its exact words, with links and attachments.
+    outputs: |-
+      pr: the draft pull request that was opened or updated, or empty when none was needed.
+    prompt:
+      file: stages/bare.md
+    to: end
