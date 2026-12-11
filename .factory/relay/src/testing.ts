@@ -13,7 +13,7 @@ export type FakeD1 = D1Database & { raw: DatabaseSync };
 export type TestEnv = Env & { DB: FakeD1 };
 
 /** D1's statement methods the relay uses, over node:sqlite, with the migrations applied. */
-export function d1(migrations: string[] = ["0001_init.sql", "0002_agent.sql", "0003_steps.sql"]): FakeD1 {
+export function d1(migrations: string[] = ["0001_init.sql", "0002_agent.sql", "0003_steps.sql", "0004_events_done.sql"]): FakeD1 {
 	const db = new DatabaseSync(":memory:");
 	for (const f of migrations) db.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"));
 	const stmt = (sql: string, args: SQLInputValue[] = []) => ({
@@ -72,3 +72,16 @@ export function reply(data: unknown, ok = true, status = 200): Response {
 export const fakeAuth =
 	(token = "ghs"): AuthFn =>
 	async (_env, repo) => ({ repo, token });
+
+/** An ExecutionContext that keeps what `waitUntil` was given; `settled()` awaits it all. */
+export type FakeCtx = ExecutionContext & { settled(): Promise<unknown[]> };
+
+export function fakeCtx(): FakeCtx {
+	const pending: Promise<unknown>[] = [];
+	// The relay only calls waitUntil; the runtime's other members are never read.
+	return {
+		waitUntil: (p: Promise<unknown>) => void pending.push(p),
+		passThroughOnException: () => {},
+		settled: () => Promise.all(pending),
+	} as unknown as FakeCtx;
+}
