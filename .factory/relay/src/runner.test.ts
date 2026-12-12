@@ -115,7 +115,7 @@ test("/runner accepts only Feanor's factory workflow, for the events it runs on"
 test("every /runner route refuses another workflow's token with 403", async (t) => {
 	const { env, linear } = await setup(t);
 	const other = token({ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" });
-	for (const route of ["message", "activity", "state", "sub-issues", "token", "trace"])
+	for (const route of ["message", "activity", "state", "sub-issues", "token", "trace", "budget"])
 		assert.equal((await post(env, route, { issue: 7, text: "x", type: "thought", body: "x", stage: "s" }, other)).status, 403, route);
 	for (const route of ["attachment?url=https://uploads.linear.app/a/b", "issue?id=lin-issue", "steps?issue=7"]) {
 		const r = await relay.fetch(new Request(`${ORIGIN}/runner/${route}`, { headers: { authorization: `Bearer ${other}` } }), env);
@@ -517,8 +517,10 @@ test("/runner/trace stores a step for the calling repository, and /runner/steps 
 	assert.equal(r.status, 200);
 	const { steps } = await r.json<{ steps: Record<string, unknown>[] }>();
 	assert.deepEqual(steps, [record(), record({ stage: "handoff", started_at: "2026-12-10T10:02:00.000Z" })]);
+	// No budget raise yet.
+	assert.equal((await (await getSteps(env, "?issue=7", token())).json<{ budget_usd: unknown }>()).budget_usd, null);
 	// Another repository sees none of them.
-	assert.deepEqual(await (await getSteps(env, "?issue=7", token({ repository: "o/other" }))).json(), { steps: [] });
+	assert.deepEqual(await (await getSteps(env, "?issue=7", token({ repository: "o/other" }))).json(), { steps: [], budget_usd: null });
 	// Nothing went to Linear.
 	assert.equal(linear.length, 0);
 });
@@ -558,4 +560,47 @@ test("/runner/trace and /runner/steps reject bad bodies and queries with 400", a
 	assert.equal(raw.status, 400);
 	for (const q of ["", "?issue=", "?issue=abc", "?issue=0", "?issue=-1", "?issue=1.5"]) assert.equal((await getSteps(env, q, token())).status, 400, q);
 	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM steps").get()?.n, 0);
+});
+
+const budgetOf = async (env: TestEnv, issue: number, tok: string) =>
+	(await (await getSteps(env, `?issue=${issue}`, tok)).json<{ budget_usd: number | null }>()).budget_usd;
+
+test("/runner/budget stores a raise for the calling repository's task, a newer one replacing it, and /runner/steps returns it", async (t) => {
+	const { env, linear } = await setup(t);
+	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r'), (2, 'o/other')");
+	assert.equal((await post(env, "budget", { issue: 7, budget_usd: 12.5 }, token())).status, 200);
+	assert.equal(await budgetOf(env, 7, token()), 12.5);
+	// A newer raise replaces it; the repository comes from the token, in any case, never from the body.
+	assert.equal((await post(env, "budget", { issue: 7, budget_usd: 20, repo: "o/other" }, token({ repository: "O/R" }))).status, 200);
+	assert.equal(await budgetOf(env, 7, token()), 20);
+	assert.deepEqual(
+		env.DB.raw.prepare("SELECT repo, issue, budget_usd FROM budgets").all().map((r) => ({ ...r })),
+		[{ repo: "o/r", issue: 7, budget_usd: 20 }],
+	);
+	// Another issue, and another repository's same issue, have none.
+	assert.equal(await budgetOf(env, 8, token()), null);
+	assert.equal(await budgetOf(env, 7, token({ repository: "o/other" })), null);
+	assert.equal(linear.length, 0);
+});
+
+test("/runner/budget refuses without a valid token, and for a repository without the App", async (t) => {
+	const { env } = await setup(t);
+	assert.equal((await post(env, "budget", { issue: 7, budget_usd: 10 })).status, 401);
+	assert.equal((await post(env, "budget", { issue: 7, budget_usd: 10 }, "junk")).status, 401);
+	// o/r has no installation in this test.
+	assert.equal((await post(env, "budget", { issue: 7, budget_usd: 10 }, token())).status, 403);
+	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM budgets").get()?.n, 0);
+});
+
+test("/runner/budget rejects bad bodies with 400", async (t) => {
+	const { env } = await setup(t);
+	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r')");
+	for (const body of [{}, { issue: 7 }, { budget_usd: 10 }, { issue: "7", budget_usd: 10 }, { issue: 0, budget_usd: 10 }, { issue: 7, budget_usd: 0 }, { issue: 7, budget_usd: -1 }, { issue: 7, budget_usd: "10" }, { issue: 7, budget_usd: 1e9 }]) {
+		const r = await post(env, "budget", body, token());
+		assert.equal(r.status, 400, JSON.stringify(body));
+		assert.match(await r.text(), /runner budget/);
+	}
+	const raw = await relay.fetch(new Request(`${ORIGIN}/runner/budget`, { method: "POST", headers: { authorization: `Bearer ${token()}` }, body: "{oops" }), env);
+	assert.equal(raw.status, 400);
+	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM budgets").get()?.n, 0);
 });

@@ -1,5 +1,6 @@
 // Request bodies of the runner's routes (`POST /runner/*`), parsed after the OIDC check.
 import * as z from "zod";
+import { BudgetUsd } from "../../../runner/schemas/blueprint.ts";
 
 export const ACTIVITY_TYPES = ["thought", "elicitation", "response", "error"] as const;
 
@@ -40,3 +41,13 @@ export const SubIssuesBody = z.looseObject({
 });
 export type SubIssuesBody = z.infer<typeof SubIssuesBody>;
 export type Step = SubIssuesBody["steps"][number];
+
+/** The most a task's budget can be raised to, in US dollars. */
+export const MAX_BUDGET_USD = 100_000;
+
+/** `/runner/budget`: the requester raised the task's budget. */
+export const RunnerBudget = z.looseObject({
+	issue: z.number().int().positive(),
+	budget_usd: BudgetUsd.max(MAX_BUDGET_USD),
+});
+export type RunnerBudget = z.infer<typeof RunnerBudget>;

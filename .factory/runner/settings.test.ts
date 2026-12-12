@@ -35,10 +35,30 @@ test("resolveSettings: effort from the stage, then agentDefaults, else unset", (
 	assert.equal(resolveSettings(def({ blueprint }), "b").effort, null);
 });
 
-test("resolveSettings: the pipeline preset and no budget until those ship, and a stage with no worker fails", () => {
+test("resolveSettings: the pipeline preset and no budget by default, and a stage with no worker fails", () => {
 	const s = resolveSettings(def({ blueprint: { stages: { a: { worker: "w" } } } }), "a");
 	assert.deepEqual(s, { preset: "pipeline", worker: "w", model: "sonnet", effort: null, budget_usd: null });
 	assert.throws(() => resolveSettings(def({ blueprint: { stages: { a: {} } } }), "a"), /Stage "a" has no worker/);
+});
+
+test("resolveSettings: the budget comes from blueprint.budget_usd", () => {
+	assert.equal(resolveSettings(def({ blueprint: { budget_usd: 25, stages: { a: { worker: "w" } } } }), "a").budget_usd, 25);
+});
+
+test("budget_usd and rules parse in factory.yaml, and bad ones fail", async () => {
+	const { FactoryFile } = await import("./schemas/blueprint.ts");
+	const ok = FactoryFile.parse({ blueprint: { budget_usd: 12.5, rules: [{ name: "migrations", changed: [".factory/relay/migrations/**"] }] } });
+	assert.deepEqual(ok.blueprint?.rules, [{ name: "migrations", changed: [".factory/relay/migrations/**"], require: [] }]);
+	for (const blueprint of [
+		{ budget_usd: 0 },
+		{ budget_usd: -5 },
+		{ budget_usd: "10" },
+		{ rules: [{ name: "x", changed: [] }] },
+		{ rules: [{ name: "has space", changed: ["a"] }] },
+		{ rules: [{ changed: ["a"] }] },
+		{ rules: [{ name: "x", changed: ["a"], require: [""] }] },
+	])
+		assert.equal(FactoryFile.safeParse({ blueprint }).success, false, JSON.stringify(blueprint));
 });
 
 test("an unknown effort in factory.yaml fails to parse", async () => {
@@ -51,6 +71,12 @@ test("claudeArgs passes --effort only when it is set", () => {
 	const args = claudeArgs("do it", "system", { model: "opus", effort: "high" });
 	assert.deepEqual(args.slice(2, 6), ["--model", "opus", "--effort", "high"]);
 	assert.ok(!claudeArgs("do it", "system", { model: "opus", effort: null }).includes("--effort"));
+});
+
+test("claudeArgs passes --max-budget-usd, in dollars and cents, only with a budget", () => {
+	const args = claudeArgs("do it", "system", { model: "opus", effort: null }, 3.5);
+	assert.equal(args[args.indexOf("--max-budget-usd") + 1], "3.50");
+	assert.ok(!claudeArgs("do it", "system", { model: "opus", effort: null }).includes("--max-budget-usd"));
 });
 
 test("runClaude runs FACTORY_CLAUDE_BIN with the resolved settings, and times the run", (t) => {
@@ -67,9 +93,9 @@ test("runClaude runs FACTORY_CLAUDE_BIN with the resolved settings, and times th
 		else process.env.FACTORY_CLAUDE_BIN = saved;
 	});
 	const before = Date.now();
-	const run = runClaude("the prompt", def({}), "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: "xhigh", budget_usd: null });
+	const run = runClaude("the prompt", def({}), "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: "xhigh", budget_usd: 10 }, undefined, 7.25);
 	const args = readFileSync(argsFile, "utf8").split("\n");
-	assert.deepEqual(args.slice(0, 6), ["-p", "the prompt", "--model", "opus", "--effort", "xhigh"]);
+	assert.deepEqual(args.slice(0, 8), ["-p", "the prompt", "--model", "opus", "--effort", "xhigh", "--max-budget-usd", "7.25"]);
 	assert.equal(args[args.indexOf("--append-system-prompt") + 1], "builder system prompt");
 	assert.equal(run.text, "done");
 	assert.equal(run.cost, 0.42);

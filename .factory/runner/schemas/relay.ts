@@ -1,5 +1,7 @@
 // Responses from Feanor's control plane (the relay Worker) at `/runner/*`.
 import * as z from "zod";
+import { BudgetUsd } from "./blueprint.ts";
+import { StepRecord } from "./step.ts";
 
 /** `POST /runner/token`: a GitHub App installation token. */
 export const AppTokenResponse = z.looseObject({ token: z.string().min(1) });
@@ -25,3 +27,7 @@ export const LinearIssue = z.looseObject({
 	comments: z.array(z.looseObject({ author: z.string(), createdAt: z.string(), body: z.string() })),
 });
 export type LinearIssue = z.infer<typeof LinearIssue>;
+
+/** `GET /runner/steps`: the task's step records, and the requester's budget raise for the issue, if any. */
+export const StepsResponse = z.looseObject({ steps: z.array(StepRecord), budget_usd: BudgetUsd.nullish() });
+export type StepsResponse = z.infer<typeof StepsResponse>;

@@ -41,3 +41,6 @@ export const CountRow = z.looseObject({ n: z.number() });
 
 /** A `steps` row, without `id` and `repo`: the step record the runner posted. */
 export const StepRow = StepRecord;
+
+/** `SELECT budget_usd FROM budgets`. */
+export const BudgetRow = z.looseObject({ budget_usd: z.number() });

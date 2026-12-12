@@ -1,6 +1,7 @@
 // What one GitHub Actions event asks the runner to do, and the state it works on.
 import type { ResultOption } from "../schemas/claude.ts";
 import type { Settings } from "./definition.ts";
+import type { GateName } from "./gates.ts";
 import type { LinearIssue } from "../schemas/relay.ts";
 import type { TaskState } from "../schemas/state.ts";
 
@@ -52,7 +53,7 @@ export interface TraceInput {
 	/** The route the stage took, or `wait`. */
 	next: string;
 	/** The gate that decided the step, if any. */
-	gate?: "approval" | "merge" | null;
+	gate?: GateName | null;
 }
 
 export interface Upload {
@@ -107,3 +108,13 @@ export interface ReviewInputArgs {
 
 /** The task's Linear issue read at the start of a run: the issue and whether its description changed, or why it couldn't be read. */
 export type CurrentIssue = { issue: LinearIssue; changed: boolean } | { error: string };
+
+/** How `main` posts a stage's message: where the stage went, and what goes with it. */
+export interface PostOptions {
+	next: string;
+	failed?: boolean;
+	/** True when the task stops. */
+	stop: boolean;
+	outputs?: Record<string, unknown>;
+	options?: ResultOption[] | { label: string; reply: string }[] | null | undefined;
+}
