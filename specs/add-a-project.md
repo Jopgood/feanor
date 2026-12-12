@@ -10,7 +10,7 @@ Today a repository joins Feanor in four steps across GitHub, the Worker's `/setu
 4. **Permissions check.** For the chosen repository's installation, the console compares `permissions` and `events` from `GET /app/installations/{id}` (App JWT) with what Feanor needs:
    - Required permissions: Contents write, Pull requests write, Issues write, Workflows write, Actions write, Metadata read.
    - Optional permission: Secrets write. Without it, step 4 falls back to the command.
-   - Required events: Installation repositories and Pull request review. The Installation event is delivered to every App anyway.
+   - Required events: Pull request review. GitHub delivers Installation and Installation repositories to every App without a subscription, and doesn't list them in the installation's `events`.
    - When anything required is missing, the page lists it and links to the installation's settings page (`https://github.com/settings/installations/{id}`, or the organisation's) to accept it. The later steps still show, with a warning.
 5. **Step 2: link Linear.** The step lists the teams and projects of the console session's Linear workspace, as `/setup` does today. Saving writes the link (one repository per team or project).
    - When the console session has no Linear org, the step shows **Connect Linear**. That runs a Linear user OAuth (`actor=user`, read scope), reads `organization.id`, requires that org to be in `workspaces` (otherwise it offers **Add to Linear**, `/install/linear`), and stores the org in the console session.

@@ -15,7 +15,7 @@
 // The secret's body is never logged and nothing about it is stored.
 import { parse } from "../../runner/schemas/parse.ts";
 import { parseBody } from "./body.ts";
-import { forgetVisible } from "./console-auth.ts";
+import { forgetVisible, signInAgain } from "./console-auth.ts";
 import { decrypt } from "./crypto.ts";
 import { all, first } from "./db.ts";
 import { errorText, StatusError } from "./errors.ts";
@@ -48,9 +48,13 @@ const json = (data: unknown, status = 200) =>
 	});
 const notFound = () => new StatusError(404, "Not found.");
 
-/** A GET to the GitHub API with `token`, checked with `schema`; a failure is a StatusError with GitHub's message. */
-async function ghGet<S extends Parameters<typeof parse>[0]>(deps: ProjectDeps, token: string, path: string, schema: S) {
+/**
+ * A GET to the GitHub API with `token`, checked with `schema`; a failure is a StatusError with GitHub's
+ * message. With the user's own token (`user`), a 401 means the sign-in expired: answer 401 to sign in again.
+ */
+async function ghGet<S extends Parameters<typeof parse>[0]>(deps: ProjectDeps, token: string, path: string, schema: S, user = false) {
 	const r = await deps.fetch(`https://api.github.com${path}`, { headers: { ...GH, Authorization: `Bearer ${token}` } });
+	if (user && r.status === 401) throw signInAgain();
 	if (!r.ok) throw await ghError(r);
 	return parse(schema, await r.json(), `GitHub ${path.split("?")[0]}`);
 }
@@ -106,11 +110,12 @@ async function checkManage(env: Env, user: Pick<ConsoleSession, "tok">, repo: st
 	if (!row) return null;
 	const token = await userToken(env, user);
 	try {
-		const mine = await ghGet(deps, token, "/user/installations?per_page=100", UserInstallationList);
+		const mine = await ghGet(deps, token, "/user/installations?per_page=100", UserInstallationList, true);
 		if (!mine.installations.some((i) => i.id === row.id)) return null;
-		const r = await ghGet(deps, token, `/repos/${repo}`, RepoPermissions);
+		const r = await ghGet(deps, token, `/repos/${repo}`, RepoPermissions, true);
 		return r.permissions?.admin ? row.id : null;
 	} catch (e) {
+		if (e instanceof StatusError && e.status === 401) throw e;
 		console.log(`canManage ${repo}: ${errorText(e)}`);
 		return null;
 	}
@@ -120,7 +125,7 @@ async function checkManage(env: Env, user: Pick<ConsoleSession, "tok">, repo: st
 
 async function listProjects(env: Env, session: ConsoleSession, deps: ProjectDeps) {
 	const token = await userToken(env, session);
-	const mine = await ghGet(deps, token, "/user/installations?per_page=100", UserInstallationList);
+	const mine = await ghGet(deps, token, "/user/installations?per_page=100", UserInstallationList, true);
 	const linked = new Set(
 		(await all(RepoRow, env.DB.prepare("SELECT DISTINCT lower(repo) AS repo FROM links"), "linked repositories")).map((r) => r.repo),
 	);
@@ -132,7 +137,7 @@ async function listProjects(env: Env, session: ConsoleSession, deps: ProjectDeps
 	const repos: ProjectRepo[] = (
 		await Promise.all(
 			mine.installations.map(async (i) => {
-				const list = await ghGet(deps, token, `/user/installations/${i.id}/repositories?per_page=100`, UserInstallationRepos);
+				const list = await ghGet(deps, token, `/user/installations/${i.id}/repositories?per_page=100`, UserInstallationRepos, true);
 				return list.repositories.map((r) => ({
 					repo: r.full_name,
 					installationId: i.id,

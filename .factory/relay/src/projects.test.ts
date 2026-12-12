@@ -57,6 +57,8 @@ interface Fake {
 	admin?: boolean;
 	permissions?: Record<string, string>;
 	events?: string[];
+	/** GitHub rejects the user's own token, as it does once the 8-hour token expires. */
+	expired?: boolean;
 	secrets?: string[];
 	secretPut?: Response;
 }
@@ -75,13 +77,14 @@ function fake(t: TestContext, f: Fake = {}): Seen[] {
 		seen.push({ method, url: u, auth: header(init, "Authorization"), body: typeof init.body === "string" ? init.body : undefined });
 		if (u === "https://api.linear.app/graphql") return Response.json(TEAMS);
 		const path = u.replace("https://api.github.com", "");
+		if (f.expired && header(init, "Authorization") === "Bearer user-token") return Response.json({ message: "Bad credentials" }, { status: 401 });
 		if (path.startsWith("/user/installations?"))
 			return Response.json({ installations: (f.installations ?? [9]).map((id) => ({ id, account: { login: "o", type: "Organization" } })) });
 		if (path.startsWith("/user/installations/9/repositories"))
 			return Response.json({ repositories: [{ full_name: "o/r", permissions: { admin: f.admin ?? true } }, { full_name: "o/other", permissions: { admin: false } }] });
 		if (path === "/repos/o/r" && header(init, "Authorization") === "Bearer user-token") return Response.json({ permissions: { admin: f.admin ?? true, push: true } });
 		if (path === "/app/installations/9")
-			return Response.json({ id: 9, account: { login: "o", type: "Organization" }, permissions: f.permissions ?? FULL, events: f.events ?? ["installation_repositories", "pull_request_review"] });
+			return Response.json({ id: 9, account: { login: "o", type: "Organization" }, permissions: f.permissions ?? FULL, events: f.events ?? ["pull_request_review"] });
 		if (path.startsWith("/repos/o/r/actions/secrets?")) return Response.json({ total_count: 1, secrets: (f.secrets ?? []).map((name) => ({ name })) });
 		if (path === "/repos/o/r/actions/secrets/public-key") return Response.json({ key: "cHVibGlj", key_id: "kid" });
 		if (method === "PUT" && path.startsWith("/repos/o/r/actions/secrets/")) return f.secretPut ?? new Response(null, { status: 201 });
@@ -175,6 +178,17 @@ test("the API needs a console session", async () => {
 	assert.equal((await api(e, "GET", "/projects", "")).status, 401);
 });
 
+test("an expired GitHub sign-in is a 401, so the console signs in again, not a GitHub error or a 404", async (t) => {
+	const e = await env();
+	fake(t, { expired: true });
+	const c = await cookie(e, "org1");
+	for (const path of ["/projects", "/projects/o/r"]) {
+		const r = await api(e, "GET", path, c);
+		assert.equal(r.status, 401, path);
+		assert.deepEqual(await r.json(), { error: "Your GitHub sign-in has expired. Sign in again." });
+	}
+});
+
 // ---------- the list and the state ----------
 
 test("the list marks linked repositories and admin access", async (t) => {
@@ -193,7 +207,7 @@ test("the list marks linked repositories and admin access", async (t) => {
 test("the state reports missing Issues write and a missing Pull request review event, with Secrets optional", async (t) => {
 	const e = await env();
 	const { secrets: _, ...noSecrets } = FULL;
-	fake(t, { permissions: { ...noSecrets, issues: "read" }, events: ["installation_repositories"] });
+	fake(t, { permissions: { ...noSecrets, issues: "read" }, events: [] });
 	const s: ProjectState = await (await api(e, "GET", "/projects/o/r", await cookie(e, "org1"))).json();
 	assert.ok(!("error" in s.permissions));
 	assert.deepEqual(s.permissions.missing, ["Issues (write)"]);

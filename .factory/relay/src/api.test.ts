@@ -355,6 +355,28 @@ test("/api needs a console session: 401 without one, or with a forged or expired
 	assert.equal(gh.calls.length, 0);
 });
 
+test("/api/repos is a 401 when GitHub rejects the user's token, not an empty list", async () => {
+	const e = { ...env, DB: fakeDb(["o/r"]) };
+	const expired: FetchFn = async () => reply({ message: "Bad credentials" }, false, 401);
+	const c = await cookieFor("lapsed", 31);
+	for (const path of ["/api/repos", "/api/tasks?scope=all", "/api/repos/o/r/tasks"]) {
+		const r = await handleApi(req(path, "GET", undefined, c), e, expired, devAuth);
+		assert.equal(r.status, 401, path);
+	}
+});
+
+test("the console session ends when GitHub's token does, and after a week at most", async () => {
+	const e = testEnv({ TOKEN_ENCRYPTION_KEY: KEY });
+	const t0 = 1_800_000_000_000;
+	const exp = async (expiresIn?: number) => {
+		const c = (await consoleCookie(e, { login: "james", id: 1, token: "t", expiresIn }, t0)).split(";")[0] ?? "";
+		return (readConsoleSession(e, new Request("https://x", { headers: { cookie: c } }), t0)?.exp ?? 0) - t0;
+	};
+	assert.equal(await exp(28_800), 28_800_000);
+	assert.equal(await exp(), 7 * 24 * 3600 * 1000);
+	assert.equal(await exp(60 * 24 * 3600), 7 * 24 * 3600 * 1000);
+});
+
 test("the console cookie holds the token encrypted", async () => {
 	const c = await cookieFor("james", 1, "ghu_secret");
 	assert.ok(!c.includes("ghu_secret"));
