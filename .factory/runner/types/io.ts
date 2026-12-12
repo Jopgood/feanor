@@ -18,6 +18,8 @@ export type RunFn = (...args: Parameters<typeof spawnSync>) => unknown;
 export interface RelayOptions {
 	env?: Env;
 	fetchFn?: FetchFn;
+	/** How long to wait before retrying a request that failed on the network. */
+	retryDelayMs?: number;
 }
 
 export interface AppTokenOptions extends RelayOptions {

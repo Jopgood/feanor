@@ -25,7 +25,7 @@ import { activityFor, MAX_LABEL, MAX_OPTIONS } from "./activity.ts";
 import { isMention, mentionConfig } from "./mention.ts";
 import { readState, writeState } from "./state.ts";
 import { ensureAppToken } from "./app-token.ts";
-import { relayUrl, report } from "./report.ts";
+import { causeText, relayUrl, report } from "./report.ts";
 import { resolveSettings } from "./settings.ts";
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "./blueprint.ts";
 import { stepRecord } from "./trace.ts";
@@ -733,7 +733,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		console.log(
 			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Pass the relay's URL as the caller's relay-url input (the setup pull request from Add a project in the console does this), or set the FEANOR_RELAY_URL repository variable.",
 		);
-	const warnRelay = (e: unknown) => console.log(`::warning::Relay report failed: ${errorText(e)}`);
+	const warnRelay = (e: unknown) => console.log(`::warning::Relay report failed: ${causeText(e)}`);
 	const warnMerge = (e: unknown) => console.log(`::warning::Merge check skipped: ${errorText(e)}`);
 	// The merge check reads the default branch before and after each run (not in a dry run).
 	let branch: string | undefined;
