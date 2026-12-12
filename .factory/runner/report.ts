@@ -10,6 +10,40 @@ export const relayUrl = (env: Env = process.env): string => env.FEANOR_RELAY_URL
 /** The audience of the OIDC token: the control plane's origin. */
 export const audience = (url: string): string => new URL(url).origin;
 
+/** An error's message, with its cause's code or message when it has one (Node's fetch puts the reason there). */
+export function causeText(e: unknown): string {
+	if (!(e instanceof Error)) return String(e);
+	const c: unknown = e.cause;
+	if (c instanceof Error) {
+		// Node's network errors carry a `code` such as UND_ERR_SOCKET or ECONNRESET.
+		const code = "code" in c && typeof c.code === "string" ? c.code : "";
+		return `${e.message} (${[code, c.message].filter(Boolean).join(": ")})`;
+	}
+	return e.message;
+}
+
+/**
+ * `fetchFn`, retried once when the request fails on the network rather than with a response. The
+ * runner reports after a run that can take ten minutes, and the first request after that can fail
+ * on a connection that went stale in the meantime; a second try opens a new one. A response, even
+ * an error status, is never retried.
+ */
+export function retryingFetch(fetchFn: FetchFn, delayMs = 1000): FetchFn {
+	return async (url, init) => {
+		try {
+			return await fetchFn(url, init);
+		} catch (e) {
+			console.log(`Retrying ${new URL(url).host} after a network error: ${causeText(e)}`);
+			await new Promise((r) => setTimeout(r, delayMs));
+			try {
+				return await fetchFn(url, init);
+			} catch (again) {
+				throw new Error(`${new URL(url).host}: ${causeText(again)}`);
+			}
+		}
+	};
+}
+
 /** Requests an OIDC token for the control plane (needs `permissions: id-token: write`). */
 export async function oidcToken(url: string, env: Env = process.env, fetchFn: FetchFn = fetch): Promise<string> {
 	const base = env.ACTIONS_ID_TOKEN_REQUEST_URL;
@@ -23,10 +57,11 @@ export async function oidcToken(url: string, env: Env = process.env, fetchFn: Fe
 }
 
 /** Posts to `/runner/<route>` on the control plane. Throws on failure. */
-export async function report(route: string, body: unknown, { env = process.env, fetchFn = fetch }: RelayOptions = {}): Promise<void> {
+export async function report(route: string, body: unknown, { env = process.env, fetchFn = fetch, retryDelayMs }: RelayOptions = {}): Promise<void> {
 	const url = relayUrl(env);
-	const token = await oidcToken(url, env, fetchFn);
-	const r = await fetchFn(`${url}/runner/${route}`, {
+	const send = retryingFetch(fetchFn, retryDelayMs);
+	const token = await oidcToken(url, env, send);
+	const r = await send(`${url}/runner/${route}`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
 		body: JSON.stringify(body),
