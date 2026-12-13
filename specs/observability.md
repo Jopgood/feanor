@@ -30,18 +30,21 @@ It follows the rule in `AGENTS.md`: activity changes on its own schedule, so it 
    - a watchdog flag;
    - an error.
 
-   Each row has a time, level, source, kind, outcome and short message. It also carries the IDs that tie it to a task: repository, issue, Linear issue, agent session, Actions run, stage and webhook delivery. Some rows also have a duration or cost.
+   Each row has a time, level, source, kind, outcome and short message. It also carries the IDs that tie it to a task: repository, issue, Actions run, stage and webhook delivery, and the task's integration with its own IDs (for Linear, the workspace, the issue identifier and the agent session). Some rows also have a duration or cost.
 2. **What is never recorded.** Request bodies, prompts, replies, issue text, tokens or secrets. A message is written by Feanor from a template (for example, "Dispatched `linear-prompt` to Jopgood/feanor-sandbox #15"). It never quotes outside input. The console already shows titles and threads from where they live.
 3. **Stopped and crashed runs.** Every run that starts reports how it ended (finished, failed, stopped or cancelled), even when the job is cancelled or times out. A run that ends without reporting is caught by the watchdog (behavior 4).
 4. **Watchdog.** Every 5 minutes the relay checks for work that started and never finished. It flags it with an `error` row:
    - **Run never started:** a dispatch with no `run.started` within 10 minutes. Causes include Actions turned off, a missing workflow or a missing secret.
    - **Run never ended:** a `run.started` with no `run.finished` 10 minutes after the stage timeout (120 minutes). The watchdog reads the run's conclusion from the Actions API and records it.
-   - **Linear session left waiting:** an agent session prompt with no dispatch and no reply within 2 minutes. This is the JOP-104 "Thinking…" hang.
+   - **Request left unanswered:** a request from an integration (for Linear, an agent session prompt) with no dispatch and no reply within 2 minutes. This is the JOP-104 "Thinking…" hang.
 
    A flag is raised once per task and cause. It is cleared by the next row that shows progress on that task.
-5. **Retention.** Rows older than 30 days are pruned by the watchdog's cron. The number is a relay setting.
-6. **Who sees what.** A signed-in user sees activity for the repositories they can see in the console, as with tasks. Rows with no repository are shown only to people with access to a linked repository in that workspace, for example a webhook from a Linear team that isn't linked yet.
-7. **Activity view.** It is the console's `activity` view, both for one repository and for all of them. It has the following parts:
+
+   The watchdog also **tells the task's integration**, so the person who asked isn't left waiting. Linear posts an error activity on the agent session, which ends "Thinking…" with a message saying what went wrong and that a retry is available from the console. A GitHub task gets a comment on its tracking issue. A console task needs nothing more, as the console shows the flag. The watchdog itself knows nothing about Linear or GitHub (see Integrations below).
+5. **Retention.** Rows older than 30 days are pruned by the watchdog's cron. A self-hoster sets their own number of days, or `0` to keep every row.
+6. **Storing activity elsewhere.** A self-hoster can also send activity to a store of their own choosing. Each row is also written to Workers Logs as one JSON line (see Writing), and Cloudflare's OpenTelemetry export sends Workers Logs to any OTLP destination: Grafana, Honeycomb, Axiom, Sentry, PostHog, New Relic, or their own receiver. This is set up in the Cloudflare dashboard and needs no Feanor code. The README's Self-hosting section explains how. D1 stays the source the console reads, so it works whatever else they choose.
+7. **Who sees what.** A signed-in user sees activity for the repositories they can see in the console, as with tasks. Rows with no repository are shown only to people with access to a repository linked to that integration account, for example a webhook from a Linear team that isn't linked yet.
+8. **Activity view.** It is the console's `activity` view, both for one repository and for all of them. It has the following parts:
    - **Filters**, in a sidebar on the left. Each is a facet with counts: Level, Source, Kind, Outcome, Repository (in all-repositories scope), Stage and Duration (a slider). A time range picker offers the last 15 minutes, hour, 24 hours or 7 days, or a custom range. Facet counts follow the other filters.
    - **Search**, a command-style input at the top that takes `key:value` filters (for example `level:error repo:feanor-sandbox issue:15`). It keeps a history and supports keyboard shortcuts, as in openstatus.
    - **Live or Refresh**, in a single control at the top right:
@@ -51,13 +54,13 @@ It follows the rule in `AGENTS.md`: activity changes on its own schedule, so it 
 
      Live and Refresh every can't both be on. Both pause while the tab is hidden, and the choice is kept for the next visit.
    - **Timeline chart**, above the table. It shows rows per time bucket, stacked by level. Dragging across it narrows the time range.
-   - **Table**, with these columns: Time, Level, Source, Task (`repo#issue`, with the Linear ID when there is one), Kind, Message and Duration. It is sorted newest first, loads more rows as you scroll, and renders only the rows on screen.
-   - **Row sheet.** Clicking a row opens a side sheet with every field. It links to the Actions run, the tracking issue, the Linear issue and the pull request. It also has "Show this task", which filters the view to that task.
+   - **Table**, with these columns: Time, Level, Source, Task (`repo#issue`, with the integration's ID when there is one, such as JOP-121), Kind, Message and Duration. It is sorted newest first, loads more rows as you scroll, and renders only the rows on screen.
+   - **Row sheet.** Clicking a row opens a side sheet with every field. It links to the Actions run, the tracking issue, the pull request and the task in its integration (the Linear issue, for example). It also has "Show this task", which filters the view to that task.
    - **Empty state.** When nothing matches, the view says so, with one-click ways to widen the time range or clear the filters (like Vercel's "No Runtime Logs in the Last 30 Minutes").
    - **Address.** The filters are kept in the address, so a filtered view can be shared or bookmarked, for example `#/all/activity?level=error&range=24h`.
-8. **Task timeline.** The task detail page gets an Activity tab with the same rows for that task, oldest first: webhook, dispatch, run, stages, gates and errors. Watchdog flags are highlighted. It is live while the task is running.
-9. **Health badge.** The sidebar's Activity entry shows the number of watchdog flags still open in the scope being viewed. Clicking it opens the view filtered to those flags.
-10. **Feanor reads its own activity.** When a stage is retried, the runner reads the task's recent `warn` and `error` rows and adds them to the stage's context, so the agent knows why the last attempt ended. Later, an MCP endpoint will let any Claude session query activity with the same filters (see Later).
+9. **Task timeline.** The task detail page gets an Activity tab with the same rows for that task, oldest first: webhook, dispatch, run, stages, gates and errors. Watchdog flags are highlighted. It is live while the task is running.
+10. **Health badge.** The sidebar's Activity entry shows the number of watchdog flags still open in the scope being viewed. Clicking it opens the view filtered to those flags.
+11. **Feanor reads its own activity.** When a stage is retried, the runner reads the task's recent `warn` and `error` rows and adds them to the stage's context, so the agent knows why the last attempt ended. Later, an MCP endpoint will let any Claude session query activity with the same filters (see Later).
 
 ## Technical design
 
@@ -67,14 +70,15 @@ CREATE TABLE activity (
 	id TEXT PRIMARY KEY,          -- time-sortable (ULID), so ties on `at` still page in order
 	at INTEGER NOT NULL,          -- epoch ms; the cursor
 	level TEXT NOT NULL,          -- debug | info | warn | error
-	source TEXT NOT NULL,         -- linear | github | console | runner | relay | watchdog
+	source TEXT NOT NULL,         -- what wrote the row: an integration (linear, github), console, runner, relay or watchdog
 	kind TEXT NOT NULL,           -- e.g. webhook.received, dispatch.sent, run.finished, gate.blocked
 	outcome TEXT NOT NULL,        -- ok | skipped | blocked | failed | stopped
-	workspace TEXT,               -- Linear workspace, for rows with no repository yet
+	integration TEXT,             -- where the task came from: linear | github | console | ...
+	account TEXT,                 -- the integration's account (a Linear workspace), for rows with no repository yet
+	external_ref TEXT,            -- the task's ID there, e.g. JOP-121
+	external_session TEXT,        -- the integration's conversation, e.g. a Linear agent session
 	repo TEXT,                    -- lowercased owner/name
 	issue INTEGER,                -- tracking issue
-	linear TEXT,                  -- Linear identifier, e.g. JOP-121
-	agent_session TEXT,
 	run_id TEXT,                  -- Actions run ID
 	stage TEXT,
 	delivery_id TEXT,             -- webhook delivery, joins `events`
@@ -90,23 +94,37 @@ CREATE INDEX activity_open ON activity (kind, at); -- the watchdog's lookups
 ```
 - **Kinds** are a closed list in `src/types/activity.ts` (a union of string literals), each with the zod schema for its `data`. `kind` is what the console facets and the watchdog match on, so a new kind is a code change, reviewed in a pull request.
 - **`steps` stays** as the record of cost and results that the Steps table and budgets read. `stage.finished` rows carry the same cost, so the activity log alone tells the story. **`events` stays** for deduplication. `webhook.received` rows carry its `delivery_id`.
+- **No integration columns.** The table names no integration: a new one (Slack, Jira) fills the same four columns, and the console's filters and links come from the integration's own description (see Integrations).
 - **Volume.** A task writes about 20 rows. At 100 tasks a day and 30 days, that is about 60,000 rows, far below D1's limits.
 
 ### Writing
-- **Relay: `src/log.ts`.** `log(env, ctx, entry)` validates the entry against its kind's schema and inserts the row with `ctx.waitUntil`, so the response never waits on it. It also writes the same fields as one JSON line with `console.log`, so the Cloudflare dashboard can filter by `repo` or `kind`. A failed insert is printed and never fails the request. The 32 free-text `console.log` calls become `log` calls. The only exceptions are local debugging lines, which use `level: "debug"` and are dropped unless the `LOG_DEBUG` var is set.
+- **Relay: `src/log.ts`.** `log(env, ctx, entry)` validates the entry against its kind's schema and inserts the row with `ctx.waitUntil`, so the response never waits on it. It also writes the same fields as one JSON line with `console.log`, so the Cloudflare dashboard can filter by `repo` or `kind`. A failed insert is printed and never fails the request. The 32 free-text `console.log` calls become `log` calls. The only exceptions are local debugging lines, which use `level: "debug"` and are dropped unless the `LOG_DEBUG` var is set (off by default). These JSON lines are also what a self-hoster's OpenTelemetry export sends on (behavior 6).
 - **Runner: `POST /runner/activity`.** This route is authenticated by Actions OIDC like the other `/runner/*` routes, and the repository comes from the token. `run-stage.ts` posts:
   - `run.started` as soon as it has the task;
   - `stage.started` and `stage.finished` around each stage;
   - `gate.blocked` and `budget.blocked` when those stop a stage.
 
   A new last step in `.github/workflows/factory.yml`, `Report run end` (`if: always()`), posts `run.finished` with `job.status`. That covers success, failure, cancellation (Stop) and timeout. If the relay can't be reached, the run still ends normally.
-- **Runner: `GET /runner/activity?issue=`.** This gives a task's recent rows, for behavior 10. It uses the same OIDC check and the repository from the token.
+- **Runner: `GET /runner/activity?issue=`.** This gives a task's recent rows, for behavior 11. It uses the same OIDC check and the repository from the token.
+
+### Integrations
+Observability is the first part of Feanor built so that Linear is one integration among several rather than part of its core. Today Linear code runs through the relay and the runner. For example, `linear-agent.ts`, `config.ts`, `console-auth.ts`, `projects.ts` and `runner.ts` in the relay, and `run-stage.ts` and `linear-issue.ts` in the runner, mention it 20 to 56 times each. This spec doesn't move that code. It adds the seam that the move will use, and uses it only for observability:
+- **`src/types/integration.ts`** defines the `Integration` interface (internal types live in `types/`, per `AGENTS.md`):
+  - `name`, for example `"linear"`;
+  - `describe(row)`, which gives the label and link for a row's `external_ref` (for example "JOP-121" and its Linear URL), so the console never builds a Linear URL itself;
+  - `notify(env, task, flag)`, which tells the person who asked that something went wrong (behavior 4).
+- **`src/integrations/linear.ts`** and **`src/integrations/github.ts`** implement it, the Linear one by calling the existing agent-activity code in `linear-agent.ts`. **`src/integrations/index.ts`** is the registry, keyed by name.
+- **Core code calls only the registry.** `log.ts`, the watchdog and `/api/activity` import `integrations/index.ts`, never a Linear or GitHub module. A test checks that by reading their imports.
+- **Settings.** An integration that isn't set up (no `LINEAR_CLIENT_ID`, for example) isn't in the registry, so a self-hoster without Linear gets no Linear rows, filters or notifications.
+
+Moving the rest of the Linear code behind this interface (webhooks, sign-in, linking teams, the runner's Linear issue handling) is its own spec, `specs/integrations.md`, to be written next.
 
 ### Watchdog
 - `wrangler.jsonc` gets `"triggers": { "crons": ["*/5 * * * *"] }`, and `src/index.ts` exports a `scheduled` handler that calls `src/watchdog.ts`.
 - Each rule is one SQL query over `activity` (indexed by `kind, at`), and each match writes a `watchdog.flagged` row with `data.cause`. A flag is open until a later row on the same task has `outcome: ok`.
 - "Run never ended" reads the run from the Actions API with the installation token for that repository, and records its conclusion in the flag.
-- The same handler deletes rows older than the retention.
+- A new flag calls `notify` on the task's integration from the registry, once per flag. A failed notification is logged as its own `warn` row and isn't retried.
+- The same handler deletes rows older than `ACTIVITY_RETENTION_DAYS` (a var, default `30`; `0` keeps every row).
 - The tests use the existing D1 and GitHub fakes in `src/testing.ts`, with the clock passed in.
 
 ### Reading: `GET /api/activity`
@@ -114,7 +132,7 @@ This route implements the data-table-filters list contract (`docs/data-layer`), 
 - **Query parameters.** A zod schema parses them, and unknown parameters are ignored, as the contract requires.
   - `scope=all` or `repo=`, as in `/api/tasks`.
   - Checkbox filters: `level`, `source`, `kind`, `outcome`, `repo` and `stage` (comma lists).
-  - Input filters: `issue`, `linear` and `run`.
+  - Input filters: `issue`, `external_ref` and `run`.
   - `duration`, a slider written as `min-max`.
   - `at`, a time range written as `from-to` in epoch ms.
   - `cursor`, `direction` (`next` or `prev`), `size` (default 50, at most 200), `sort` (`at.desc` only for now), and `_meta=false`.
@@ -124,7 +142,7 @@ This route implements the data-table-filters list contract (`docs/data-layer`), 
   - `meta.facets`, built with three-pass filtering, so the duration slider's bounds don't collapse while you drag it.
   - `meta.chartData`, counts per bucket by level. Buckets are `(at / size) * size` in SQL, with a size that follows the range: 1 minute up to 1 hour, 15 minutes up to 24 hours, then 1 hour.
   - `nextCursor` and `prevCursor`.
-- **Access.** The route restricts every query to the repositories the session can see (behavior 6), before any filter is applied. It uses the same repository list as `/api/tasks?scope=all`.
+- **Access.** The route restricts every query to the repositories the session can see (behavior 7), before any filter is applied. It uses the same repository list as `/api/tasks?scope=all`.
 - **The SQL** is built in `src/activity-query.ts` from the parsed filters, with bound parameters only. It is unit tested on its own, and against SQLite through the fixtures (below).
 
 ### Console
@@ -137,7 +155,7 @@ This route implements the data-table-filters list contract (`docs/data-layer`), 
   - `level` uses `col.presets.logLevel`;
   - `at` uses `col.presets.timestamp`, in the browser's time zone, with UTC in the sheet;
   - `duration_ms` uses `col.presets.duration("ms")`;
-  - `source`, `kind`, `outcome`, `repo` and `stage` are checkbox filters;
+  - `source`, `integration`, `kind`, `outcome`, `repo` and `stage` are checkbox filters;
   - `message` is text;
   - the IDs appear in the sheet only.
 
@@ -154,7 +172,7 @@ This route implements the data-table-filters list contract (`docs/data-layer`), 
 ## Phasing
 Each phase is one pull request, with tests, deployed and checked live in the sandbox before the next.
 1. **Log foundation.** The migration, `log.ts` and its kinds, and relay rows for webhooks, dispatches and console actions. `GET /api/activity` with filters, facets, chart data and cursors.
-2. **Runner and watchdog.** `POST /runner/activity` and `GET /runner/activity`, the runner's rows, the `Report run end` step, and the cron watchdog with pruning.
+2. **Runner, watchdog and integrations.** `POST /runner/activity` and `GET /runner/activity`, the runner's rows, the `Report run end` step, the `Integration` interface with Linear and GitHub, and the cron watchdog with notifications and pruning. The README gets the retention setting and OpenTelemetry export.
 3. **Activity view.** The blocks, TanStack Query, the hash store, Live and Refresh every, the chart, the sheet, and fixtures.
 4. **Task timeline and health badge,** then `usePoll` and `useLoad` moved to TanStack Query.
 5. **Feanor reads its activity:** context on a retry.
@@ -164,15 +182,18 @@ Each phase is one pull request, with tests, deployed and checked live in the san
 - **One activity table vs adding columns to `events` and `steps`.** One table. Both of those have one job each (deduplication, cost), and a task's story crosses both plus runs, gates and the watchdog.
 - **data-table-filters vs a hand-built table.** data-table-filters. It is what the Cloudflare and Vercel log viewers look like, it is built on shadcn and TanStack, it installs as source we own, and its list contract is documented and has a conformance check. Our endpoint can run that check in CI.
 - **Templated messages vs raw text.** Templated, so the log can be shown to anyone who can see the repository without leaking the content of prompts or replies.
+- **Linear as an integration.** The watchdog tells the person who asked (behavior 4), but through the `Integration` interface, so observability doesn't depend on Linear and the rest of the Linear code can move behind the same interface later.
+- **Other stores through OpenTelemetry vs Feanor's own exporters.** OpenTelemetry. Cloudflare already exports Workers Logs to any OTLP destination, so the JSON lines reach whatever store a self-hoster chooses without Feanor maintaining an exporter per vendor.
 - **Filter state in the hash vs nuqs.** The hash. The console routes by hash, and splitting state between `?` and `#` would make links fragile. The adapter is small.
 
 ## Later
 - **MCP.** The `data-table-mcp` block, at `/api/activity/mcp` and behind the console sign-in, so Claude sessions (and Feanor's own) can query activity with the same filters.
-- **Alerts.** Send a watchdog flag to Linear (as an error activity on the agent session, so a stuck session ends with a message instead of "Thinking…"), or to Slack or email.
+- **Alerts** to Slack or email for operators, through the same `Integration` interface.
+- **An R2 archive** of pruned rows, for self-hosters who want long-term storage on Cloudflare without OpenTelemetry.
 - **Natural-language filters** (`data-table-filter-command-ai`).
 - **Saved views**, like Cloudflare's Saved Queries.
 
-## Open questions
-1. **Retention:** is 30 days right, and should a self-hoster be able to change it?
-2. **The watchdog and Linear:** should it already post the error to a stuck Linear session in phase 2, rather than wait for Later? It is the most direct fix for a JOP-104-style hang, but it writes to Linear on Feanor's own initiative.
-3. **Debug rows:** should `debug` level be off by default, as proposed?
+## Answered
+1. **Retention:** 30 days by default. A self-hoster can change it, keep every row, or send activity to their own store through OpenTelemetry.
+2. **The watchdog and Linear:** yes, from phase 2, through the `Integration` interface, so Linear is an integration rather than part of the core.
+3. **Debug rows:** off by default.
