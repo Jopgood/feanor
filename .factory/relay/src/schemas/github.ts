@@ -9,7 +9,8 @@ const Login = z.looseObject({ login: z.string() });
 export const InstallationToken = z.looseObject({ token: z.string() });
 
 /** `POST https://github.com/login/oauth/access_token`: no token when the code is rejected. */
-export const OAuthToken = z.looseObject({ access_token: z.string().optional() });
+/** The user token; `expires_in` (seconds) is set when the App has user-token expiry on, as GitHub defaults to (8 hours). */
+export const OAuthToken = z.looseObject({ access_token: z.string().optional(), expires_in: z.number().optional() });
 export type OAuthToken = z.infer<typeof OAuthToken>;
 
 /** `GET /user`. */

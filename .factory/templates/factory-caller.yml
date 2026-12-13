@@ -13,7 +13,9 @@ on:
   workflow_dispatch:
 
 # Shows in the console's Runs table; the stage is only known to the runner.
-run-name: factory #${{ github.event.issue.number || github.event.client_payload.issue || '-' }} ${{ github.event.action || github.event_name }}
+# Quoted: unquoted, YAML reads " #" as the start of a comment and the name is just "factory".
+# The relay reads the issue and event back from it (parseRunName), to find a task's runs.
+run-name: "factory #${{ github.event.issue.number || github.event.client_payload.issue || '-' }} ${{ github.event.action || github.event_name }}"
 
 permissions:
   # actions: write lets workers start CI on their branches (gh workflow run).

@@ -23,7 +23,7 @@ test("callback checks the state, then sets a console session for the GitHub logi
 	const calls: string[] = [];
 	const fetchImpl: FetchFn = async (url) => {
 		calls.push(url);
-		if (url.endsWith("/access_token")) return Response.json({ access_token: "ghu_abc" });
+		if (url.endsWith("/access_token")) return Response.json({ access_token: "ghu_abc", expires_in: 28_800 });
 		return Response.json({ login: "james", id: 7 });
 	};
 	const bad = await handleConsoleAuth(at("/console/auth/callback?code=c&state=nope", "feanor_console_state=s1:%2Fall"), env, fetchImpl);
@@ -35,6 +35,8 @@ test("callback checks the state, then sets a console session for the GitHub logi
 	const s = readConsoleSession(env, at("/api/me", set.split(";")[0]));
 	assert.equal(s?.login, "james");
 	assert.equal(s?.id, 7);
+	// The session lasts as long as GitHub's 8-hour token, not a week.
+	assert.match(set, /Max-Age=28(799|800)$/);
 	assert.ok(!set.includes("ghu_abc"));
 });
 

@@ -30,7 +30,7 @@ const SET_UP = { [CALLER]: template("factory-caller.yml"), [FACTORY]: template("
 export const appPrivateKey = (): string => generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 
 const ALL_PERMISSIONS = { contents: "write", pull_requests: "write", issues: "write", workflows: "write", actions: "write", metadata: "read" };
-const EVENTS = ["installation_repositories", "pull_request_review"];
+const EVENTS = ["pull_request_review"];
 const INSTALLATIONS: FixtureInstallation[] = [
 	{ id: 101, account: { login: "Jopgood", type: "User" }, permissions: { ...ALL_PERMISSIONS, secrets: "write" }, events: EVENTS },
 	{ id: 202, account: { login: "acme", type: "Organization" }, permissions: ALL_PERMISSIONS, events: EVENTS },

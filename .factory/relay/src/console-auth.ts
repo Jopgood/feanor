@@ -14,7 +14,7 @@ import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { exchangeCode } from "./config.ts";
 import { decrypt, encrypt } from "./crypto.ts";
 import { all, first } from "./db.ts";
-import { errorText } from "./errors.ts";
+import { errorText, StatusError } from "./errors.ts";
 import { safeNext } from "./github-install.ts";
 import { gql } from "./linear-agent.ts";
 import { ConsoleSession } from "./schemas/cookies.ts";
@@ -40,14 +40,22 @@ function signedCookie(env: Env, session: ConsoleSession, now: number): string {
 	return `${COOKIE}=${payload}.${sign(env, payload)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 }
 
-/** A Set-Cookie value for a console session `{ login, id, token }`; the token is encrypted. */
+/**
+ * A Set-Cookie value for a console session `{ login, id, token }`; the token is encrypted. The
+ * session ends when the token does (`expiresIn`, seconds), or after a week if it doesn't expire:
+ * a cookie that outlives its token signs the user in to a console that can't reach GitHub.
+ */
 export async function consoleCookie(
 	env: Env,
-	{ login, id, token }: { login: string; id: number; token: string },
+	{ login, id, token, expiresIn }: { login: string; id: number; token: string; expiresIn?: number },
 	now: number = Date.now(),
 ): Promise<string> {
-	return signedCookie(env, { login, id, tok: await encrypt(env.TOKEN_ENCRYPTION_KEY, token), exp: now + MAX_AGE * 1000 }, now);
+	const age = expiresIn && expiresIn > 0 ? Math.min(MAX_AGE, expiresIn) : MAX_AGE;
+	return signedCookie(env, { login, id, tok: await encrypt(env.TOKEN_ENCRYPTION_KEY, token), exp: now + age * 1000 }, now);
 }
+
+/** A 401 from GitHub on the user's own token: it expired or was revoked, so the console signs in again. */
+export const signInAgain = () => new StatusError(401, "Your GitHub sign-in has expired. Sign in again.");
 
 /** The same session with its Linear workspace set (Connect Linear, or the Linear app install). */
 export const consoleCookieWithOrg = (env: Env, session: ConsoleSession, org: string, now: number = Date.now()): string =>
@@ -103,6 +111,7 @@ export async function visibleRepos(
 				const r = await fetchImpl(`https://api.github.com/repos/${repo}`, {
 					headers: { ...GH, Authorization: `Bearer ${token}` },
 				});
+				if (r.status === 401) throw signInAgain();
 				if (!r.ok) return null;
 				const d = parse(RepoPermissions, await r.json().catch(() => ({})), `GitHub repository ${repo}`);
 				// Write access, not just read: a public repository is readable by every GitHub user,
@@ -110,6 +119,7 @@ export async function visibleRepos(
 				const p = d.permissions ?? {};
 				return p.push || p.maintain || p.admin ? repo : null;
 			} catch (e) {
+				if (e instanceof StatusError) throw e;
 				if (e instanceof SchemaError) console.log(e.message);
 				return null;
 			}
@@ -186,7 +196,7 @@ export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: F
 		if (!me?.login || !me.id) return text("Could not read your GitHub account.", 502);
 		return redirect(
 			safeIn(decodeURIComponent(raw.slice(at + 1))),
-			await consoleCookie(env, { login: me.login, id: me.id, token: t.access_token }),
+			await consoleCookie(env, { login: me.login, id: me.id, token: t.access_token, expiresIn: t.expires_in }),
 			clear(STATE, "/console/auth"),
 		);
 	}

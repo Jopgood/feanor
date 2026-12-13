@@ -60,7 +60,7 @@ const FULL: InstallationInfo = {
 	id: 9,
 	account: { login: "o", type: "Organization" },
 	permissions: { contents: "write", pull_requests: "write", issues: "write", workflows: "write", actions: "write", metadata: "read", secrets: "write" },
-	events: ["installation_repositories", "pull_request_review"],
+	events: ["pull_request_review"],
 };
 
 test("a full installation has no gaps, and Secrets write allows setting the secret", () => {
@@ -87,9 +87,13 @@ test("missing Secrets is optional, not required", () => {
 });
 
 test("a missing Pull request review event is reported", () => {
-	const g = permissionGaps({ ...FULL, events: ["installation_repositories"] });
+	const g = permissionGaps({ ...FULL, events: [] });
 	assert.deepEqual(g.events, ["Pull request review"]);
 	assert.deepEqual(g.missing, []);
+});
+
+test("Installation repositories isn't required: GitHub sends it unsubscribed and never lists it", () => {
+	assert.deepEqual(permissionGaps({ ...FULL, events: ["pull_request_review"] }).events, []);
 });
 
 test("a personal installation links to the user's settings page, and GitHub's own link wins", () => {
