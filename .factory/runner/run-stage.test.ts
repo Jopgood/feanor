@@ -14,6 +14,7 @@ import {
 	HOOKS_DIR,
 	runClaude,
 	consoleTask,
+	resumeState,
 	isEnabled,
 	loadFactory,
 	makeResolver,
@@ -30,6 +31,7 @@ import {
 } from "./run-stage.ts";
 import { Blueprint } from "./schemas/blueprint.ts";
 import type { GitHubEvent } from "./schemas/github.ts";
+import type { TaskState } from "./schemas/state.ts";
 import { stepRecord } from "./trace.ts";
 import { parse as parseYaml } from "yaml";
 import * as z from "zod";
@@ -139,12 +141,35 @@ test("consoleTask turns console events into tasks", () => {
 		mention: true,
 	});
 	assert.equal(consoleTask("console-approve", p)?.reply, "James (in console): approved");
-	assert.equal(consoleTask("console-retry", p)?.retry, true);
+	// A retry is no message from the requester: the stage re-runs from the saved thread.
+	assert.deepEqual(consoleTask("console-retry", p), { issue: 9, retry: true, actor: "James" });
 	assert.deepEqual(consoleTask("console-stop", p), { issue: 9, stop: true, actor: "James" });
 	// Empty replies, a missing actor and a missing issue are refused.
 	assert.equal(consoleTask("console-reply", { ...p, text: "  " }), null);
 	assert.equal(consoleTask("console-reply", { ...p, actor: "" }), null);
 	assert.equal(consoleTask("console-stop", { actor: "James" }), null);
+});
+
+test("resumeState: a reply resumes the waiting stage, and a retry re-runs the stage a run left", () => {
+	const waiting: TaskState = { issue: 9, next: "bare", waiting: "bare", thread: [{ from: "factory/bare", text: "Name?" }], outputs: {}, stopped: true };
+	const reply = resumeState(waiting, { issue: 9, reply: "James (in console): itemCount", mention: true });
+	assert.ok(typeof reply !== "string");
+	assert.deepEqual([reply.next, reply.waiting, reply.stopped], ["bare", null, false]);
+	assert.deepEqual(reply.thread?.at(-1), { from: "requester", text: "James (in console): itemCount" });
+	assert.equal(waiting.thread?.length, 1, "the saved state isn't changed");
+
+	// The reply was saved, then the run was stopped or died: neither waiting nor failed.
+	const left: TaskState = { ...waiting, waiting: null, thread: reply.thread };
+	const retry = resumeState(left, { issue: 9, retry: true, actor: "James" });
+	assert.ok(typeof retry !== "string");
+	assert.equal(retry.next, "bare");
+	assert.deepEqual(retry.thread, reply.thread, "a retry adds nothing to the thread");
+	// A failed stage is the one retried.
+	const failed = resumeState({ ...left, next: "handoff", failed: { stage: "implement", error: "e" } }, { issue: 9, retry: true });
+	assert.equal(typeof failed !== "string" && failed.next, "implement");
+
+	assert.equal(resumeState(left, { issue: 9 }), "#9 already has a task.");
+	assert.equal(resumeState(left, { issue: 9, reply: "a comment" }), "Comment is not for the factory.");
 });
 
 test("resolveTask routes console events and honours enabled: false", () => {

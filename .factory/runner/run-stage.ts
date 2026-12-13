@@ -278,12 +278,30 @@ export function consoleTask(action: string, payload: ConsolePayload = {}): Task 
 	const actor = String(payload.actor ?? "").trim();
 	if (!issue || !actor) return null;
 	if (action === "console-stop") return { issue, stop: true, actor };
-	if (action === "console-retry")
-		return { issue, retry: true, actor, reply: `${actor} (in console): retry` };
+	// A retry re-runs the stage from the saved thread: it isn't a message from the requester.
+	if (action === "console-retry") return { issue, retry: true, actor };
 	const text = action === "console-approve" ? "approved" : String(payload.text ?? "").trim();
 	if (!text) return null;
 	// Console replies are addressed to the factory: no @factory mention needed.
 	return { issue, actor, reply: `${actor} (in console): ${text}`, mention: true };
+}
+
+/**
+ * The state an open task resumes with, or why this event leaves it alone. A reply resumes the
+ * waiting stage, and a retry re-runs the failed one, or the one a stopped or dead run left.
+ */
+export function resumeState(saved: TaskState, task: Task): TaskState | string {
+	// Runs on one issue are serialized by the workflow's concurrency group,
+	// so an open task that isn't waiting means its last run died mid-stage.
+	if (!task.reply && !task.retry) return `#${task.issue} already has a task.`;
+	if (!task.retry && !saved.waiting && !task.mention) return "Comment is not for the factory.";
+	const state = { ...saved, thread: [...(saved.thread ?? [])] };
+	if (task.reply) state.thread.push({ from: "requester", text: task.reply });
+	state.next = (task.retry && state.failed?.stage) || (state.waiting ?? state.next);
+	state.waiting = null;
+	state.failed = null;
+	state.stopped = false;
+	return state;
 }
 
 const REVIEW_LIMIT = 60000;
@@ -680,19 +698,9 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		return console.log("Nothing to retry.");
 	}
 	if (saved && !saved.state.done) {
-		// Runs on one issue are serialized by the workflow's concurrency group,
-		// so an open task that isn't waiting means its last run died mid-stage.
-		if (!task.reply) return console.log(`#${task.issue} already has a task.`);
-		if (!saved.state.waiting && !task.mention) {
-			return console.log("Comment is not for the factory.");
-		}
-		state = saved.state;
-		(state.thread ??= []).push({ from: "requester", text: task.reply });
-		// Retry re-runs the failed stage; a reply resumes the waiting one.
-		state.next = (task.retry && state.failed?.stage) || (state.waiting ?? state.next);
-		state.waiting = null;
-		state.failed = null;
-		state.stopped = false;
+		const resumed = resumeState(saved.state, task);
+		if (typeof resumed === "string") return console.log(resumed);
+		state = resumed;
 	} else if (task.reply && !task.mention) {
 		return console.log("Comment is not for the factory.");
 	} else {
@@ -719,6 +727,10 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 	state.linearThread = task.linearThread ?? null;
 	// An agent session gets activities instead of comments.
 	state.agentSession = agentSessionFor(task, saved);
+	// Saved before the stage runs: the reply is kept, and the task shows in the console (where it
+	// can be stopped), even if this run is stopped or dies. A task that isn't waiting or done then
+	// reads as a run that died, which the console offers to retry.
+	saved = saveState(task.issue, saved, state);
 
 	const blueprint = parse(RunnableBlueprint, def.factory.blueprint, "factory.yaml blueprint");
 	const thread = (state.thread ??= []);
