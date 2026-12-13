@@ -100,7 +100,8 @@ test("the caller template and Feanor's own caller share triggers and permissions
 	for (const c of [tpl, self]) {
 		assert.deepEqual(Object.keys(c.on).sort(), ["issue_comment", "issues", "repository_dispatch", "workflow_dispatch"]);
 		assert.equal(c.on.repository_dispatch?.types, undefined, "no types list");
-		assert.ok(c["run-name"]);
+		// The relay reads `factory #<issue> <event>` back from each run (parseRunName in the relay's api.ts).
+		assert.match(c["run-name"] ?? "", /^factory #\$\{\{ .+ \}\} \$\{\{ .+ \}\}$/);
 		assert.deepEqual(c.permissions, {
 			actions: "write", contents: "write", "id-token": "write", issues: "write", "pull-requests": "write",
 		});
