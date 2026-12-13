@@ -1,6 +1,6 @@
 # Integrations
 
-Draft for review.
+Draft for review. The requester's answers are recorded under Decisions.
 
 ## Summary
 Feanor is a factory that stands on its own: a repository on GitHub, a blueprint, and the console. An **integration** is a way to connect to the factory, as an **input** (where people ask for work, reply and approve) or as an **output** (where they hear about questions, progress and results), or both. Several integrations can be connected at once. Linear is the recommended integration, but it is no longer part of Feanor's core. Today it is: the relay's main entry point is Linear's agent webhook, Add a project can't finish without Linear, the relay's tables are keyed by Linear workspace, and the runner's task state and prompts name Linear. This spec:
@@ -88,6 +88,9 @@ The migration copies every `workspaces`, `links` and `sessions` row across (a Li
 - **Steps as factory tasks vs leaving them to each integration.** Factory tasks. That is what lets every origin offer them (your answer), and the console can start and track them even where the integration has no child items.
 - **One new dispatch type vs one per integration.** One, `factory-event`. The runner shouldn't learn each integration's payload; the relay normalises it.
 - **Keep the old tables for a release.** A failed deploy can roll back without losing links.
+- **Where questions are answered (requester).** In the origin, and in the console, which is the central place for everything. An answer from any other connected integration doesn't count.
+- **Steps for a GitHub issue (requester).** GitHub sub-issues, as Linear tasks get Linear sub-issues.
+- **The Slack alternative (requester).** Mattermost, the closest open-source match to Slack. The Slack integration's spec uses Slack's message, webhook and slash-command formats, which Mattermost also accepts, so a Mattermost connection can reuse it.
 
 ## Assumptions
 - A step's "Start step" button is enabled once the pull request of the step before has merged, not as soon as it opens.
@@ -96,7 +99,7 @@ The migration copies every `workspaces`, `links` and `sessions` row across (a Li
 
 ## Out of scope
 - The Slack and Jira integrations themselves. Each gets its own short spec after this one ships, as the first users of the contract.
-- The open-source Slack alternative you mentioned (open question 1). It gets its own spec too, or shares Slack's if it speaks Slack's webhook format.
+- Mattermost, beyond what the Slack integration's formats already give it. It is covered in Slack's spec.
 - Starting the next step automatically when the one before merges.
 - Moving task state out of the tracking issue's state comment into D1 (`AGENTS.md`).
 - Email as an output.
@@ -113,8 +116,3 @@ Every step passes the checks in `AGENTS.md`. Then:
 2. **An integration-free runner.** `origin` in task state, `factory-event`, `origin.ts`, origin-neutral prompts, and `creates: steps`. Nothing changes for users.
 3. **Standalone Feanor.** New task in the console, Linear optional in Add a project, the Integrations page, and answering from the console for every origin.
 4. **Steps for every origin, and outputs.** Step tasks with the console's Steps list and Start step, GitHub sub-issues, and output-only connections with their events.
-
-## Open questions
-1. **The Slack alternative:** was it Mattermost, Rocket.Chat or Zulip? Mattermost accepts Slack's webhook and slash-command formats, so a Slack integration could serve it with little extra work. The others would need their own.
-2. **Answering from other integrations:** is the console as the second place to answer enough? Or should an answer from any input-connected integration count, for example a Slack thread for a task that came from Linear?
-3. **Step mirrors:** for a task from a GitHub issue, should its steps be GitHub sub-issues as proposed, or appear only in the console?
