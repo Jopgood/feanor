@@ -11,6 +11,8 @@ export interface ProjectDeps {
 	auth: AuthFn;
 	/** A JWT for the App itself. */
 	jwt: (env: Env) => Promise<string>;
+	/** The request's context, for activity rows; tests may leave it out. */
+	ctx?: ExecutionContext | undefined;
 }
 
 /** One setup file on the default branch: kept as is when it exists, else added by the pull request. */

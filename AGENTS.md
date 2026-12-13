@@ -17,6 +17,8 @@ pnpm --dir console build   # typecheck the console and the fixtures server, then
 pnpm --dir console test
 ```
 
+CI then runs the data-table-filters conformance check against the fixtures server's `GET /api/activity` (the last step of `ci.yml`). To run it yourself, start `pnpm --dir console fixtures`, and in a clone of [openstatusHQ/data-table-filters](https://github.com/openstatusHQ/data-table-filters) at the commit `ci.yml` pins: `pnpm install --filter '@dtf/registry...' --ignore-scripts`, then `pnpm --filter @dtf/registry conformance http://localhost:8787/api/activity/schema`.
+
 Pass the test files, not the folders: Node 22 reads a folder path as a file. Install the runner and the relay before building the console: the fixtures server's typecheck reads their source, their `zod`, and the Workers types that `wrangler types` writes.
 
 ## Where things live

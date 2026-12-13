@@ -4,18 +4,24 @@
 // Every request needs a console session (console-auth.ts). Repositories live under
 // `/api/repos/:owner/:repo/...`; each request first asks `visibleRepos`, and a repository the
 // user can't see is a 404, for reads and actions alike. `/api/tasks?scope=all` fans out.
+// `/api/activity` is the activity log in the data-table-filters list shape (activity-query.ts), and
+// `/api/activity/schema` its table manifest; both see only the session's repositories.
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "../../runner/blueprint.ts";
 import { AutomationMeta, Blueprint, FactoryFile, WorkerMeta } from "../../runner/schemas/blueprint.ts";
 import { parse } from "../../runner/schemas/parse.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { readState, runEntries } from "../../runner/state.ts";
 import { parse as parseYaml } from "../../runner/yaml.ts";
+import { ACTIVITY_MANIFEST } from "./activity-manifest.ts";
+import { activityPage } from "./activity-query.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { readConsoleSession, visibleRepos } from "./console-auth.ts";
 import { appJwt, githubAuth } from "./config.ts";
 import { errorText, StatusError } from "./errors.ts";
+import { errorData, log, logIn } from "./log.ts";
 import { handleProjects } from "./projects.ts";
 import { stepsFor } from "./steps.ts";
+import { ActivityQuery } from "./schemas/activity.ts";
 import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import {
 	CheckRuns,
@@ -42,6 +48,7 @@ import type {
 	TaskStatus,
 	TaskView,
 } from "./types/api.ts";
+import type { LogScope } from "./types/activity.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
@@ -157,7 +164,7 @@ export function parseAutomation(id: string, text: string): AutomationView {
 
 // ---------- GitHub I/O ----------
 
-function client(token: string, fetchImpl: FetchFn, defaults: FactoryDefaults | null = null): GitHubClient {
+function client(token: string, fetchImpl: FetchFn, defaults: FactoryDefaults | null = null, report?: GitHubClient["report"]): GitHubClient {
 	const call = async (path: string, { method = "GET", body, accept }: CallOptions = {}) => {
 		const r = await fetchImpl(`https://api.github.com${path}`, {
 			method,
@@ -185,6 +192,7 @@ function client(token: string, fetchImpl: FetchFn, defaults: FactoryDefaults | n
 		text: async (path) => (await call(path, { accept: "application/vnd.github.raw+json" })).text(),
 		send: (path, opts) => call(path, opts),
 		defaults,
+		report,
 	};
 }
 
@@ -192,10 +200,12 @@ function client(token: string, fetchImpl: FetchFn, defaults: FactoryDefaults | n
  * A client for `repo` with Feanor's own `.factory/` behind the repository's: TEMPLATE_REPO at
  * TEMPLATE_REF, which the setup pull request's files come from. Feanor's own repository has none.
  */
-async function repoClient(env: Env, repo: string, auth: AuthFn, fetchImpl: FetchFn): Promise<GitHubClient> {
-	const token = await tokenOrError(env, repo, auth);
+async function repoClient(env: Env, repo: string, auth: AuthFn, fetchImpl: FetchFn, ctx?: ExecutionContext): Promise<GitHubClient> {
+	const token = await tokenOrError(env, repo, auth, ctx);
+	const report = (where: string, e: unknown) =>
+		log(env, ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't read ${where} for ${repo}`, data: errorData(where, e) });
 	const tpl = env.TEMPLATE_REPO || "Jopgood/feanor";
-	if (tpl.toLowerCase() === repo.toLowerCase()) return client(token, fetchImpl);
+	if (tpl.toLowerCase() === repo.toLowerCase()) return client(token, fetchImpl, null, report);
 	// Signed-in reads, as in setup-pr.ts: TEMPLATE_TOKEN, else the App's token on Feanor's
 	// repository, else this repository's, which can read a public one.
 	let made: Promise<GitHubClient> | null = null;
@@ -203,7 +213,7 @@ async function repoClient(env: Env, repo: string, auth: AuthFn, fetchImpl: Fetch
 		const t = env.TEMPLATE_TOKEN || (await tokenFor(env, tpl, auth).catch(() => null)) || token;
 		return client(t, fetchImpl);
 	};
-	return client(token, fetchImpl, { repo: tpl, ref: env.TEMPLATE_REF || "main", client: () => (made ??= make()) });
+	return client(token, fetchImpl, { repo: tpl, ref: env.TEMPLATE_REF || "main", client: () => (made ??= make()) }, report);
 }
 
 /**
@@ -221,7 +231,7 @@ function factoryFiles(gh: GitHubClient, repo: string) {
 		try {
 			return await read(await d.client());
 		} catch (e) {
-			if (!missing(e)) console.log(`console defaults ${d.repo}@${d.ref}: ${errorText(e)}`);
+			if (!missing(e)) gh.report?.("Feanor's .factory defaults", e);
 			return fallback;
 		}
 	};
@@ -364,7 +374,7 @@ async function loadTasks(gh: GitHubClient, repo: string): Promise<TaskView[]> {
 		listRuns(gh, repo),
 		// The stages only draw each task's progress: a blueprint that can't be read leaves it empty.
 		cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)).catch((e: unknown) => {
-			console.log(`api blueprint ${repo}: ${errorText(e)}`);
+			gh.report?.("the blueprint", e);
 			return null;
 		}),
 	]);
@@ -424,6 +434,34 @@ const ACTIONS: Record<string, string> = {
 	stop: "console-stop",
 };
 
+/** A console action's activity: where to log, and the IDs its rows get once the task is known. */
+interface ActionTrace {
+	env: Env;
+	scope: LogScope;
+}
+
+/** The task's integration and its ID there, for its activity rows. */
+function taskIds(task: TaskView): LogScope["ids"] {
+	if (task.source !== "Linear") return { integration: "github" };
+	return { integration: "linear", external_ref: /\/issue\/([A-Z][A-Z0-9]*-\d+)/.exec(task.linearUrl ?? "")?.[1] ?? null };
+}
+
+/** Sends a console dispatch to `repo`, with its `dispatch.sent` or `dispatch.failed` row. */
+async function consoleDispatch(gh: GitHubClient, repo: string, issue: number, event_type: string, client_payload: Record<string, unknown>, trace: ActionTrace): Promise<void> {
+	try {
+		await gh.send(`/repos/${repo}/dispatches`, { method: "POST", body: { event_type, client_payload } });
+	} catch (e) {
+		const status = e instanceof GitHubError ? e.upstream : undefined;
+		logIn(trace.env, trace.scope, {
+			kind: "dispatch.failed", level: "error", outcome: "failed",
+			message: `Couldn't dispatch ${event_type} to ${repo} #${issue}`,
+			data: { event_type, ...(status === undefined ? {} : { status }), error: errorText(e).slice(0, 300) },
+		});
+		throw e;
+	}
+	logIn(trace.env, trace.scope, { kind: "dispatch.sent", level: "info", outcome: "ok", message: `Dispatched ${event_type} to ${repo} #${issue}`, data: { event_type } });
+}
+
 async function act(
 	gh: GitHubClient,
 	repo: string,
@@ -431,9 +469,11 @@ async function act(
 	action: string,
 	body: ActionBody,
 	actor: string,
+	trace: ActionTrace,
 ): Promise<{ ok: true; cancelled: number }> {
 	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
 	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
+	trace.scope.ids = { ...trace.scope.ids, ...taskIds(task) };
 	const text = body.text?.trim() ?? "";
 	if (action === "reply") {
 		if (!text) throw new ApiError(400, "Write a reply first.");
@@ -448,13 +488,7 @@ async function act(
 	if (action === "stop" && task.status !== "running")
 		throw new ApiError(409, `#${issue} is not running.`);
 
-	await gh.send(`/repos/${repo}/dispatches`, {
-		method: "POST",
-		body: {
-			event_type: ACTIONS[action],
-			client_payload: { issue, actor, ...(action === "reply" ? { text } : {}) },
-		},
-	});
+	await consoleDispatch(gh, repo, issue, ACTIONS[action] ?? action, { issue, actor, ...(action === "reply" ? { text } : {}) }, trace);
 	// Halt spend now; the console-stop run marks the state so nothing restarts.
 	const cancelled = action === "stop" ? await cancelRuns(gh, repo, issue) : 0;
 	cache.delete(`${repo}:tasks`);
@@ -579,9 +613,10 @@ const prOf = (gh: GitHubClient, repo: string, task: TaskView): Promise<PullReque
 	cached(`${repo}:pr:${task.issue}`, PR_TTL_MS, () => loadPullRequest(gh, repo, task));
 
 /** Sends the PR's latest trusted review to the factory, as the webhook path would (`github-review`). */
-async function sendReview(gh: GitHubClient, repo: string, issue: number): Promise<{ ok: true; review: number }> {
+async function sendReview(gh: GitHubClient, repo: string, issue: number, trace: ActionTrace): Promise<{ ok: true; review: number }> {
 	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
 	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
+	trace.scope.ids = { ...trace.scope.ids, ...taskIds(task) };
 	if (task.status === "failed" && task.error === "Stopped from the console")
 		throw new ApiError(409, `#${issue} was stopped.`);
 	const panel = await loadPullRequest(gh, repo, task); // fresh, never the cache
@@ -590,20 +625,14 @@ async function sendReview(gh: GitHubClient, repo: string, issue: number): Promis
 		throw new ApiError(409, `Pull request #${panel.pr.number} is ${panel.pr.state}.`);
 	if (panel.pr.fork) throw new ApiError(409, "Reviews on fork pull requests are ignored.");
 	if (!panel.review) throw new ApiError(409, `Pull request #${panel.pr.number} has no review to send.`);
-	await gh.send(`/repos/${repo}/dispatches`, {
-		method: "POST",
-		body: {
-			event_type: "github-review",
-			client_payload: {
-				issue,
-				pr: panel.pr.number,
-				review: panel.review.id,
-				reviewer: panel.review.reviewer,
-				state: panel.review.state,
-				repo,
-			},
-		},
-	});
+	await consoleDispatch(gh, repo, issue, "github-review", {
+		issue,
+		pr: panel.pr.number,
+		review: panel.review.id,
+		reviewer: panel.review.reviewer,
+		state: panel.review.state,
+		repo,
+	}, trace);
 	cache.delete(`${repo}:tasks`);
 	return { ok: true, review: panel.review.id };
 }
@@ -636,6 +665,7 @@ async function tasksForAll(
 	login: string,
 	fetchImpl: FetchFn,
 	auth: AuthFn,
+	ctx: ExecutionContext | undefined,
 	timeoutMs = ALL_TIMEOUT_MS,
 ): Promise<{ tasks: (TaskView & { repo: string })[]; errors: { repo: string; message: string }[] }> {
 	const tasks: (TaskView & { repo: string })[] = [];
@@ -643,7 +673,7 @@ async function tasksForAll(
 	await Promise.all(
 		repos.map(async (repo) => {
 			try {
-				const gh = await repoClient(env, repo, auth, fetchImpl);
+				const gh = await repoClient(env, repo, auth, fetchImpl, ctx);
 				for (const t of await withTimeout(tasksOf(gh, repo), timeoutMs)) {
 					if (!["waiting", "running", "failed"].includes(t.status)) continue;
 					const known = t.source === "GitHub" ? t.requester : null;
@@ -660,17 +690,23 @@ async function tasksForAll(
 	return { tasks, errors };
 }
 
-async function tokenOrError(env: Env, repo: string, auth: AuthFn): Promise<string> {
+async function tokenOrError(env: Env, repo: string, auth: AuthFn, ctx?: ExecutionContext): Promise<string> {
 	try {
 		return await tokenFor(env, repo, auth);
 	} catch (e) {
 		if (e instanceof ApiError) throw e;
-		console.log(`api auth error: ${errorText(e)}`);
+		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", repo, message: `No GitHub App token for ${repo}`, data: errorData("installation token", e) });
 		throw new ApiError(502, `No GitHub access to ${repo}. Is the GitHub App installed on it?`);
 	}
 }
 
-export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn = fetch, auth: AuthFn = githubAuth): Promise<Response> {
+export async function handleApi(
+	request: Request,
+	env: Env,
+	fetchImpl: FetchFn = fetch,
+	auth: AuthFn = githubAuth,
+	ctx?: ExecutionContext,
+): Promise<Response> {
 	try {
 		const session = readConsoleSession(env, request);
 		if (!session) throw new ApiError(401, "Sign in with GitHub.");
@@ -680,21 +716,28 @@ export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn =
 		const get = request.method === "GET";
 
 		if (get && parts[0] === "me" && parts.length === 1) return json({ user: login });
-		const repos = async () => visibleRepos(env, session, fetchImpl);
+		const repos = async () => visibleRepos(env, session, fetchImpl, Date.now(), ctx);
 		if (get && parts[0] === "repos" && parts.length === 1) return json({ repos: await repos() });
 		if (get && parts[0] === "tasks" && parts.length === 1 && searchParams.get("scope") === "all")
-			return json(await tasksForAll(env, await repos(), login, fetchImpl, auth));
+			return json(await tasksForAll(env, await repos(), login, fetchImpl, auth, ctx));
+		// The activity log, limited to the repositories this session sees before any filter (behavior 7).
+		if (get && parts[0] === "activity" && parts.length === 2 && parts[1] === "schema") return json(ACTIVITY_MANIFEST);
+		if (get && parts[0] === "activity" && parts.length === 1) {
+			// An empty parameter is an unset filter, as the table's serializer leaves it out.
+			const q = parseBody(ActivityQuery, Object.fromEntries([...searchParams].filter(([, v]) => v !== "")), "activity query");
+			return json(await activityPage(env.DB, q, await repos()));
+		}
 
 		if (parts[0] === "projects" || (parts[0] === "linear" && parts[1] === "teams" && parts.length === 2))
 			// A wrapper, not fetchImpl itself: projects.ts calls deps.fetch(…), and Workers' fetch called
 			// as a method of another object throws "Illegal invocation".
-			return await handleProjects(request, env, session, parts, { fetch: (url, init) => fetchImpl(url, init), auth, jwt: appJwt });
+			return await handleProjects(request, env, session, parts, { fetch: (url, init) => fetchImpl(url, init), auth, jwt: appJwt, ctx });
 
 		if (parts[0] !== "repos" || parts.length < 4) throw new ApiError(404, "Not found.");
 		const want = `${parts[1]}/${parts[2]}`.toLowerCase();
 		const repo = (await repos()).find((r) => r.toLowerCase() === want);
 		if (!repo) throw new ApiError(404, "Not found.");
-		const gh = await repoClient(env, repo, auth, fetchImpl);
+		const gh = await repoClient(env, repo, auth, fetchImpl, ctx);
 		const rest = parts.slice(3);
 
 		if (get) {
@@ -722,19 +765,37 @@ export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn =
 		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 3 && (ACTIONS[action] || action === "review")) {
 			const issue = Number(rest[1]);
 			if (!Number.isInteger(issue) || issue < 1) throw new ApiError(400, "Bad issue number.");
-			if (action === "review") return json(await sendReview(gh, repo, issue));
-			// No body, or one that isn't JSON, is an empty one; JSON of the wrong shape is a 400.
-			let body: unknown = {};
+			const trace: ActionTrace = { env, scope: { ctx, source: "console", ids: { repo, issue } } };
 			try {
-				body = await request.json();
-			} catch {}
-			return json(await act(gh, repo, issue, action, parseBody(ActionBody, body, "request body"), login));
+				let out: unknown;
+				if (action === "review") out = await sendReview(gh, repo, issue, trace);
+				else {
+					// No body, or one that isn't JSON, is an empty one; JSON of the wrong shape is a 400.
+					let body: unknown = {};
+					try {
+						body = await request.json();
+					} catch {}
+					out = await act(gh, repo, issue, action, parseBody(ActionBody, body, "request body"), login, trace);
+				}
+				logIn(env, trace.scope, { kind: "console.action", level: "info", outcome: "ok", message: `Console ${action} on ${repo} #${issue}`, data: { action } });
+				return json(out);
+			} catch (e) {
+				// A refusal (4xx) is the console's own answer, from a template; anything else failed.
+				const status = e instanceof StatusError ? e.status : e instanceof BodyError ? 400 : 500;
+				const refused = status < 500;
+				logIn(env, trace.scope, {
+					kind: "console.action", level: refused ? "info" : "error", outcome: refused ? "blocked" : "failed",
+					message: refused ? `Console ${action} on ${repo} #${issue} was refused` : `Console ${action} on ${repo} #${issue} failed`,
+					data: { action, status, ...(e instanceof StatusError && refused ? { reason: e.message.slice(0, 200) } : {}) },
+				});
+				throw e;
+			}
 		}
 		throw new ApiError(404, "Not found.");
 	} catch (e) {
 		if (e instanceof StatusError) return json({ error: e.message }, e.status);
 		if (e instanceof BodyError) return json({ error: e.message }, 400);
-		console.log(`api error: ${errorText(e)}`);
+		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", message: "Unexpected error in the console API", data: errorData("api", e) });
 		return json({ error: "Unexpected error in the console API." }, 500);
 	}
 }

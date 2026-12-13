@@ -133,7 +133,8 @@ test("/api: a bad GitHub response is logged and gives the existing 500", async (
 	const r = await api("/api/repos/o/r/runs", { method: "GET" }, fetchImpl);
 	assert.equal(r.status, 500);
 	assert.deepEqual(await r.json(), { error: "Unexpected error in the console API." });
-	assert.ok(logs.some((l) => /^api error: GitHub workflow runs: .*at workflow_runs\[0\]\.id/s.test(l)), logs.join("\n"));
+	// One JSON line, as Workers Logs reads it: the template message, and the schema error in `data`.
+	assert.ok(logs.some((l) => /"message":"Unexpected error in the console API".*GitHub workflow runs: .*at workflow_runs\[0\]\.id/s.test(l)), logs.join("\n"));
 });
 
 // ---------- cookies ----------

@@ -14,11 +14,12 @@
 //
 // The secret's body is never logged and nothing about it is stored.
 import { parse } from "../../runner/schemas/parse.ts";
-import { parseBody } from "./body.ts";
+import { BodyError, parseBody } from "./body.ts";
 import { forgetVisible, signInAgain } from "./console-auth.ts";
 import { decrypt } from "./crypto.ts";
 import { all, first } from "./db.ts";
 import { errorText, StatusError } from "./errors.ts";
+import { errorData, log } from "./log.ts";
 import { installationInfo, installationSettingsUrl, permissionGaps } from "./github-app.ts";
 import { teamsOf } from "./linear-teams.ts";
 import { LinkBody, MergeBody, SECRET_NAMES, SecretBody } from "./schemas/api.ts";
@@ -116,7 +117,7 @@ async function checkManage(env: Env, user: Pick<ConsoleSession, "tok">, repo: st
 		return r.permissions?.admin ? row.id : null;
 	} catch (e) {
 		if (e instanceof StatusError && e.status === 401) throw e;
-		console.log(`canManage ${repo}: ${errorText(e)}`);
+		log(env, deps.ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't check who can manage ${repo}`, data: errorData("canManage", e) });
 		return null;
 	}
 }
@@ -160,11 +161,11 @@ async function listProjects(env: Env, session: ConsoleSession, deps: ProjectDeps
 // ---------- the state of every step (behaviors 4–7) ----------
 
 /** A step's value, or its error, so one failing step leaves the others (behavior 13). */
-async function step<T>(name: string, load: () => Promise<T>): Promise<Step<T>> {
+async function step<T>(name: string, load: () => Promise<T>, report: (name: string, e: unknown) => void): Promise<Step<T>> {
 	try {
 		return await load();
 	} catch (e) {
-		console.log(`project ${name}: ${errorText(e)}`);
+		report(name, e);
 		return { error: e instanceof StatusError ? e.message : `Couldn't load ${name}.` };
 	}
 }
@@ -188,12 +189,14 @@ async function otherOrgLinks(env: Env, org: string | undefined, repo: string): P
 }
 
 async function projectState(env: Env, session: ConsoleSession, repo: string, installationId: number, origin: string, deps: ProjectDeps): Promise<ProjectState> {
+	const report = (name: string, e: unknown) =>
+		log(env, deps.ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't load ${name} for ${repo}`, data: errorData("project state", e) });
 	const permissions = await step("the permissions", async () =>
 		permissionGaps(await installationInfo(env, installationId, deps.fetch, deps.jwt)),
-	);
+	report);
 	const [setup, secret, links, others] = await Promise.all([
-		step("the setup pull request", () => setupPrState(env, repo, origin, deps.auth)),
-		step("the secret", () => secretState(env, repo, permissions, deps)),
+		step("the setup pull request", () => setupPrState(env, repo, origin, deps.auth), report),
+		step("the secret", () => secretState(env, repo, permissions, deps), report),
 		session.org ? linksOf(env, session.org, repo) : Promise.resolve([]),
 		otherOrgLinks(env, session.org, repo),
 	]);
@@ -279,10 +282,10 @@ async function setSecret(env: Env, repo: string, body: unknown, deps: ProjectDep
 
 // ---------- Linear teams ----------
 
-async function linearTeams(env: Env, session: ConsoleSession): Promise<Response> {
+async function linearTeams(env: Env, session: ConsoleSession, ctx: ExecutionContext | undefined): Promise<Response> {
 	if (!session.org) return json({ org: null, installed: false, teams: [] });
 	const teams = await teamsOf(env, session.org).catch((e: unknown) => {
-		console.log(`linear teams: ${errorText(e)}`);
+		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", integration: "linear", account: session.org, message: "Couldn't read the Linear teams", data: errorData("linear teams", e) });
 		throw new StatusError(502, "Couldn't read the Linear teams.");
 	});
 	return json({
@@ -297,6 +300,15 @@ async function linearTeams(env: Env, session: ConsoleSession): Promise<Response>
 /** The request's JSON body, or undefined (which every body schema refuses with a 400). */
 const bodyOf = (request: Request): Promise<unknown> => request.json().catch(() => undefined);
 
+/** The changes a project takes, by method and route, and the action each is logged as. */
+const PROJECT_ACTIONS: Record<string, string> = {
+	"PUT link": "project link",
+	"DELETE link": "project unlink",
+	"POST setup-pr": "project setup-pr",
+	"POST setup-pr/merge": "project setup-pr merge",
+	"PUT secret": "project secret",
+};
+
 export async function handleProjects(request: Request, env: Env, session: ConsoleSession, parts: string[], deps: ProjectDeps): Promise<Response> {
 	const url = new URL(request.url);
 	const method = request.method;
@@ -306,7 +318,7 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 		if (origin && origin !== url.origin) throw new StatusError(403, "Bad origin.");
 	}
 	if (parts[0] === "linear") {
-		if (method === "GET") return linearTeams(env, session);
+		if (method === "GET") return linearTeams(env, session, deps.ctx);
 		throw notFound();
 	}
 	if (parts.length === 1) {
@@ -318,13 +330,37 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 	const rest = parts.slice(3).join("/");
 
 	if (method === "GET" && rest === "") return json(await projectState(env, session, repo, installationId, url.origin, deps));
+	if (method === "GET" && rest === "secret-key") return secretKey(env, repo, deps);
+	if (method === "GET") throw notFound();
+	// A change to the project: each is a console action, with its outcome. The secret's value is never logged.
+	const action = PROJECT_ACTIONS[`${method} ${rest}`];
+	if (!action) throw notFound();
+	try {
+		const r = await changeProject(request, env, session, repo, rest, deps);
+		log(env, deps.ctx, { level: "info", source: "console", kind: "console.action", outcome: "ok", repo, message: `Console ${action} on ${repo}`, data: { action, status: r.status } });
+		return r;
+	} catch (e) {
+		const status = e instanceof StatusError ? e.status : e instanceof BodyError ? 400 : 500;
+		const refused = status < 500;
+		log(env, deps.ctx, {
+			level: refused ? "info" : "error", source: "console", kind: "console.action", outcome: refused ? "blocked" : "failed", repo,
+			message: refused ? `Console ${action} on ${repo} was refused` : `Console ${action} on ${repo} failed`,
+			data: { action, status },
+		});
+		throw e;
+	}
+}
+
+async function changeProject(request: Request, env: Env, session: ConsoleSession, repo: string, rest: string, deps: ProjectDeps): Promise<Response> {
+	const url = new URL(request.url);
+	const method = request.method;
 	if (method === "PUT" && rest === "link") return link(env, session, repo, await bodyOf(request));
 	if (method === "DELETE" && rest === "link") return unlink(env, session, repo);
 	if (method === "POST" && rest === "setup-pr") {
 		try {
 			return json({ pr: await openTemplatePr(env, repo, url.origin, deps.auth) });
 		} catch (e) {
-			console.log(`setup pr ${repo}: ${errorText(e)}`);
+			log(env, deps.ctx, { level: "error", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't open the setup pull request on ${repo}`, data: errorData("setup pr", e) });
 			throw new StatusError(502, `Couldn't open the setup pull request: ${errorText(e)}`);
 		}
 	}
@@ -335,11 +371,10 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 		} catch (e) {
 			// 400 and 409 are the step's own errors (not a setup PR, blocked, or refused by GitHub).
 			if (e instanceof StatusError && (e.status === 400 || e.status === 409)) throw e;
-			console.log(`merge ${repo}#${b.number}: ${errorText(e)}`);
+			log(env, deps.ctx, { level: "error", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't merge the setup pull request on ${repo}`, data: errorData("setup pr merge", e) });
 			throw new StatusError(502, e instanceof StatusError ? e.message : "Couldn't merge the pull request.");
 		}
 	}
-	if (method === "GET" && rest === "secret-key") return secretKey(env, repo, deps);
 	if (method === "PUT" && rest === "secret") return setSecret(env, repo, await bodyOf(request), deps);
 	throw notFound();
 }

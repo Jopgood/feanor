@@ -22,8 +22,8 @@ import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { agentConfig, installationToken, linkedOrg } from "./config.ts";
 import { all, first } from "./db.ts";
-import { errorText } from "./errors.ts";
 import { handleIssue } from "./issue.ts";
+import { errorData, logIn, withIds } from "./log.ts";
 import { gql, postActivity } from "./linear-agent.ts";
 import { AgentSessionRow, OrgRow } from "./schemas/d1.ts";
 import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
@@ -31,6 +31,7 @@ import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
 import { handleBudget, handleSteps, handleTrace } from "./steps.ts";
 import { handleSubIssues } from "./sub-issues.ts";
+import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
 const ISSUER = "https://token.actions.githubusercontent.com";
@@ -53,7 +54,12 @@ async function jwk(kid: string | undefined, now: number): Promise<Jwk | undefine
 const part = (s: string): unknown => JSON.parse(Buffer.from(s, "base64url").toString());
 
 /** Verifies an Actions OIDC token for `audience`; returns its claims, or null. */
-export async function verifyOidc(token: string, audience: string, now: number = Date.now()): Promise<OidcClaims | null> {
+export async function verifyOidc(
+	token: string,
+	audience: string,
+	now: number = Date.now(),
+	onUpstreamError: (e: SchemaError) => void = () => {},
+): Promise<OidcClaims | null> {
 	try {
 		const [h, p, s, extra] = String(token).split(".");
 		if (!h || !p || !s || extra !== undefined) return null;
@@ -74,7 +80,7 @@ export async function verifyOidc(token: string, audience: string, now: number = 
 		return c;
 	} catch (e) {
 		// A bad JWKS response is GitHub's, not the caller's: logged, and the token is refused.
-		if (e instanceof SchemaError) console.log(e.message);
+		if (e instanceof SchemaError) onUpstreamError(e);
 		return null;
 	}
 }
@@ -90,7 +96,7 @@ async function workspaceFor(env: Env, repo: string): Promise<string | null> {
 const UPLOADS = "https://uploads.linear.app/";
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-async function handleAttachment(request: Request, env: Env, repo: string): Promise<Response> {
+async function handleAttachment(request: Request, env: Env, scope: LogScope, repo: string): Promise<Response> {
 	const url = new URL(request.url).searchParams.get("url") ?? "";
 	let u: URL;
 	try {
@@ -107,7 +113,7 @@ async function handleAttachment(request: Request, env: Env, repo: string): Promi
 	try {
 		r = await fetch(u, { headers: { Authorization: `Bearer ${cfg.appToken}` } });
 	} catch (e) {
-		console.log(`runner attachment ${repo}: ${errorText(e)}`);
+		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't fetch a Linear attachment for the runner", data: errorData("runner attachment", e) });
 		return text("linear fetch failed", 502);
 	}
 	if (!r.ok) return text(`linear returned ${r.status}`, r.status === 404 ? 404 : 502);
@@ -144,70 +150,88 @@ export function isFactoryWorkflow(claims: OidcClaims, env: Env): boolean {
  * The repository of a request's verified OIDC token, lowercased; else the response refusing it:
  * 401 without a valid token, 403 for a valid token from any workflow but Feanor's.
  */
-async function callerRepo(request: Request, env: Env): Promise<string | Response> {
+async function callerRepo(request: Request, env: Env, scope: LogScope): Promise<string | Response> {
 	const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
-	const claims = bearer && (await verifyOidc(bearer, new URL(request.url).origin));
+	const claims =
+		bearer &&
+		(await verifyOidc(bearer, new URL(request.url).origin, Date.now(), (e) =>
+			logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "GitHub's Actions JWKS didn't parse", data: errorData("oidc jwks", e) }),
+		));
 	if (!claims) return text("unauthorized", 401);
 	if (!isFactoryWorkflow(claims, env)) {
-		console.log(`runner: refused ${claims.repository} ${claims.job_workflow_ref ?? "(no job_workflow_ref)"} on ${claims.event_name ?? "(no event)"}`);
+		// The token is valid, so its claims are GitHub's: the repository, and the workflow by its plain name.
+		logIn(env, withIds(scope, { repo: claims.repository }), {
+			kind: "error", level: "warn", outcome: "blocked",
+			message: `Refused a runner call from a workflow that isn't Feanor's (${claims.repository})`,
+			data: { where: "runner auth", error: `${claims.job_workflow_ref ?? "(no job_workflow_ref)"} on ${claims.event_name ?? "(no event)"}`.slice(0, 300) },
+		});
 		return text("only the Feanor factory workflow may call the relay", 403);
 	}
 	return claims.repository.toLowerCase();
 }
 
-export async function handleRunner(request: Request, env: Env, body: string): Promise<Response> {
+export async function handleRunner(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
 	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
+	let scope: LogScope = { ctx, source: "runner" };
 	if (route === "attachment") {
 		if (request.method !== "GET") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env);
+		const repo = await callerRepo(request, env, scope);
 		if (repo instanceof Response) return repo;
-		return handleAttachment(request, env, repo);
+		scope = withIds(scope, { repo });
+		return handleAttachment(request, env, scope, repo);
 	}
 	if (route === "issue") {
 		if (request.method !== "GET") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env);
+		const repo = await callerRepo(request, env, scope);
 		if (repo instanceof Response) return repo;
-		return handleIssue(request, env, repo);
+		scope = withIds(scope, { repo });
+		return handleIssue(request, env, scope, repo);
 	}
 	if (route === "steps") {
 		if (request.method !== "GET") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env);
+		const repo = await callerRepo(request, env, scope);
 		if (repo instanceof Response) return repo;
+		scope = withIds(scope, { repo });
 		return handleSteps(request, env, repo);
 	}
 	if (route === "trace") {
 		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env);
+		const repo = await callerRepo(request, env, scope);
 		if (repo instanceof Response) return repo;
+		scope = withIds(scope, { repo });
 		return handleTrace(env, repo, body);
 	}
 	if (route === "budget") {
 		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env);
+		const repo = await callerRepo(request, env, scope);
 		if (repo instanceof Response) return repo;
+		scope = withIds(scope, { repo });
 		return handleBudget(env, repo, body);
 	}
 	if (route === "sub-issues") {
 		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env);
+		const repo = await callerRepo(request, env, scope);
 		if (repo instanceof Response) return repo;
-		return handleSubIssues(env, repo, body);
+		scope = withIds(scope, { repo });
+		return handleSubIssues(env, scope, repo, body);
 	}
 	if (route === "token") {
 		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env);
+		const repo = await callerRepo(request, env, scope);
 		if (repo instanceof Response) return repo;
+		scope = withIds(scope, { repo });
 		try {
 			// Scoped to the token's own repository; never logged.
 			return Response.json({ token: await installationToken(env, repo) }, { headers: { "cache-control": "no-store" } });
 		} catch (e) {
-			console.log(`runner token ${repo}: ${errorText(e)}`);
+			logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: `No installation token for ${repo}`, data: errorData("runner token", e) });
 			return text("no installation token for this repository", 404);
 		}
 	}
 	if (!["message", "activity", "state"].includes(route)) return text("not found", 404);
-	const repo = await callerRepo(request, env);
+	const repo = await callerRepo(request, env, scope);
 	if (repo instanceof Response) return repo;
+	scope = withIds(scope, { repo });
 
 	let json: unknown;
 	try {
@@ -225,6 +249,7 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 			)
 		: null;
 	if (!session) return text("no session for this repository and issue", 404);
+	scope = withIds(scope, { issue, integration: "linear", external_session: session.agent_session_id ?? null });
 	const cfg = await agentConfig(env, await workspaceFor(env, repo));
 	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 404);
 
@@ -246,7 +271,7 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 			// select signal, it is logged and the question is posted without it.
 			await (options.length
 				? postActivity(cfg.appToken, sessionId, { ...act, options }).catch((e: unknown) => {
-						console.log(`runner activity options ${repo}#${issue}: ${errorText(e)}`);
+						logIn(env, scope, { kind: "error", level: "warn", outcome: "failed", message: "Linear refused a question's choices; posted it without them", data: errorData("runner activity options", e) });
 						return postActivity(cfg.appToken, sessionId, act);
 					})
 				: postActivity(cfg.appToken, sessionId, act));
@@ -258,7 +283,7 @@ export async function handleRunner(request: Request, env: Env, body: string): Pr
 		return text("ok");
 	} catch (e) {
 		if (e instanceof BodyError) throw e;
-		console.log(`runner ${route} ${repo}#${issue}: ${errorText(e)}`);
+		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: `Couldn't post the runner's ${route} to Linear`, data: errorData(`runner ${route}`, e) });
 		return text("linear post failed", 502);
 	}
 }

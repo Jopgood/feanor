@@ -110,7 +110,7 @@ const request = (payload: unknown, delivery: string, sig?: string) => {
 const post = async (env: TestEnv, payload: unknown, { delivery = "d1", sig }: { delivery?: string; sig?: string } = {}) => {
 	const ctx = fakeCtx();
 	const answer = await relay.fetch(request(payload, delivery, sig), env, ctx);
-	const [outcome] = await ctx.settled();
+	const outcome = (await ctx.settled()).find((v) => v instanceof Response); // the work's answer, among the log inserts
 	return outcome instanceof Response ? outcome : answer;
 };
 const dispatches = (calls: Call[]) => calls.filter((c) => c.url.includes("/dispatches"));
@@ -157,7 +157,7 @@ test("Linear is answered before the work runs, so its timeout can't cancel it", 
 	assert.equal(await answer.text(), "accepted");
 	assert.equal(dispatches(calls).length, 0);
 	release();
-	const [outcome] = await ctx.settled();
+	const outcome = (await ctx.settled()).find((v) => v instanceof Response); // the work's answer, among the log inserts
 	assert.ok(outcome instanceof Response && (await outcome.text()) === "dispatched");
 	assert.equal(dispatches(calls).length, 1);
 	assert.equal(env.DB.raw.prepare("select done from events").get()?.done, 1);
@@ -442,4 +442,51 @@ test("a failed move is logged and the run still dispatches", async (t) => {
 	fake.updateFails = true;
 	assert.equal((await post(env, event())).status, 202);
 	assert.equal(dispatches(calls).length, 1);
+});
+
+// ---------- activity rows ----------
+
+const activityRows = (env: TestEnv) =>
+	env.DB.raw.prepare("SELECT kind, outcome, source, integration, account, external_ref, external_session, repo, issue, delivery_id, message, data FROM activity ORDER BY id").all();
+
+test("a session writes webhook.received and dispatch.sent with the task's IDs, and never the prompt or issue text", async (t) => {
+	const { env } = await setup(t);
+	const issue = { id: "iss1", identifier: "JOP-1", title: "SECRET TITLE", url: "https://linear.app/x", description: "SECRET DESCRIPTION" };
+	await post(env, event({}, { issue, comment: { body: "SECRET PROMPT" } }));
+	const rows = activityRows(env);
+	assert.deepEqual(rows.map((r) => r.kind), ["webhook.received", "dispatch.sent"]);
+	for (const r of rows) {
+		assert.equal(r.source, "linear");
+		assert.equal(r.integration, "linear");
+		assert.equal(r.account, "org1");
+		assert.equal(r.external_ref, "JOP-1");
+		assert.equal(r.external_session, "sess1");
+		assert.equal(r.delivery_id, "d1");
+	}
+	assert.equal(rows[1]?.repo, "o/r");
+	assert.equal(rows[1]?.issue, 7);
+	assert.deepEqual(JSON.parse(String(rows[0]?.data)), { event: "AgentSessionEvent", action: "created" });
+	assert.ok(!/SECRET/.test(JSON.stringify(rows)), JSON.stringify(rows));
+});
+
+test("a bad signature is webhook.rejected; a guest, a duplicate and an unlinked team are webhook.ignored", async (t) => {
+	const { env } = await setup(t);
+	await post(env, event(), { sig: "nope" });
+	await post(env, event({}, { creator: { id: "g", name: "Guest", guest: true } }), { delivery: "g1" });
+	await post(env, event(), { delivery: "d2" });
+	await post(env, event(), { delivery: "d2" });
+	env.DB.raw.exec("DELETE FROM links");
+	env.DB.raw.exec("DELETE FROM sessions");
+	await post(env, event(), { delivery: "d3" });
+	const rows = activityRows(env).map((r) => `${r.kind}:${r.delivery_id ?? "-"}:${r.data ? JSON.parse(String(r.data)).reason ?? "" : ""}`);
+	assert.deepEqual(rows, [
+		"webhook.rejected:-:bad signature",
+		"webhook.received:g1:",
+		"webhook.ignored:g1:guest",
+		"webhook.received:d2:",
+		"dispatch.sent:d2:",
+		"webhook.ignored:d2:duplicate",
+		"webhook.received:d3:",
+		"webhook.ignored:d3:team not linked",
+	]);
 });

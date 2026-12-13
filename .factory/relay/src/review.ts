@@ -9,11 +9,12 @@ import { githubAuth } from "./config.ts";
 import { first } from "./db.ts";
 import { firstDelivery, forgetDelivery } from "./deliveries.ts";
 import { sendDispatch } from "./dispatch.ts";
-import { errorText } from "./errors.ts";
+import { errorData, logIn, withIds } from "./log.ts";
 import { AnyRow } from "./schemas/d1.ts";
 import { SubmittedReviewEvent } from "./schemas/github-webhooks.ts";
 import type { PullRequestReviewEvent } from "./schemas/github-webhooks.ts";
 import { Issue, IssueComments, Issues, ReviewComments } from "./schemas/github.ts";
+import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 import type { GetFn } from "./types/github.ts";
 
@@ -98,28 +99,43 @@ async function hasContent(r: SubmittedReviewEvent["review"], get: GetFn, repo: s
 	return c.ok && parse(ReviewComments, await c.json(), "GitHub review comments").length > 0;
 }
 
-export async function handleReview(env: Env, event: PullRequestReviewEvent, delivery: string | null): Promise<Response> {
+export async function handleReview(
+	env: Env,
+	event: PullRequestReviewEvent,
+	delivery: string | null,
+	scope: LogScope = { ctx: undefined, source: "github" },
+): Promise<Response> {
+	// Each reason is Feanor's own words, so it can go in the row as well as the answer.
+	const ignored = (why: string) => {
+		logIn(env, scope, { kind: "webhook.ignored", level: "info", outcome: "skipped", message: `Ignored a pull request review: ${why}`, data: { event: "pull_request_review", reason: why } });
+		return text(`ignored: ${why}`);
+	};
 	const why = ignoreReview(event);
-	if (why) return text(`ignored: ${why}`);
+	if (why) return ignored(why);
 	const p = parseBody(SubmittedReviewEvent, event, "GitHub pull_request_review webhook");
 	const { review: r, pull_request: pr } = p;
 	const repo = p.repository.full_name.toLowerCase();
+	scope = withIds(scope, { repo, integration: "github" });
 	const id = delivery ?? `review:${r.id}`;
-	if (!(await firstDelivery(env, id))) return text("duplicate");
+	if (!(await firstDelivery(env, id))) {
+		logIn(env, scope, { kind: "webhook.ignored", level: "info", outcome: "skipped", message: "Ignored a pull request review: duplicate", data: { event: "pull_request_review", reason: "duplicate" } });
+		return text("duplicate");
+	}
 	try {
 		const installed = await env.DB.prepare("SELECT 1 AS x FROM installations WHERE repo = ?").bind(repo).first();
-		if (!installed) return text("ignored: not installed");
+		if (!installed) return ignored("not installed");
 		const get = api((await githubAuth(env, repo)).token);
-		if (!(await hasContent(r, get, repo, pr.number))) return text("ignored: empty approval");
+		if (!(await hasContent(r, get, repo, pr.number))) return ignored("empty approval");
 		const issue = await taskForPullRequest(env, repo, pr, get);
-		if (!issue) return text("ignored: no task");
+		if (!issue) return ignored("no task");
+		scope = withIds(scope, { issue });
 		const res = await sendDispatch(env, "github-review", {
 			issue, pr: pr.number, review: r.id, reviewer: r.user.login, state: r.state, repo,
-		}, repo);
+		}, repo, scope);
 		if (!res.ok) throw new Error(`dispatch ${res.status}`);
 		return text("dispatched", 202);
 	} catch (e) {
-		console.log(`review ${r.id}: ${errorText(e)}`);
+		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't send a pull request review to its task", data: errorData("review", e) });
 		await forgetDelivery(env, id);
 		return text("dispatch failed", 502);
 	}
