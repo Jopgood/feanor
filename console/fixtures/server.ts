@@ -5,7 +5,7 @@
 //
 //   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
 //
-// FIXTURES_EMPTY=1 seeds no tasks or runs, FIXTURES_NO_REPOS=1 links no repositories,
+// FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 links no repositories,
 // FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURES_NO_LINEAR=1 leaves the
 // session without a Linear workspace (Connect Linear), FIXTURE_USER names the fake user.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -19,6 +19,7 @@ import { writeState } from "../../.factory/runner/state.ts";
 import type { TaskState } from "../../.factory/runner/schemas/state.ts";
 import type { Env } from "../../.factory/relay/src/types/env.ts";
 import type { AuthFn } from "../../.factory/relay/src/types/config.ts";
+import { seedActivity } from "./activity.ts";
 import { appPrivateKey, isProject, linear, ORG, projectsGitHub, secretBodyProblem, seedProjects } from "./projects.ts";
 import type { Dispatch, FixtureIssue, FixturePull, FixtureRepo, FixtureRun, GitHubBody, ProjectBody } from "./types/fixtures.ts";
 
@@ -256,6 +257,18 @@ const KEY = "fixtures";
 const DB = d1();
 await seedProjects(DB.raw, KEY, !process.env.FIXTURES_NO_REPOS);
 if (!process.env.FIXTURES_EMPTY) seedSteps(DB.raw);
+// The activity log: `/api/activity` runs the relay's SQL (activity-query.ts) over these rows.
+if (!process.env.FIXTURES_EMPTY) {
+	const tasks = Object.entries(DATA).flatMap(([repo, { issues }]) =>
+		issues.map((i) => ({
+			repo,
+			issue: i.number,
+			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state.request ?? "")?.[1] ?? (i.state.linear ? `JOP-${i.number}` : null),
+			org: ORG,
+		})),
+	);
+	console.log(`Seeded ${seedActivity(DB.raw, tasks, ORG)} activity rows`);
+}
 
 /** Step traces for the seeded tasks, as the runner would post them to `/runner/trace`. */
 function seedSteps(db: typeof DB.raw): void {

@@ -36,3 +36,16 @@ jobs:
       - run: pnpm install --dir console --frozen-lockfile
       - run: pnpm --dir console build
       - run: pnpm --dir console test
+      # GET /api/activity against the data-table-filters list contract (specs/observability.md), on
+      # the fixtures server's seeded rows. Their repository is pinned to a commit and installs no scripts.
+      - name: Activity API conformance
+        env:
+          DTF_SHA: b3a62016747e9c5c5ab4bd5035bb89fa18801f9a
+        run: |
+          PORT=8790 node console/fixtures/server.ts > "$RUNNER_TEMP/fixtures.log" 2>&1 &
+          git init -q "$RUNNER_TEMP/dtf"
+          git -C "$RUNNER_TEMP/dtf" fetch -q --depth 1 https://github.com/openstatusHQ/data-table-filters "$DTF_SHA"
+          git -C "$RUNNER_TEMP/dtf" checkout -q FETCH_HEAD
+          pnpm --dir "$RUNNER_TEMP/dtf" install --filter '@dtf/registry...' --frozen-lockfile --ignore-scripts --silent
+          for i in $(seq 30); do curl -sf http://localhost:8790/api/activity/schema > /dev/null && break; sleep 1; done
+          pnpm --dir "$RUNNER_TEMP/dtf" --filter @dtf/registry --silent conformance http://localhost:8790/api/activity/schema

@@ -14,7 +14,8 @@ import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { exchangeCode } from "./config.ts";
 import { decrypt, encrypt } from "./crypto.ts";
 import { all, first } from "./db.ts";
-import { errorText, StatusError } from "./errors.ts";
+import { StatusError } from "./errors.ts";
+import { errorData, log } from "./log.ts";
 import { safeNext } from "./github-install.ts";
 import { gql } from "./linear-agent.ts";
 import { ConsoleSession } from "./schemas/cookies.ts";
@@ -96,6 +97,7 @@ export async function visibleRepos(
 	user: Pick<ConsoleSession, "id" | "tok">,
 	fetchImpl: FetchFn = fetch,
 	now: number = Date.now(),
+	ctx?: ExecutionContext,
 ): Promise<string[]> {
 	const hit = visible.get(user.id);
 	if (hit && now - hit.at < VISIBLE_TTL_MS) return hit.repos;
@@ -120,7 +122,8 @@ export async function visibleRepos(
 				return p.push || p.maintain || p.admin ? repo : null;
 			} catch (e) {
 				if (e instanceof StatusError) throw e;
-				if (e instanceof SchemaError) console.log(e.message);
+				if (e instanceof SchemaError)
+					log(env, ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `GitHub's answer for ${repo} didn't parse`, data: errorData("visible repos", e) });
 				return null;
 			}
 		}),
@@ -152,12 +155,16 @@ const signedOut = () =>
 		{ headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
 	);
 
-export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: FetchFn = fetch): Promise<Response> {
+export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: FetchFn = fetch, ctx?: ExecutionContext): Promise<Response> {
+	const schemaError = (where: string) => (e: unknown) => {
+		if (e instanceof SchemaError)
+			log(env, ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", message: "A GitHub sign-in answer didn't parse", data: errorData(where, e) });
+	};
 	const url = new URL(request.url);
 	// Not back to "/": that signs in again at once, since GitHub skips the prompt for an authorized App.
 	if (url.pathname === "/console/auth/signout") return redirect("/console/auth/signedout", clear(COOKIE, "/"));
 	if (url.pathname === "/console/auth/signedout") return signedOut();
-	if (url.pathname === "/console/auth/linear" || url.pathname === "/console/auth/linear/callback") return connectLinear(request, env);
+	if (url.pathname === "/console/auth/linear" || url.pathname === "/console/auth/linear/callback") return connectLinear(request, env, ctx);
 	if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_CLIENT_SECRET || !env.TOKEN_ENCRYPTION_KEY)
 		return text("GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET and TOKEN_ENCRYPTION_KEY must be set.", 500);
 	const redirectUri = `${url.origin}/console/auth/callback`;
@@ -183,14 +190,14 @@ export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: F
 			headers: { ...GH, "Content-Type": "application/json" },
 			body: JSON.stringify({ client_id: env.GITHUB_APP_CLIENT_ID, client_secret: env.GITHUB_APP_CLIENT_SECRET, code, redirect_uri: redirectUri }),
 		}).then(async (r) => parse(OAuthToken, await r.json(), "GitHub OAuth token response")).catch((e: unknown): OAuthToken => {
-			if (e instanceof SchemaError) console.log(e.message);
+			schemaError("oauth token")(e);
 			return {}; // no access_token: the existing "rejected" answer
 		});
 		if (!t.access_token) return text("GitHub rejected the code. Start again.", 400);
 		const me = await fetchImpl("https://api.github.com/user", {
 			headers: { ...GH, Authorization: `Bearer ${t.access_token}` },
 		}).then(async (r) => (r.ok ? parse(User, await r.json(), "GitHub user") : null)).catch((e: unknown) => {
-			if (e instanceof SchemaError) console.log(e.message);
+			schemaError("github user")(e);
 			return null;
 		});
 		if (!me?.login || !me.id) return text("Could not read your GitHub account.", 502);
@@ -219,7 +226,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
  * in. That workspace must have added Feanor (`workspaces`); then it is stored in the console cookie.
  * The user's Linear token is used once and not kept.
  */
-async function connectLinear(request: Request, env: Env): Promise<Response> {
+async function connectLinear(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {
 	const url = new URL(request.url);
 	const session = readConsoleSession(env, request);
 	if (!session) return redirect(`/console/auth/start?next=${encodeURIComponent(ADD)}`);
@@ -244,7 +251,7 @@ async function connectLinear(request: Request, env: Env): Promise<Response> {
 		const t = await exchangeCode(env, code, redirectUri);
 		org = parse(Organization, await gql(t.access_token, "{ organization { id name } }"), "Linear organization").organization;
 	} catch (e) {
-		console.log(`connect linear: ${errorText(e)}`);
+		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", integration: "linear", message: "Connect Linear failed", data: errorData("connect linear", e) });
 		return page(`<p>Linear didn't accept the sign-in. <a href="/console/auth/linear">Try again</a>.</p>`, 502);
 	}
 	const installed = await first(AnyRow, env.DB.prepare("SELECT 1 FROM workspaces WHERE linear_org_id = ?").bind(org.id), "workspaces");

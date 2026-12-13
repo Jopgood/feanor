@@ -96,3 +96,11 @@ export interface ProjectBody {
 	encrypted_value?: string;
 	key_id?: string;
 }
+
+/** A task the seeded activity tells the story of: `ref` is its Linear identifier, or null for a GitHub task. */
+export interface SeedTask {
+	repo: string;
+	issue: number;
+	ref: string | null;
+	org: string;
+}

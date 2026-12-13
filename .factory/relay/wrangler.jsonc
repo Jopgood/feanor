@@ -71,4 +71,6 @@
 	// TEMPLATE_REPO (default Jopgood/feanor), TEMPLATE_REF (default main) and optionally TEMPLATE_TOKEN
 	// choose where the setup pull request reads the template from.
 	// Optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.
+	// Activity log (migrations/0006_activity.sql): every row is also printed as one JSON line to Workers
+	// Logs. `debug` rows are dropped unless the LOG_DEBUG var is set (to anything but 0 or false).
 }

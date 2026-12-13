@@ -30,6 +30,9 @@ export interface Env {
 	TEMPLATE_REF?: string;
 	TEMPLATE_TOKEN?: string;
 
+	/** Keep `debug` activity rows (a var), when set to something other than 0 or false. Off by default (src/log.ts). */
+	LOG_DEBUG?: string;
+
 	/** A Standard Webhooks `whsec_` secret; enables /error-monitor. */
 	MONITOR_WEBHOOK_SECRET?: string;
 }

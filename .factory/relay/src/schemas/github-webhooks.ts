@@ -8,6 +8,8 @@ const Repos = z.array(Repo).nullish();
 export const GitHubWebhook = z.looseObject({
 	action: z.string().optional(),
 	installation: z.looseObject({ id: z.number() }).nullish(),
+	/** The repository an event is about, when it is about one: its activity row's `repo`. */
+	repository: z.looseObject({ full_name: z.string() }).nullish(),
 });
 export type GitHubWebhook = z.infer<typeof GitHubWebhook>;
 

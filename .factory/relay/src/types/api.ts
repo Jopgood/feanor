@@ -109,6 +109,8 @@ export interface GitHubClient {
 	send: (path: string, opts?: CallOptions) => Promise<Response>;
 	/** Where Feanor's own `.factory/` is read from when the repository has no file of its own. */
 	defaults?: FactoryDefaults | null;
+	/** Records a failure the caller survives, as an `error` activity row (repoClient sets it). */
+	report?: (where: string, e: unknown) => void;
 }
 
 /** Feanor's `.factory/` defaults: a repository and ref, and a client made when first needed. */

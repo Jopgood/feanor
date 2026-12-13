@@ -192,3 +192,33 @@ test("a repository without the App installed is ignored", async (t) => {
 	assert.equal(await (await post(e, payload())).text(), "ignored: not installed");
 	assert.equal(calls.length, 0);
 });
+
+// ---------- activity rows ----------
+
+const activity = (e: TestEnv) => e.DB.raw.prepare("SELECT kind, outcome, source, repo, issue, delivery_id, message, data FROM activity ORDER BY id").all();
+
+test("a review writes webhook.received and dispatch.sent with the IDs, and no review text", async (t) => {
+	const e = env();
+	mockGithub(t, { issues: { 5: { comments: [stateComment(task())] } } });
+	await post(e, payload({ review: { body: "PRIVATE REVIEW TEXT" } }));
+	const rows = activity(e);
+	assert.deepEqual(rows.map((r) => r.kind), ["webhook.received", "dispatch.sent"]);
+	assert.ok(rows.every((r) => r.source === "github" && r.repo === "o/r" && r.delivery_id === "d1"));
+	assert.equal(rows[1]?.issue, 5);
+	assert.equal(rows[1]?.message, "Dispatched github-review to o/r #5");
+	assert.ok(!JSON.stringify(rows).includes("PRIVATE REVIEW TEXT"));
+});
+
+test("a refused review, a bad signature and a failed dispatch each write their row", async (t) => {
+	const e = env();
+	mockGithub(t, { issues: { 5: { comments: [stateComment(task())] } }, dispatchStatus: 500 });
+	await post(e, payload(), { sig: "sha256=bad" });
+	await post(e, payload({ review: { user: { login: "bot", type: "Bot" } } }), { delivery: "d2" });
+	await post(e, payload(), { delivery: "d3" });
+	const rows = activity(e);
+	const kinds = rows.map((r) => `${r.kind}:${r.outcome}`);
+	assert.deepEqual(kinds, ["webhook.rejected:failed", "webhook.received:ok", "webhook.ignored:skipped", "webhook.received:ok", "dispatch.failed:failed", "error:failed"]);
+	assert.deepEqual(JSON.parse(String(rows[0]?.data)), { reason: "bad signature", status: 401 });
+	assert.equal(JSON.parse(String(rows[2]?.data)).reason, "bot reviewer");
+	assert.equal(JSON.parse(String(rows[4]?.data)).status, 500);
+});

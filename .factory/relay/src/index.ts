@@ -26,8 +26,10 @@ import { handleAgent, handleInstall } from "./linear-agent.ts";
 import { handleRunner } from "./runner.ts";
 import { handleGithubInstall, handleSignin } from "./github-install.ts";
 import { BodyError, parseBody } from "./body.ts";
+import { errorData, log } from "./log.ts";
 import { ErrorMonitorAlert } from "./schemas/error-monitor.ts";
 import { SignedBody } from "./schemas/linear.ts";
+import type { Source } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
 const LINEAR_TOLERANCE_MS = 60_000;
@@ -67,8 +69,8 @@ export function verifyLinear(secret: string | undefined, signature: string | nul
 	return sent.success && Math.abs(now - sent.data.webhookTimestamp) <= LINEAR_TOLERANCE_MS;
 }
 
-async function dispatch(env: Env, event_type: string, client_payload: unknown = {}): Promise<Response> {
-	const r = await sendDispatch(env, event_type, client_payload);
+async function dispatch(env: Env, ctx: ExecutionContext | undefined, event_type: string, client_payload: unknown = {}): Promise<Response> {
+	const r = await sendDispatch(env, event_type, client_payload, undefined, { ctx, source: "relay" });
 	return new Response(r.ok ? "dispatched" : "dispatch failed", {
 		status: r.ok ? 202 : 502,
 	});
@@ -97,35 +99,52 @@ export function serveConsole(request: Request, env: Env): Response | Promise<Res
 	return env.ASSETS.fetch(request);
 }
 
+/** Who sent a webhook, by its route; null for routes that aren't webhooks. */
+const WEBHOOKS: Record<string, Source> = { "/linear-agent": "linear", "/github": "github", "/error-monitor": "relay" };
+const sourceOf = (pathname: string): Source => WEBHOOKS[pathname] ?? (pathname.startsWith("/runner/") ? "runner" : "relay");
+
 /**
- * A request body that failed its schema gets 400 with the error text. Any other SchemaError is a
- * bad upstream response that a route didn't handle: it is logged and fails as an uncaught error.
+ * A request body that failed its schema gets 400 with the error text; a webhook's is logged as
+ * rejected. Any other SchemaError is a bad upstream response that a route didn't handle: it is
+ * logged and fails as an uncaught error.
  */
-async function answerBodyErrors(handle: () => Promise<Response>): Promise<Response> {
+async function answerBodyErrors(request: Request, env: Env, ctx: ExecutionContext | undefined, handle: () => Promise<Response>): Promise<Response> {
+	const { pathname } = new URL(request.url);
 	try {
 		return await handle();
 	} catch (e) {
-		if (e instanceof BodyError) return new Response(e.message, { status: 400 });
-		if (e instanceof SchemaError) console.log(e.message);
+		const source = sourceOf(pathname);
+		if (e instanceof BodyError) {
+			if (WEBHOOKS[pathname])
+				log(env, ctx, { level: "warn", source, kind: "webhook.rejected", outcome: "failed", message: `Rejected a ${source} webhook: its body isn't the event's shape`, data: { reason: "bad body", status: 400 } });
+			return new Response(e.message, { status: 400 });
+		}
+		log(env, ctx, { level: "error", source, kind: "error", outcome: "failed", message: e instanceof SchemaError ? "An upstream answer didn't parse" : "Unexpected error in the relay", data: errorData(pathname.slice(0, 60), e) });
 		throw e;
 	}
+}
+
+/** A webhook whose signature didn't check out: 401, and a `webhook.rejected` row. */
+export function badSignature(env: Env, ctx: ExecutionContext | undefined, source: Source): Response {
+	log(env, ctx, { level: "warn", source, kind: "webhook.rejected", outcome: "failed", message: `Rejected a ${source} webhook: bad signature`, data: { reason: "bad signature", status: 401 } });
+	return new Response("bad signature", { status: 401 });
 }
 
 export default {
 	// ctx is always given by the runtime; tests that don't need waitUntil leave it out.
 	fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-		return answerBodyErrors(() => route(request, env, ctx));
+		return answerBodyErrors(request, env, ctx, () => route(request, env, ctx));
 	},
 } satisfies ExportedHandler<Env>;
 
 async function route(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {
 	const { pathname } = new URL(request.url);
-	if (pathname.startsWith("/console/auth/")) return handleConsoleAuth(request, env);
-	if (pathname.startsWith("/api/")) return handleApi(request, env);
+	if (pathname.startsWith("/console/auth/")) return handleConsoleAuth(request, env, fetch, ctx);
+	if (pathname.startsWith("/api/")) return handleApi(request, env, fetch, undefined, ctx);
 	if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
 	if (pathname === "/signin/github") return handleSignin(request);
-	if (["/runner/attachment", "/runner/issue", "/runner/steps"].includes(pathname)) return handleRunner(request, env, "");
+	if (["/runner/attachment", "/runner/issue", "/runner/steps"].includes(pathname)) return handleRunner(request, env, "", ctx);
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");
 	const body = await request.text();
@@ -134,10 +153,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 		return handleAgent(request, env, body, ctx);
 
 	if (pathname.startsWith("/runner/"))
-		return handleRunner(request, env, body);
+		return handleRunner(request, env, body, ctx);
 
 	if (pathname === "/github")
-		return handleGithub(request, env, body);
+		return handleGithub(request, env, body, ctx);
 
 	if (pathname === "/error-monitor" && env.MONITOR_WEBHOOK_SECRET) {
 		const h = (n: string) => request.headers.get(n);
@@ -148,8 +167,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 			h("webhook-signature"),
 			body,
 		);
-		if (!ok) return new Response("bad signature", { status: 401 });
-		return dispatch(env, "error-monitor", parseBody(ErrorMonitorAlert, JSON.parse(body), "error monitor alert"));
+		if (!ok) return badSignature(env, ctx, "relay");
+		const alert = parseBody(ErrorMonitorAlert, JSON.parse(body), "error monitor alert");
+		log(env, ctx, { level: "info", source: "relay", kind: "webhook.received", outcome: "ok", delivery_id: h("webhook-id")?.slice(0, 200), message: "Received an error monitor alert", data: { event: "error-monitor" } });
+		return dispatch(env, ctx, "error-monitor", alert);
 	}
 
 	return new Response("not found", { status: 404 });

@@ -5,9 +5,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse } from "../../runner/schemas/parse.ts";
 import { parseBody } from "./body.ts";
 import { appJwt } from "./config.ts";
+import { badSignature } from "./index.ts";
+import { logIn, word } from "./log.ts";
 import { handleReview } from "./review.ts";
 import { InstallationInfo } from "./schemas/github.ts";
 import { GitHubWebhook, InstallationEvent, PullRequestReviewEvent } from "./schemas/github-webhooks.ts";
+import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
 import { OPTIONAL_PERMISSIONS, REQUIRED_EVENTS, REQUIRED_PERMISSIONS } from "./types/permissions.ts";
@@ -34,19 +37,32 @@ const remove = (env: Env, id: number, repos: string[]) =>
 	Promise.all(repos.map((repo) =>
 		env.DB.prepare("DELETE FROM installations WHERE github_installation_id = ? AND repo = ?").bind(id, repo).run()));
 
-export async function handleGithub(request: Request, env: Env, body: string): Promise<Response> {
+export async function handleGithub(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
 	if (!verifyGithub(env.GITHUB_WEBHOOK_SECRET, request.headers.get("x-hub-signature-256"), body))
-		return text("bad signature", 401);
+		return badSignature(env, ctx, "github");
 	const event = request.headers.get("x-github-event");
 	const json: unknown = JSON.parse(body);
-	const id = parseBody(GitHubWebhook, json, `GitHub ${event} webhook`).installation?.id;
-	if (!id) return text("ignored");
+	const hook = parseBody(GitHubWebhook, json, `GitHub ${event} webhook`);
+	const said = { event: word(event), action: word(hook.action) };
+	const scope: LogScope = { ctx, source: "github", ids: { delivery_id: request.headers.get("x-github-delivery")?.slice(0, 200) ?? null, repo: hook.repository?.full_name ?? null } };
+	const received = () =>
+		logIn(env, scope, { kind: "webhook.received", level: "info", outcome: "ok", message: `Received a GitHub ${said.event ?? "webhook"}${said.action ? ` (${said.action})` : ""}`, data: said });
+	const ignored = (reason: string) => {
+		logIn(env, scope, { kind: "webhook.ignored", level: "info", outcome: "skipped", message: `Ignored a GitHub webhook: ${reason}`, data: { ...said, reason } });
+		return text("ignored");
+	};
+	const id = hook.installation?.id;
+	if (!id) return ignored("no installation");
 
-	if (event === "pull_request_review")
-		return handleReview(env, parseBody(PullRequestReviewEvent, json, "GitHub pull_request_review webhook"), request.headers.get("x-github-delivery"));
+	if (event === "pull_request_review") {
+		received();
+		return handleReview(env, parseBody(PullRequestReviewEvent, json, "GitHub pull_request_review webhook"), request.headers.get("x-github-delivery"), scope);
+	}
 
 	if (event === "installation" || event === "installation_repositories") {
 		const p = parseBody(InstallationEvent, json, `GitHub ${event} webhook`);
+		if (event === "installation" && p.action !== "created" && p.action !== "deleted") return ignored("installation change Feanor doesn't track");
+		received();
 		if (event === "installation_repositories") {
 			await add(env, id, names(p.repositories_added));
 			await remove(env, id, names(p.repositories_removed));
@@ -57,10 +73,10 @@ export async function handleGithub(request: Request, env: Env, body: string): Pr
 		else if (p.action === "deleted") {
 			await env.DB.prepare("DELETE FROM links WHERE repo IN (SELECT repo FROM installations WHERE github_installation_id = ?)").bind(id).run();
 			await env.DB.prepare("DELETE FROM installations WHERE github_installation_id = ?").bind(id).run();
-		} else return text("ignored");
+		}
 		return text("ok");
 	}
-	return text("ignored");
+	return ignored("event Feanor doesn't handle");
 }
 
 // ---------- what an installation granted (Add a project, behavior 4) ----------

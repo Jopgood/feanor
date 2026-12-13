@@ -4,14 +4,15 @@
 // its Actions OIDC token; the issue must be in the workspace its repository is
 // linked to, and be one of that repository's task issues, or the parent or a
 // sub-issue of one.
-import { parse, SchemaError } from "../../runner/schemas/parse.ts";
+import { parse } from "../../runner/schemas/parse.ts";
 import type { LinearIssue } from "../../runner/schemas/relay.ts";
 import { agentConfig, linkedOrg } from "./config.ts";
 import { first } from "./db.ts";
-import { errorText } from "./errors.ts";
+import { errorData, logIn } from "./log.ts";
 import { gql } from "./linear-agent.ts";
 import { AnyRow } from "./schemas/d1.ts";
 import { CurrentIssue } from "./schemas/linear.ts";
+import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
 const text = (s: string, status = 200) => new Response(s, { status });
@@ -23,7 +24,7 @@ const QUERY = `query($id:String!){issue(id:$id){
 	comments(last:${MAX_COMMENTS}){nodes{body createdAt user{name} botActor{name}}}
 }}`;
 
-export async function handleIssue(request: Request, env: Env, repo: string): Promise<Response> {
+export async function handleIssue(request: Request, env: Env, scope: LogScope, repo: string): Promise<Response> {
 	const id = new URL(request.url).searchParams.get("id")?.trim() ?? "";
 	if (!id || id.length > 100) return text("bad request", 400);
 	const link = await linkedOrg(env, repo);
@@ -34,7 +35,7 @@ export async function handleIssue(request: Request, env: Env, repo: string): Pro
 	try {
 		found = parse(CurrentIssue, await gql(cfg.appToken, QUERY, { id }), "Linear issue").issue;
 	} catch (e) {
-		console.log(`runner issue ${repo}: ${e instanceof SchemaError ? e.message : errorText(e)}`);
+		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't read the task's Linear issue for the runner", data: errorData("runner issue", e) });
 		return text("linear request failed", 502);
 	}
 	if (!found) return text("issue not found in the linked workspace", 404);
