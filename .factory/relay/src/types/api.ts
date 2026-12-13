@@ -107,4 +107,13 @@ export interface GitHubClient {
 	json: (path: string, opts?: CallOptions) => Promise<unknown>;
 	text: (path: string) => Promise<string>;
 	send: (path: string, opts?: CallOptions) => Promise<Response>;
+	/** Where Feanor's own `.factory/` is read from when the repository has no file of its own. */
+	defaults?: FactoryDefaults | null;
+}
+
+/** Feanor's `.factory/` defaults: a repository and ref, and a client made when first needed. */
+export interface FactoryDefaults {
+	repo: string;
+	ref: string;
+	client: () => Promise<GitHubClient>;
 }

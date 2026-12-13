@@ -8,7 +8,7 @@
 // FIXTURES_EMPTY=1 seeds no tasks or runs, FIXTURES_NO_REPOS=1 links no repositories,
 // FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURES_NO_LINEAR=1 leaves the
 // session without a Linear workspace (Connect Linear), FIXTURE_USER names the fake user.
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -241,6 +241,8 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 	const m = /\/contents\/\.factory\/?(.*)$/.exec(path);
 	if (m) {
 		const rel = m[1] ?? "";
+		// As GitHub does: a path the repository doesn't have is a 404, and the relay reads Feanor's defaults.
+		if (!FACTORY[repo] || !existsSync(join(root(repo), rel))) return reply({ message: "Not Found" }, 404);
 		return /\.(md|yaml)$/.test(rel) ? reply(file(repo, rel)) : reply(ls(repo, rel));
 	}
 	return reply({ message: "not in fixtures" }, 404);

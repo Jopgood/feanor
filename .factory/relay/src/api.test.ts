@@ -221,6 +221,73 @@ test("GET /api/blueprint merges the blueprint over its preset when the repositor
 	]);
 });
 
+// A repository added through the console: only `factory.yaml`, with Feanor's `.factory/` behind it.
+function setupOnlyGitHub(): FakeGitHub {
+	const base = fakeGitHub({ states });
+	const feanor = "/repos/Jopgood/feanor/contents/.factory/";
+	const theirs: Record<string, unknown> = {
+		"factory.yaml": "name: Feanor\nagentDefaults:\n  model: opus\n",
+		"presets/bare.yaml": "worker: bare\nstart:\n  to: bare\nstages:\n  bare: { prompt: Do the task., to: end }\n",
+		workers: [{ type: "dir", name: "bare" }, { type: "dir", name: "builder" }],
+		"workers/bare/worker.md": "---\ndescription: One agent.\n---\nDo it all.",
+		"workers/builder/worker.md": "---\nmodel: sonnet\n---\nBuild.",
+		automations: [{ type: "dir", name: "github-issues" }],
+		"automations/github-issues/automation.md": "---\ntriggers:\n  - provider: github\n    event: issues\n---\nIssues become tasks.",
+	};
+	const fetchImpl: FetchFn = async (url, init) => {
+		const path = url.replace("https://api.github.com", "");
+		if (path.startsWith(feanor)) {
+			base.calls.push({ path, method: init?.method ?? "GET", body: undefined });
+			const [file, query] = path.slice(feanor.length).split("?");
+			const hit = query === "ref=main" ? theirs[file ?? ""] : undefined;
+			return hit === undefined ? reply({ message: "Not Found" }, false, 404) : reply(hit);
+		}
+		if (path === "/repos/o/r/contents/.factory/factory.yaml") return reply("name: Sandbox\nblueprint:\n  preset: bare\n  stages:\n    bare: { model: haiku }\n");
+		if (path.startsWith("/repos/o/r/contents/.factory/")) return reply({ message: "Not Found" }, false, 404);
+		return base.fetchImpl(url, init);
+	};
+	return { fetchImpl, calls: base.calls };
+}
+
+test("a repository with only factory.yaml reads its preset, workers and automations from Feanor's defaults", async () => {
+	const gh = setupOnlyGitHub();
+	const get = (p: string) => handleApi(req(`/api/repos/o/r/${p}`), env, gh.fetchImpl, devAuth);
+	const bp = await (await get("blueprint")).json<BlueprintView>();
+	assert.equal(bp.name, "Sandbox");
+	assert.equal(bp.start, "bare");
+	assert.deepEqual(bp.stages.map((s) => [s.name, s.worker, s.instructions]), [["bare", "bare", "Do the task."]]);
+	// Feanor's factory.yaml is under the repository's, as the runner merges them.
+	assert.deepEqual(bp.workers.map((w) => [w.name, w.model, w.instructions]), [["bare", "opus", "Do it all."], ["builder", "sonnet", "Build."]]);
+	const { automations } = await (await get("automations")).json<{ automations: AutomationView[] }>();
+	assert.deepEqual(automations.map((a) => [a.id, a.event, a.description]), [["github-issues", "issues", "Issues become tasks."]]);
+	const { tasks } = await (await get("tasks")).json<{ tasks: TaskView[] }>();
+	assert.deepEqual(tasks.map((t) => t.issue).sort(), Object.keys(states).map(Number).sort());
+	assert.ok(tasks.every((t) => t.progress.map((p) => p.stage).join() === "bare"));
+	assert.equal((await get("runs")).status, 200);
+});
+
+test("a repository's own .factory file wins over Feanor's", async () => {
+	const files = { "workers/bare/worker.md": "---\nmodel: haiku\n---\nMine." };
+	const base = setupOnlyGitHub();
+	const fetchImpl: FetchFn = async (url, init) => {
+		const own = Object.entries(files).find(([p]) => url.endsWith(`/repos/o/r/contents/.factory/${p}`));
+		return own ? reply(own[1]) : base.fetchImpl(url, init);
+	};
+	const bp = await (await handleApi(req("/api/repos/o/r/blueprint"), env, fetchImpl, devAuth)).json<BlueprintView>();
+	assert.deepEqual(bp.workers.find((w) => w.name === "bare")?.instructions, "Mine.");
+});
+
+test("tasks still list when the blueprint can't be read, without progress", async () => {
+	const base = fakeGitHub({ states });
+	const fetchImpl: FetchFn = async (url, init) =>
+		url.includes("/contents/.factory/") ? reply({ message: "Server Error" }, false, 500) : base.fetchImpl(url, init);
+	const r = await handleApi(req("/api/repos/o/r/tasks"), env, fetchImpl, devAuth);
+	assert.equal(r.status, 200);
+	const { tasks } = await r.json<{ tasks: TaskView[] }>();
+	assert.ok(tasks.length > 0 && tasks.every((t) => t.progress.length === 0));
+	assert.equal((await handleApi(req("/api/repos/o/r/blueprint"), env, fetchImpl, devAuth)).status, 502);
+});
+
 test("reply, approve and retry dispatch console events with the actor", async () => {
 	const gh = fakeGitHub({ states: { ...states, 6: { issue: 6, next: "x", waiting: "x", failed: { stage: "x", error: "e" }, thread: [], outputs: {}, runs: [] } } });
 	const post = (p: string, b?: unknown) => handleApi(req(p, "POST", b), env, gh.fetchImpl, devAuth);
@@ -430,9 +497,12 @@ test("scoped routes use the repository's own installation token", async () => {
 	const fetchImpl: FetchFn = async (url, init) => (seen.push({ url, auth: header(init, "Authorization") }), gh.fetchImpl(url, init));
 	const t = await handleApi(req("/api/repos/O/Second/tasks"), e, fetchImpl, auth);
 	assert.equal(t.status, 200);
-	assert.deepEqual(minted, ["o/second"]);
-	const inst = seen.filter((s) => s.auth !== "Bearer user-token");
+	// Feanor's own `.factory/` defaults are read with a token of their own.
+	assert.deepEqual(minted.filter((r) => r !== "Jopgood/feanor"), ["o/second"]);
+	const defaults = (s: { url: string }) => s.url.includes("/repos/Jopgood/feanor/");
+	const inst = seen.filter((s) => s.auth !== "Bearer user-token" && !defaults(s));
 	assert.ok(inst.length > 0 && inst.every((s) => s.auth === "Bearer inst-o/second"));
+	assert.ok(seen.filter(defaults).every((s) => s.auth === "Bearer inst-Jopgood/feanor"));
 	await handleApi(req("/api/repos/o/second/tasks/9/approve", "POST"), e, fetchImpl, auth);
 	assert.ok(gh.calls.some((c) => c.path === "/repos/o/second/dispatches"));
 });
@@ -667,7 +737,7 @@ test("the PR panel reads the task's repository in its route, with its installati
 	const hosted = { ...env, DB: fakeDb(["o/r", "o/second"]) };
 	const ok = await handleApi(req("/api/repos/o/second/tasks/9/pr"), hosted, fetchImpl, auth);
 	assert.equal((await ok.json<PullRequestPanel>()).pr?.number, 12);
-	assert.ok(seen.every((s) => s.auth === "Bearer inst-o/second"));
+	assert.ok(seen.filter((s) => !s.url.includes("/repos/Jopgood/feanor/")).every((s) => s.auth === "Bearer inst-o/second"));
 	assert.ok(seen.some((s) => s.url.includes("/repos/o/second/pulls/12")));
 	assert.ok(!seen.some((s) => s.url.includes("/repos/o/r/")));
 	// The same task read as o/r names a PR in o/second, so it has none there.

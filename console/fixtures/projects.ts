@@ -157,8 +157,11 @@ export function projectsGitHub(url: string, init: RequestInit, body: ProjectBody
 		const file = decodeURIComponent(m[1] ?? "");
 		const ref = u.searchParams.get("ref");
 		if (ref === "setup-head") return raw(pr?.files[file]);
-		if (ref) return raw(p.files[file]);
-		return null; // the task views' blueprint reads, with no ref
+		// The task views' `.factory/` reads go to the fixture's files: the repository's (no ref) and
+		// Feanor's defaults, which the console reads from Jopgood/feanor at a ref.
+		const defaults = p.repo === "Jopgood/feanor" && file.startsWith(".factory/") && p.files[file] === undefined;
+		if (ref && !defaults) return raw(p.files[file]);
+		return null;
 	}
 	const install = INSTALLATIONS.find((i) => i.id === p.installation);
 	const secrets = install?.permissions.secrets;
