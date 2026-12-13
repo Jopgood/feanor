@@ -1,6 +1,6 @@
 # Integrations
 
-Draft for review. The requester's answers are recorded under Decisions.
+Approved by the requester, December 2026. Delivered as four steps, each its own Linear issue (see Delivery). The requester's answers are recorded under Decisions.
 
 ## Summary
 Feanor is a factory that stands on its own: a repository on GitHub, a blueprint, and the console. An **integration** is a way to connect to the factory, as an **input** (where people ask for work, reply and approve) or as an **output** (where they hear about questions, progress and results), or both. Several integrations can be connected at once. Linear is the recommended integration, but it is no longer part of Feanor's core. Today it is: the relay's main entry point is Linear's agent webhook, Add a project can't finish without Linear, the relay's tables are keyed by Linear workspace, and the runner's task state and prompts name Linear. This spec:
