@@ -1,5 +1,7 @@
 # Observability
 
+Approved by the requester, December 2026. Delivered as five steps, each its own Linear issue (see Delivery).
+
 ## Summary
 Feanor records what it does in one activity log, so people, operators and Feanor itself can see what happened to a task and what is going wrong. Today that picture is spread over five places, and the live QA (December 2026) had to piece it together from all of them to find each bug:
 
@@ -169,14 +171,6 @@ This route implements the data-table-filters list contract (`docs/data-layer`), 
 - **Later in the same project:** move `usePoll` and `useLoad` onto TanStack Query (`refetchInterval`, pause while hidden), so the console has one way of fetching. This is its own pull request, as it touches every view.
 - **Fixtures.** The fixtures server seeds a few hundred rows across both fixture repositories: every kind, some errors, and an open watchdog flag. It serves `/api/activity` by running the relay's `activity-query.ts` SQL against `node:sqlite` (built into Node 22) with the migrations applied. `pnpm fixtures` then shows a realistic view, and the SQL is tested on a real SQLite.
 
-## Phasing
-Each phase is one pull request, with tests, deployed and checked live in the sandbox before the next.
-1. **Log foundation.** The migration, `log.ts` and its kinds, and relay rows for webhooks, dispatches and console actions. `GET /api/activity` with filters, facets, chart data and cursors.
-2. **Runner, watchdog and integrations.** `POST /runner/activity` and `GET /runner/activity`, the runner's rows, the `Report run end` step, the `Integration` interface with Linear and GitHub, and the cron watchdog with notifications and pruning. The README gets the retention setting and OpenTelemetry export.
-3. **Activity view.** The blocks, TanStack Query, the hash store, Live and Refresh every, the chart, the sheet, and fixtures.
-4. **Task timeline and health badge,** then `usePoll` and `useLoad` moved to TanStack Query.
-5. **Feanor reads its activity:** context on a retry.
-
 ## Decisions
 - **D1 vs Workers Logs or Analytics Engine.** D1. Workers Logs keeps a few days and is only in the Cloudflare dashboard. Analytics Engine is sampled and can't return single rows. D1 is already where task data lives, a self-hoster owns it, and SQLite handles this volume. Workers Logs still gets the same fields as JSON, for operators who prefer the dashboard.
 - **One activity table vs adding columns to `events` and `steps`.** One table. Both of those have one job each (deduplication, cost), and a task's story crosses both plus runs, gates and the watchdog.
@@ -185,15 +179,54 @@ Each phase is one pull request, with tests, deployed and checked live in the san
 - **Linear as an integration.** The watchdog tells the person who asked (behavior 4), but through the `Integration` interface, so observability doesn't depend on Linear and the rest of the Linear code can move behind the same interface later.
 - **Other stores through OpenTelemetry vs Feanor's own exporters.** OpenTelemetry. Cloudflare already exports Workers Logs to any OTLP destination, so the JSON lines reach whatever store a self-hoster chooses without Feanor maintaining an exporter per vendor.
 - **Filter state in the hash vs nuqs.** The hash. The console routes by hash, and splitting state between `?` and `#` would make links fragile. The adapter is small.
+- **Retention (requester).** 30 days by default. A self-hoster can change it, keep every row (`0`), or send activity to their own store through OpenTelemetry.
+- **The watchdog tells Linear (requester).** Yes, from step 2, through the `Integration` interface, so Linear is an integration rather than part of the core.
+- **Debug rows (requester).** Off by default.
 
-## Later
+## Assumptions
+Choices made without an answer from the requester. Change them in review if they're wrong.
+- The watchdog runs every 5 minutes. Its thresholds: 10 minutes for a run to start, the stage timeout plus 10 minutes for it to end, and 2 minutes for an integration request to be answered.
+- Live polls every 5 seconds (the `data-table-live` default). Refresh every offers 10 seconds, 30 seconds, 1 minute and 5 minutes.
+- Pages hold 50 rows by default and 200 at most. The table sorts by time only.
+- Messages are at most 300 characters, and `data` at most 2 KB.
+- The fixtures server runs the relay's SQL on `node:sqlite`, which Node 22 includes.
+
+## Out of scope
+- Moving the rest of the Linear code behind the `Integration` interface (webhooks, sign-in, linking teams, the runner's Linear issue handling). That is `specs/integrations.md`, written next.
 - **MCP.** The `data-table-mcp` block, at `/api/activity/mcp` and behind the console sign-in, so Claude sessions (and Feanor's own) can query activity with the same filters.
 - **Alerts** to Slack or email for operators, through the same `Integration` interface.
 - **An R2 archive** of pruned rows, for self-hosters who want long-term storage on Cloudflare without OpenTelemetry.
 - **Natural-language filters** (`data-table-filter-command-ai`).
 - **Saved views**, like Cloudflare's Saved Queries.
 
-## Answered
-1. **Retention:** 30 days by default. A self-hoster can change it, keep every row, or send activity to their own store through OpenTelemetry.
-2. **The watchdog and Linear:** yes, from phase 2, through the `Integration` interface, so Linear is an integration rather than part of the core.
-3. **Debug rows:** off by default.
+## Validation
+Every step passes the checks in `AGENTS.md`. Then, for each step:
+1. **Log foundation.**
+   - Relay tests: `log()` rejects an unknown kind or bad `data`, drops `debug` rows unless `LOG_DEBUG` is set, and never fails the request when the insert fails.
+   - Relay tests: webhooks, dispatches and console actions each write their row, with the IDs filled in and no body text.
+   - Relay tests for `/api/activity`: each filter, three-pass facets (the duration slider's bounds don't move with its own value), chart buckets for each range size, cursors both ways, `_meta=false`, and access (rows of a repository the user can't see are never returned, whatever the filters).
+   - The data-table-filters conformance check passes against the fixtures server's `/api/activity`.
+   - Live: after deploy, a sandbox task's rows appear in `/api/activity?repo=jopgood/feanor-sandbox`.
+2. **Runner, watchdog and integrations.**
+   - Runner tests: the runner posts `run.started`, `stage.*`, `gate.blocked` and `budget.blocked`, and a relay failure doesn't fail the run.
+   - Relay tests, with the clock passed in: each watchdog rule flags once, a later `ok` row clears the flag, a new flag calls `notify` once through the registry, and pruning keeps every row when retention is `0`.
+   - A test reads the imports of `log.ts`, `watchdog.ts` and the `/api/activity` code and fails on any Linear or GitHub module.
+   - Live: a sandbox task stopped from the console ends with a `run.finished` row with outcome `stopped`. A Linear request the relay is made to drop ends "Thinking…" with the watchdog's error within 7 minutes.
+3. **Activity view.**
+   - Console tests: the hash store's pure functions (parse, format, and a round trip of every filter type), and `route.ts` with the `activity` view.
+   - With `pnpm fixtures`: screenshots of the filters with counts, the chart (including drag to zoom), Live with its marker row, Refresh every, the row sheet with its links, and the empty state.
+   - Live: the view on the sandbox and on all repositories.
+4. **Task timeline and health badge.**
+   - Screenshots with fixtures: a task's timeline, and the badge with an open flag that links to the filtered view.
+   - Every view works on TanStack Query, the existing console tests pass, and polling still pauses while the tab is hidden.
+5. **Feanor reads its activity.**
+   - Runner test: a retry's context includes the task's recent `warn` and `error` rows, and a first run's context doesn't.
+   - Live: a sandbox retry after a stop names the stop in its context (visible in the step's trace).
+
+## Delivery
+Each step is its own pull request, deployed and checked live in the sandbox before the next starts.
+1. **Log foundation.** The migration, `log.ts` and its kinds, and the relay's rows for webhooks, dispatches and console actions. `GET /api/activity` with filters, facets, chart data and cursors, and the fixtures server's `/api/activity` on `node:sqlite` with seeded rows.
+2. **Runner, watchdog and integrations.** `POST /runner/activity` and `GET /runner/activity`, the runner's rows, the `Report run end` workflow step, the `Integration` interface with Linear and GitHub, and the cron watchdog with notifications and pruning. The README covers the retention setting and OpenTelemetry export.
+3. **Activity view.** The data-table-filters blocks, TanStack Query, the hash store, Live and Refresh every, the chart, the row sheet and the empty state.
+4. **Task timeline and health badge,** then `usePoll` and `useLoad` moved onto TanStack Query.
+5. **Feanor reads its activity:** recent warnings and errors in a retry's context.
