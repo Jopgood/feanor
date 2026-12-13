@@ -32,6 +32,7 @@ import type {
 	AutomationView,
 	BlueprintView,
 	CallOptions,
+	FactoryDefaults,
 	GitHubClient,
 	IssueSummary,
 	PullRequestPanel,
@@ -55,6 +56,16 @@ const TOKEN_TTL_MS = 30 * 60_000; // installation tokens last an hour
 
 /** An answer with a status and a message for the console. projects.ts throws the base class. */
 export class ApiError extends StatusError {}
+
+/** What GitHub answered, with its status, so a reader can tell a missing file from a failure. */
+export class GitHubError extends ApiError {
+	readonly upstream: number;
+	constructor(upstream: number, message: string) {
+		super(502, message);
+		this.upstream = upstream;
+	}
+}
+const missing = (e: unknown): boolean => e instanceof GitHubError && e.upstream === 404;
 
 // ---------- pure helpers (covered by api.test.ts) ----------
 
@@ -146,7 +157,7 @@ export function parseAutomation(id: string, text: string): AutomationView {
 
 // ---------- GitHub I/O ----------
 
-function client(token: string, fetchImpl: FetchFn): GitHubClient {
+function client(token: string, fetchImpl: FetchFn, defaults: FactoryDefaults | null = null): GitHubClient {
 	const call = async (path: string, { method = "GET", body, accept }: CallOptions = {}) => {
 		const r = await fetchImpl(`https://api.github.com${path}`, {
 			method,
@@ -165,7 +176,7 @@ function client(token: string, fetchImpl: FetchFn): GitHubClient {
 			try {
 				msg = ErrorBody.parse(JSON.parse(detail)).message ?? detail;
 			} catch {}
-			throw new ApiError(502, `GitHub ${r.status}: ${String(msg).slice(0, 200)}`);
+			throw new GitHubError(r.status, `GitHub ${r.status}: ${String(msg).slice(0, 200)}`);
 		}
 		return r;
 	};
@@ -173,6 +184,69 @@ function client(token: string, fetchImpl: FetchFn): GitHubClient {
 		json: async (path, opts) => (await call(path, opts)).json(),
 		text: async (path) => (await call(path, { accept: "application/vnd.github.raw+json" })).text(),
 		send: (path, opts) => call(path, opts),
+		defaults,
+	};
+}
+
+/**
+ * A client for `repo` with Feanor's own `.factory/` behind the repository's: TEMPLATE_REPO at
+ * TEMPLATE_REF, which the setup pull request's files come from. Feanor's own repository has none.
+ */
+async function repoClient(env: Env, repo: string, auth: AuthFn, fetchImpl: FetchFn): Promise<GitHubClient> {
+	const token = await tokenOrError(env, repo, auth);
+	const tpl = env.TEMPLATE_REPO || "Jopgood/feanor";
+	if (tpl.toLowerCase() === repo.toLowerCase()) return client(token, fetchImpl);
+	// Signed-in reads, as in setup-pr.ts: TEMPLATE_TOKEN, else the App's token on Feanor's
+	// repository, else this repository's, which can read a public one.
+	let made: Promise<GitHubClient> | null = null;
+	const make = async () => {
+		const t = env.TEMPLATE_TOKEN || (await tokenFor(env, tpl, auth).catch(() => null)) || token;
+		return client(t, fetchImpl);
+	};
+	return client(token, fetchImpl, { repo: tpl, ref: env.TEMPLATE_REF || "main", client: () => (made ??= make()) });
+}
+
+/**
+ * A repository's `.factory/` read as the runner reads it (`makeResolver` in run-stage.ts): a file
+ * is the repository's when it has one, else Feanor's, and a folder lists both. A repository added
+ * through the console has only `factory.yaml`, so its presets, workers and automations are Feanor's.
+ */
+function factoryFiles(gh: GitHubClient, repo: string) {
+	const d = gh.defaults ?? null;
+	const theirs = (p: string) => (d ? `/repos/${d.repo}/contents/.factory/${p}?ref=${encodeURIComponent(d.ref)}` : "");
+	const folders = async (g: GitHubClient, path: string, source: string) =>
+		parse(ContentsDir, await g.json(path), source).filter((e) => e.type === "dir").map((e) => e.name);
+	const fromDefaults = async <T>(read: (g: GitHubClient) => Promise<T>, fallback: T): Promise<T> => {
+		if (!d) return fallback;
+		try {
+			return await read(await d.client());
+		} catch (e) {
+			if (!missing(e)) console.log(`console defaults ${d.repo}@${d.ref}: ${errorText(e)}`);
+			return fallback;
+		}
+	};
+	return {
+		/** The file at `.factory/<p>`: the repository's, else Feanor's. */
+		file: async (p: string): Promise<string> => {
+			try {
+				return await gh.text(`/repos/${repo}/contents/.factory/${p}`);
+			} catch (e) {
+				if (!d || !missing(e)) throw e;
+				return (await d.client()).text(theirs(p));
+			}
+		},
+		/** The folders in `.factory/<p>`, the repository's first; a root without the folder has none. */
+		folders: async (p: string): Promise<string[]> => {
+			const mine = await folders(gh, `/repos/${repo}/contents/.factory/${p}`, `${repo} .factory/${p}`).catch((e: unknown) => {
+				if (missing(e)) return [];
+				throw e;
+			});
+			const defaults = await fromDefaults((g) => folders(g, theirs(p), `${d?.repo} .factory/${p}`), []);
+			return [...new Set([...mine, ...defaults])];
+		},
+		/** Feanor's `factory.yaml`, which the runner merges under the repository's; none when it can't be read. */
+		defaultsFactory: () =>
+			fromDefaults(async (g) => parse(FactoryFile, parseYaml(await g.text(theirs("factory.yaml"))) ?? {}, `${d?.repo} factory.yaml`), null),
 	};
 }
 
@@ -233,10 +307,12 @@ export const cancelRunsWith = (token: string, repo: string, issue: number | null
 	cancelRuns(client(token, fetchImpl), repo, issue);
 
 async function loadBlueprint(gh: GitHubClient, repo: string): Promise<BlueprintView> {
-	const file = (p: string) => gh.text(`/repos/${repo}/contents/.factory/${p}`);
-	const factory = parse(FactoryFile, parseYaml(await file("factory.yaml")) ?? {}, `${repo} factory.yaml`);
-	// The runner merges the blueprint over its preset. The view can read only the repository's
-	// own `.factory/`, so it merges when the preset file is there and shows the blueprint as written otherwise.
+	const { file, folders, defaultsFactory } = factoryFiles(gh, repo);
+	// Every repository has its own factory.yaml, so it's read from the repository alone.
+	const mine = parse(FactoryFile, parseYaml(await gh.text(`/repos/${repo}/contents/.factory/factory.yaml`)) ?? {}, `${repo} factory.yaml`);
+	const factory = { ...(await defaultsFactory()), ...mine };
+	// The runner merges the blueprint over its preset, found in either root. An unknown preset
+	// (the runner stops on one) shows the blueprint as written.
 	const name = presetName(factory.blueprint);
 	const presetText = isPresetName(name) ? await file(presetPath(name)).catch(() => null) : null;
 	const bp = presetText === null
@@ -257,13 +333,12 @@ async function loadBlueprint(gh: GitHubClient, repo: string): Promise<BlueprintV
 				: (s.prompt ?? ""),
 		})),
 	);
-	const dir = parse(ContentsDir, await gh.json(`/repos/${repo}/contents/.factory/workers`), `${repo} .factory/workers`);
 	const workers = await Promise.all(
-		dir.filter((d) => d.type === "dir").map(async (d) => {
-			const text = await file(`workers/${d.name}/worker.md`).catch(() => "");
-			const { meta, body } = frontmatter(WorkerFrontmatter, text, `workers/${d.name}`);
+		(await folders("workers")).map(async (name) => {
+			const text = await file(`workers/${name}/worker.md`).catch(() => "");
+			const { meta, body } = frontmatter(WorkerFrontmatter, text, `workers/${name}`);
 			return {
-				name: d.name,
+				name,
 				model: meta.model ?? factory.agentDefaults?.model ?? null,
 				description: meta.description ?? "",
 				instructions: body.trim(),
@@ -274,14 +349,9 @@ async function loadBlueprint(gh: GitHubClient, repo: string): Promise<BlueprintV
 }
 
 async function loadAutomations(gh: GitHubClient, repo: string): Promise<AutomationView[]> {
-	const dir = parse(ContentsDir, await gh.json(`/repos/${repo}/contents/.factory/automations`), `${repo} .factory/automations`);
+	const { file, folders } = factoryFiles(gh, repo);
 	return Promise.all(
-		dir.filter((d) => d.type === "dir").map(async (d) =>
-			parseAutomation(
-				d.name,
-				await gh.text(`/repos/${repo}/contents/.factory/automations/${d.name}/automation.md`),
-			),
-		),
+		(await folders("automations")).map(async (name) => parseAutomation(name, await file(`automations/${name}/automation.md`))),
 	);
 }
 
@@ -292,7 +362,11 @@ async function loadTasks(gh: GitHubClient, repo: string): Promise<TaskView[]> {
 			parse(TasksQuery, d, "GitHub tasks query"),
 		),
 		listRuns(gh, repo),
-		cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)),
+		// The stages only draw each task's progress: a blueprint that can't be read leaves it empty.
+		cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)).catch((e: unknown) => {
+			console.log(`api blueprint ${repo}: ${errorText(e)}`);
+			return null;
+		}),
 	]);
 	if (data.errors) throw new ApiError(502, `GitHub: ${data.errors[0]?.message ?? "GraphQL error"}`);
 	const active = new Set(
@@ -302,7 +376,7 @@ async function loadTasks(gh: GitHubClient, repo: string): Promise<TaskView[]> {
 			.filter((n) => n?.issue && n.event !== "console-stop")
 			.map((n) => n?.issue),
 	);
-	const stages = blueprint.stages.map((s) => s.name);
+	const stages = blueprint?.stages.map((s) => s.name) ?? [];
 	const tasks: TaskView[] = [];
 	const nodes: TaskIssue[] = data.data?.repository?.issues?.nodes ?? [];
 	for (const issue of nodes) {
@@ -569,7 +643,7 @@ async function tasksForAll(
 	await Promise.all(
 		repos.map(async (repo) => {
 			try {
-				const gh = client(await tokenOrError(env, repo, auth), fetchImpl);
+				const gh = await repoClient(env, repo, auth, fetchImpl);
 				for (const t of await withTimeout(tasksOf(gh, repo), timeoutMs)) {
 					if (!["waiting", "running", "failed"].includes(t.status)) continue;
 					const known = t.source === "GitHub" ? t.requester : null;
@@ -620,7 +694,7 @@ export async function handleApi(request: Request, env: Env, fetchImpl: FetchFn =
 		const want = `${parts[1]}/${parts[2]}`.toLowerCase();
 		const repo = (await repos()).find((r) => r.toLowerCase() === want);
 		if (!repo) throw new ApiError(404, "Not found.");
-		const gh = client(await tokenOrError(env, repo, auth), fetchImpl);
+		const gh = await repoClient(env, repo, auth, fetchImpl);
 		const rest = parts.slice(3);
 
 		if (get) {
