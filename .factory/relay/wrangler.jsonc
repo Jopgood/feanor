@@ -13,8 +13,13 @@
 	"vars": {
 		"GITHUB_REPO": "Jopgood/feanor",
 		"FEANOR_WORKFLOW_REPO": "Jopgood/feanor",
-		"GITHUB_APP_SLUG": "feanor-factory"
+		"GITHUB_APP_SLUG": "feanor-factory",
+		// Days of activity rows to keep; the watchdog's cron prunes older ones. 0 keeps every row.
+		"ACTIVITY_RETENTION_DAYS": "30"
 	},
+	// The watchdog (src/watchdog.ts): every 5 minutes it flags work that started and never finished,
+	// tells the task's integration, and prunes old activity rows.
+	"triggers": { "crons": ["*/5 * * * *"] },
 	// D1, with migrations/ applied. Without database_id, `wrangler deploy` creates the database the
 	// first time (named after the Worker) and writes its ID back here; a deploy from the dashboard or
 	// the "Deploy to Cloudflare" button creates it too, and the ID is only in the dashboard. Apply the
@@ -73,4 +78,5 @@
 	// Optionally MONITOR_WEBHOOK_SECRET to enable /error-monitor.
 	// Activity log (migrations/0006_activity.sql): every row is also printed as one JSON line to Workers
 	// Logs. `debug` rows are dropped unless the LOG_DEBUG var is set (to anything but 0 or false).
+	// ACTIVITY_RETENTION_DAYS (above) sets how long rows stay in D1.
 }

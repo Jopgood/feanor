@@ -5,6 +5,8 @@
 //
 //   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
 //   /runner/activity  {issue, type, body, options?}  an activity in the task's agent session
+//   /runner/activity  {issue, kind, …}       one activity-log row about the run (runner-activity.ts)
+//   GET /runner/activity?issue=<tracking issue>   the task's recent activity rows (runner-activity.ts)
 //   /runner/state     {issue, stage, status}   a progress thought in the session
 //   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
@@ -20,12 +22,13 @@
 import { selectOptions } from "../../runner/activity.ts";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
-import { agentConfig, installationToken, linkedOrg } from "./config.ts";
-import { all, first } from "./db.ts";
+import { agentConfig, installationToken, linkedOrg, workspaceFor } from "./config.ts";
+import { first } from "./db.ts";
 import { handleIssue } from "./issue.ts";
+import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
 import { errorData, logIn, withIds } from "./log.ts";
 import { gql, postActivity } from "./linear-agent.ts";
-import { AgentSessionRow, OrgRow } from "./schemas/d1.ts";
+import { AgentSessionRow } from "./schemas/d1.ts";
 import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
 import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
@@ -83,14 +86,6 @@ export async function verifyOidc(
 		if (e instanceof SchemaError) onUpstreamError(e);
 		return null;
 	}
-}
-
-/** The Linear workspace a repo is linked to, else the only workspace there is. */
-async function workspaceFor(env: Env, repo: string): Promise<string | null> {
-	const link = await linkedOrg(env, repo);
-	if (link) return link.linear_org_id;
-	const orgs = await all(OrgRow, env.DB.prepare("SELECT linear_org_id FROM workspaces LIMIT 2"), "workspaces");
-	return orgs.length === 1 ? (orgs[0]?.linear_org_id ?? null) : null;
 }
 
 const UPLOADS = "https://uploads.linear.app/";
@@ -151,6 +146,12 @@ export function isFactoryWorkflow(claims: OidcClaims, env: Env): boolean {
  * 401 without a valid token, 403 for a valid token from any workflow but Feanor's.
  */
 async function callerRepo(request: Request, env: Env, scope: LogScope): Promise<string | Response> {
+	const caller = await callerRun(request, env, scope);
+	return caller instanceof Response ? caller : caller.repo;
+}
+
+/** `callerRepo`, with the token's Actions run ID too. */
+async function callerRun(request: Request, env: Env, scope: LogScope): Promise<{ repo: string; runId: string | null } | Response> {
 	const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
 	const claims =
 		bearer &&
@@ -167,7 +168,7 @@ async function callerRepo(request: Request, env: Env, scope: LogScope): Promise<
 		});
 		return text("only the Feanor factory workflow may call the relay", 403);
 	}
-	return claims.repository.toLowerCase();
+	return { repo: claims.repository.toLowerCase(), runId: claims.run_id === undefined ? null : String(claims.run_id) };
 }
 
 export async function handleRunner(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
@@ -228,9 +229,15 @@ export async function handleRunner(request: Request, env: Env, body: string, ctx
 			return text("no installation token for this repository", 404);
 		}
 	}
+	if (route === "activity" && request.method === "GET") {
+		const repo = await callerRepo(request, env, scope);
+		if (repo instanceof Response) return repo;
+		return handleRunnerActivity(request, env, repo);
+	}
 	if (!["message", "activity", "state"].includes(route)) return text("not found", 404);
-	const repo = await callerRepo(request, env, scope);
-	if (repo instanceof Response) return repo;
+	const caller = await callerRun(request, env, scope);
+	if (caller instanceof Response) return caller;
+	const { repo } = caller;
 	scope = withIds(scope, { repo });
 
 	let json: unknown;
@@ -239,6 +246,8 @@ export async function handleRunner(request: Request, env: Env, body: string, ctx
 	} catch {
 		return text("bad request", 400);
 	}
+	// A log row has a `kind`; a Linear agent activity on the same route has a `type`.
+	if (route === "activity" && typeof json === "object" && json !== null && "kind" in json) return handleRunnerLog(env, ctx, repo, caller.runId, json);
 	const issue = Number(parseBody(RunnerBody, json, `runner ${route}`).issue);
 	// The token's repository decides the session: a task in another repo is not found.
 	const session = issue

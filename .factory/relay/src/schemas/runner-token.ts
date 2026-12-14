@@ -17,6 +17,8 @@ export const OidcClaims = z.looseObject({
 	/** The workflow file the job runs: for a reusable workflow, the called one. */
 	job_workflow_ref: z.string().optional(),
 	event_name: z.string().optional(),
+	/** The Actions run's ID; the runner's activity rows take it from here, not from their body. */
+	run_id: z.union([z.string(), z.number()]).optional(),
 });
 export type OidcClaims = z.infer<typeof OidcClaims>;
 

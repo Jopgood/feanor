@@ -604,3 +604,102 @@ test("/runner/budget rejects bad bodies with 400", async (t) => {
 	assert.equal(raw.status, 400);
 	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM budgets").get()?.n, 0);
 });
+
+// ---------- the runner's activity rows (runner-activity.ts) ----------
+
+const activityRows = (env: TestEnv) => env.DB.raw.prepare("SELECT * FROM activity ORDER BY at, id").all();
+
+test("POST /runner/activity with a kind writes the runner's row, with the task's IDs and the run from the token", async (t) => {
+	const { env, linear } = await setup(t);
+	// The task's Linear identifier and workspace are on its earlier rows.
+	env.DB.raw.exec("INSERT INTO activity (id, at, level, source, kind, outcome, integration, account, external_ref, external_session, repo, issue, message) VALUES ('01', 1, 'info', 'linear', 'dispatch.sent', 'ok', 'linear', 'org1', 'JOP-1', 'sess1', 'o/r', 7, 'Dispatched')");
+	const tok = token({ run_id: "555", repository: "O/R" });
+	assert.equal((await post(env, "activity", { kind: "run.started", issue: 7, data: { event: "linear-agent" } }, tok)).status, 200);
+	assert.equal((await post(env, "activity", { kind: "stage.started", issue: 7, stage: "implement", data: { model: "opus" } }, tok)).status, 200);
+	assert.equal((await post(env, "activity", { kind: "stage.finished", issue: 7, stage: "implement", failed: false, duration_ms: 1200, cost_usd: 0.42, data: { result: "handoff", model: "opus" } }, tok)).status, 200);
+	assert.equal((await post(env, "activity", { kind: "gate.blocked", issue: 7, stage: "spec", data: { gate: "approval" } }, tok)).status, 200);
+	assert.equal((await post(env, "activity", { kind: "budget.blocked", issue: 7, stage: "spec", data: { budget_usd: 5, spent_usd: 4.5 } }, tok)).status, 200);
+	assert.equal(linear.length, 0, "a log row posts nothing to Linear");
+	const rows = activityRows(env).slice(1);
+	assert.deepEqual(rows.map((r) => r.kind), ["run.started", "stage.started", "stage.finished", "gate.blocked", "budget.blocked"]);
+	for (const r of rows) {
+		assert.equal(r.source, "runner");
+		assert.equal(r.repo, "o/r");
+		assert.equal(r.issue, 7);
+		assert.equal(r.run_id, "555");
+		assert.equal(r.integration, "linear");
+		assert.equal(r.external_session, "sess1");
+		assert.equal(r.external_ref, "JOP-1");
+		assert.equal(r.account, "org1");
+	}
+	assert.equal(rows[0]?.message, "Run started for o/r #7");
+	assert.equal(rows[2]?.message, "Finished `implement` on o/r #7");
+	assert.equal(rows[2]?.duration_ms, 1200);
+	assert.equal(rows[2]?.cost_usd, 0.42);
+	assert.equal(rows[3]?.outcome, "blocked");
+	assert.equal(rows[3]?.message, "`spec` on o/r #7 is held at the approval gate");
+	assert.equal(rows[4]?.message, "`spec` on o/r #7 stopped at its budget ($4.50 of $5.00)");
+});
+
+test("POST /runner/activity: a task with no Linear session is GitHub's; a failed stage is a warn row", async (t) => {
+	const { env } = await setup(t);
+	assert.equal((await post(env, "activity", { kind: "stage.finished", issue: 8, stage: "triage", failed: true }, token())).status, 200);
+	const [row] = activityRows(env);
+	assert.equal(row?.integration, "github");
+	assert.equal(row?.external_session, null);
+	assert.equal(row?.outcome, "failed");
+	assert.equal(row?.level, "warn");
+	assert.equal(row?.run_id, null, "a token without run_id");
+});
+
+test("POST /runner/activity refuses an unknown kind, a stage that isn't a name, and data its kind doesn't declare", async (t) => {
+	const { env } = await setup(t);
+	const tok = token();
+	assert.equal((await post(env, "activity", { kind: "webhook.received", issue: 7 }, tok)).status, 400);
+	assert.equal((await post(env, "activity", { kind: "stage.started", issue: 7, stage: "two words" }, tok)).status, 400);
+	const bad = await post(env, "activity", { kind: "stage.started", issue: 7, stage: "spec", data: { prompt: "the whole prompt" } }, tok);
+	assert.equal(bad.status, 400);
+	assert.match(await bad.text(), /stage\.started data/);
+	assert.equal((await post(env, "activity", { kind: "run.started", issue: 7 })).status, 401);
+	assert.equal(activityRows(env).length, 0);
+});
+
+test("run.finished: success is ok, failure failed, and a cancel is stopped only after a console or Linear stop", async (t) => {
+	const { env } = await setup(t);
+	const finish = async (run_id: string, status: string) => {
+		await post(env, "activity", { kind: "run.started", issue: 7 }, token({ run_id }));
+		await post(env, "activity", { kind: "run.finished", issue: 7, data: { status } }, token({ run_id }));
+		const rows = activityRows(env);
+		return rows[rows.length - 1];
+	};
+	assert.equal((await finish("1", "success"))?.outcome, "ok");
+	const failed = await finish("2", "failure");
+	assert.equal(failed?.outcome, "failed");
+	assert.equal(failed?.level, "error");
+	const timedOut = await finish("3", "cancelled");
+	assert.equal(timedOut?.outcome, "failed", "a cancel with no stop is a timeout or a cancel in GitHub");
+	assert.equal(timedOut?.message, "Run for o/r #7 was cancelled or timed out");
+	// A stop's dispatch after this run started.
+	await post(env, "activity", { kind: "run.started", issue: 7 }, token({ run_id: "4" }));
+	env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, repo, issue, message, data) VALUES ('zz', ${Date.now() + 1}, 'info', 'console', 'dispatch.sent', 'ok', 'o/r', 7, 'Dispatched console-stop', '{"event_type":"console-stop"}')`);
+	await post(env, "activity", { kind: "run.finished", issue: 7, data: { status: "cancelled" } }, token({ run_id: "4" }));
+	const stopped = activityRows(env).find((r) => r.kind === "run.finished" && r.run_id === "4");
+	assert.equal(stopped?.outcome, "stopped");
+	assert.equal(stopped?.message, "Run for o/r #7 was stopped");
+	assert.equal(stopped?.run_id, "4");
+});
+
+test("GET /runner/activity?issue= gives the task's recent rows in the token's repository only, newest first", async (t) => {
+	const { env } = await setup(t);
+	for (const [id, at, repo, issue] of [["a", 1, "o/r", 7], ["b", 3, "o/r", 7], ["c", 2, "o/other", 7], ["d", 4, "o/r", 8]] as const)
+		env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, repo, issue, message) VALUES ('${id}', ${at}, 'warn', 'runner', 'stage.finished', 'failed', '${repo}', ${issue}, 'm')`);
+	const get = (query: string, tok?: string) =>
+		relay.fetch(new Request(`${ORIGIN}/runner/activity${query}`, { headers: tok === undefined ? {} : { authorization: `Bearer ${tok}` } }), env);
+	const r = await get("?issue=7", token());
+	assert.equal(r.status, 200);
+	const body: { data: { id: string; at: string }[] } = await r.json();
+	assert.deepEqual(body.data.map((row) => row.id), ["b", "a"]);
+	assert.equal(body.data[0]?.at, new Date(3).toISOString());
+	assert.equal((await get("?issue=7")).status, 401);
+	assert.equal((await get("?issue=seven", token())).status, 400);
+});

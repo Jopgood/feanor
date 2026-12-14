@@ -51,3 +51,30 @@ export const RunnerBudget = z.looseObject({
 	budget_usd: BudgetUsd.max(MAX_BUDGET_USD),
 });
 export type RunnerBudget = z.infer<typeof RunnerBudget>;
+
+/** The kinds the runner logs through `POST /runner/activity` (src/runner-activity.ts). */
+export const RUNNER_KINDS = ["run.started", "run.finished", "stage.started", "stage.finished", "gate.blocked", "budget.blocked"] as const;
+
+/**
+ * `/runner/activity` with a `kind`: one activity row about the runner's own work. A Linear activity
+ * on the same route has a `type` instead. The relay writes the message, the level and the task's
+ * integration IDs itself; the repository and the run come from the OIDC token.
+ */
+export const RunnerLog = z.looseObject({
+	kind: z.enum(RUNNER_KINDS),
+	issue: z.number().int().positive(),
+	stage: z.string().regex(/^[\w.-]{1,60}$/, "must be a stage name").optional(),
+	/** Whether the stage failed, for `stage.finished`. */
+	failed: z.boolean().optional(),
+	duration_ms: z.number().int().nonnegative().optional(),
+	cost_usd: z.number().nonnegative().optional(),
+	/** Checked against the kind's own `data` schema by `log` (src/types/activity.ts). */
+	data: z.record(z.string(), z.unknown()).optional(),
+});
+export type RunnerLog = z.infer<typeof RunnerLog>;
+
+/** `GET /runner/activity?issue=`: the task's recent rows, newest first. */
+export const RunnerActivityQuery = z.looseObject({
+	issue: z.string().regex(/^\d{1,9}$/, "must be a whole number").transform(Number),
+	limit: z.string().regex(/^\d{1,3}$/, "must be a whole number").transform(Number).optional(),
+});

@@ -288,7 +288,9 @@ async function stopSession(env: Env, scope: LogScope, cfg: AgentConfig, s: Agent
 			if (!r.ok) throw new Error(`dispatch ${r.status}`);
 			const { token } = await githubAuth(env, known.repo);
 			await cancelRunsWith(token, known.repo, known.tracking_issue);
-		}
+		} else
+			// A row on the session all the same, so the watchdog doesn't read the stop as unanswered.
+			logIn(env, scope, { kind: "webhook.ignored", level: "info", outcome: "skipped", message: "Ignored a Linear stop: no task to stop", data: { event: "AgentSessionEvent", action: "prompted", reason: "no task to stop" } });
 	} catch (e) {
 		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't confirm a stop from Linear", data: errorData("stop session", e) });
 		body = "Feanor could not confirm the stop. Check the relay's logs, or stop the run in the console.";

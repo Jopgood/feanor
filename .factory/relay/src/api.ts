@@ -4,16 +4,15 @@
 // Every request needs a console session (console-auth.ts). Repositories live under
 // `/api/repos/:owner/:repo/...`; each request first asks `visibleRepos`, and a repository the
 // user can't see is a 404, for reads and actions alike. `/api/tasks?scope=all` fans out.
-// `/api/activity` is the activity log in the data-table-filters list shape (activity-query.ts), and
-// `/api/activity/schema` its table manifest; both see only the session's repositories.
+// `/api/activity` is the activity log in the data-table-filters list shape, and `/api/activity/schema`
+// its table manifest (activity-api.ts); both see only the session's repositories.
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "../../runner/blueprint.ts";
 import { AutomationMeta, Blueprint, FactoryFile, WorkerMeta } from "../../runner/schemas/blueprint.ts";
 import { parse } from "../../runner/schemas/parse.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { readState, runEntries } from "../../runner/state.ts";
 import { parse as parseYaml } from "../../runner/yaml.ts";
-import { ACTIVITY_MANIFEST } from "./activity-manifest.ts";
-import { activityPage } from "./activity-query.ts";
+import { activityApi } from "./activity-api.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { readConsoleSession, visibleRepos } from "./console-auth.ts";
 import { appJwt, githubAuth } from "./config.ts";
@@ -21,7 +20,6 @@ import { errorText, StatusError } from "./errors.ts";
 import { errorData, log, logIn } from "./log.ts";
 import { handleProjects } from "./projects.ts";
 import { stepsFor } from "./steps.ts";
-import { ActivityQuery } from "./schemas/activity.ts";
 import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import {
 	CheckRuns,
@@ -720,13 +718,9 @@ export async function handleApi(
 		if (get && parts[0] === "repos" && parts.length === 1) return json({ repos: await repos() });
 		if (get && parts[0] === "tasks" && parts.length === 1 && searchParams.get("scope") === "all")
 			return json(await tasksForAll(env, await repos(), login, fetchImpl, auth, ctx));
-		// The activity log, limited to the repositories this session sees before any filter (behavior 7).
-		if (get && parts[0] === "activity" && parts.length === 2 && parts[1] === "schema") return json(ACTIVITY_MANIFEST);
-		if (get && parts[0] === "activity" && parts.length === 1) {
-			// An empty parameter is an unset filter, as the table's serializer leaves it out.
-			const q = parseBody(ActivityQuery, Object.fromEntries([...searchParams].filter(([, v]) => v !== "")), "activity query");
-			return json(await activityPage(env.DB, q, await repos()));
-		}
+		// The activity log (activity-api.ts), limited to the repositories this session sees.
+		const activity = get ? await activityApi(env, parts, searchParams, repos) : null;
+		if (activity) return activity;
 
 		if (parts[0] === "projects" || (parts[0] === "linear" && parts[1] === "teams" && parts.length === 2))
 			// A wrapper, not fetchImpl itself: projects.ts calls deps.fetch(…), and Workers' fetch called

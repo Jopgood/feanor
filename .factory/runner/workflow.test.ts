@@ -126,3 +126,19 @@ test("the runner knows every dispatch type the code sends", () => {
 		}
 	assert.ok(types.has("linear-agent"));
 });
+
+test("the run job's last step reports how the run ended, whatever happened before it", () => {
+	const wf = load(".github/workflows/factory.yml");
+	const steps = wf.jobs.run?.steps ?? [];
+	const last = steps.at(-1);
+	assert.equal(last?.name, "Report run end");
+	// always(): it runs after a failure, a cancel (Stop) and a timeout too.
+	assert.match(last?.if ?? "", /^always\(\)/);
+	assert.match(last?.if ?? "", /env\.FEANOR_TASK_ISSUE != ''/);
+	assert.equal(last?.env?.JOB_STATUS, "${{ job.status }}");
+	assert.equal(last?.run, 'node "$FEANOR_DIR/.factory/runner/run-log.ts" run-finished');
+	// A relay that can't be reached never fails the job.
+	assert.equal(last?.["continue-on-error"], true);
+	// The stop job reports no run of its own.
+	assert.ok(!(wf.jobs.stop?.steps ?? []).some((s) => s.name === "Report run end"));
+});

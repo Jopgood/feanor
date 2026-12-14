@@ -6,11 +6,12 @@
 //   POST /linear-agent   Linear agent sessions (see linear-agent.ts): answered at once, worked in waitUntil.
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
-//   GET /runner/attachment|issue|steps   reads for the runner, same authentication.
+//   GET /runner/attachment|issue|steps|activity   reads for the runner, same authentication.
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
 //   GET /signin/github   the console's sign-in, then Add a project (see github-install.ts).
 //   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.ts).
 //   /api/*               The console API, behind that sign-in: see api.ts, and projects.ts for Add a project.
+//   cron (every 5 minutes)  The watchdog (see watchdog.ts): flags work that never finished, prunes old activity.
 //   GET anything else    The console's static build (console/dist), for a signed-in user;
 //                        without a session, a redirect to /console/auth/start.
 //
@@ -18,6 +19,7 @@
 // match its schema gets 400 with the error text. An unauthenticated request still gets 401.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { SchemaError } from "../../runner/schemas/parse.ts";
+import { runConclusion } from "./actions-run.ts";
 import { handleApi } from "./api.ts";
 import { handleConsoleAuth, readConsoleSession } from "./console-auth.ts";
 import { sendDispatch } from "./dispatch.ts";
@@ -27,6 +29,7 @@ import { handleRunner } from "./runner.ts";
 import { handleGithubInstall, handleSignin } from "./github-install.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { errorData, log } from "./log.ts";
+import { runWatchdog } from "./watchdog.ts";
 import { ErrorMonitorAlert } from "./schemas/error-monitor.ts";
 import { SignedBody } from "./schemas/linear.ts";
 import type { Source } from "./types/activity.ts";
@@ -135,6 +138,10 @@ export default {
 	fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
 		return answerBodyErrors(request, env, ctx, () => route(request, env, ctx));
 	},
+	// The cron trigger in wrangler.jsonc: the watchdog and pruning.
+	scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
+		ctx.waitUntil(runWatchdog(env, ctx, { now: controller.scheduledTime, runConclusion }));
+	},
 } satisfies ExportedHandler<Env>;
 
 async function route(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {
@@ -144,7 +151,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 	if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
 	if (pathname === "/signin/github") return handleSignin(request);
-	if (["/runner/attachment", "/runner/issue", "/runner/steps"].includes(pathname)) return handleRunner(request, env, "", ctx);
+	if (["/runner/attachment", "/runner/issue", "/runner/steps"].includes(pathname) || (pathname === "/runner/activity" && request.method === "GET"))
+		return handleRunner(request, env, "", ctx);
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");
 	const body = await request.text();
