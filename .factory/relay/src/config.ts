@@ -2,7 +2,7 @@
 // App installation tokens (specs/feanor-app.md).
 import { parse } from "../../runner/schemas/parse.ts";
 import { decrypt, encrypt } from "./crypto.ts";
-import { first } from "./db.ts";
+import { all, first } from "./db.ts";
 import { InstallationIdRow, OrgRow, WorkspaceRow } from "./schemas/d1.ts";
 import { InstallationToken } from "./schemas/github.ts";
 import { LinearToken } from "./schemas/linear.ts";
@@ -34,6 +34,14 @@ export async function agentConfig(env: Env, org: string | null): Promise<AgentCo
 /** The Linear workspace `repo` is linked to, or null. */
 export const linkedOrg = (env: Env, repo: string): Promise<{ linear_org_id: string } | null> =>
 	first(OrgRow, env.DB.prepare("SELECT linear_org_id FROM links WHERE repo = ?").bind(repo), "links");
+
+/** The Linear workspace a repo is linked to, else the only workspace there is. */
+export async function workspaceFor(env: Env, repo: string): Promise<string | null> {
+	const link = await linkedOrg(env, repo);
+	if (link) return link.linear_org_id;
+	const orgs = await all(OrgRow, env.DB.prepare("SELECT linear_org_id FROM workspaces LIMIT 2"), "workspaces");
+	return orgs.length === 1 ? (orgs[0]?.linear_org_id ?? null) : null;
+}
 
 const tokenRequest = async (env: Env, params: Record<string, string>): Promise<LinearToken> => {
 	const r = await fetch("https://api.linear.app/oauth/token", {

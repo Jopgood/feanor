@@ -108,6 +108,23 @@ The factory pushes and opens pull requests as the Feanor GitHub App, not with th
 
 Work starts only when someone mentions or assigns Feanor in Linear. Workers follow your repository's `AGENTS.md` for which checks to run; the Install step runs `pnpm install --frozen-lockfile` when the repository has a `pnpm-lock.yaml`, and workers can run any other setup themselves.
 
+### Activity log, watchdog and retention
+
+Your relay keeps its own activity log in its D1 `activity` table (`migrations/0006_activity.sql`): webhooks, dispatches, console actions, runs, stages, gates and errors, one row each. Messages come from Feanor's templates; a row never holds a prompt, a reply, issue text or a secret. The runner posts its rows to `POST /runner/activity`, and the workflow's last step, `Report run end`, posts how each run ended, even when it was stopped or timed out. A relay that can't be reached never fails a run.
+
+- **Watchdog.** The Worker's cron trigger (`triggers.crons` in `wrangler.jsonc`, every 5 minutes) flags a dispatch whose run didn't start within 10 minutes, a run that didn't report its end 130 minutes after it started, and a Linear request with no answer after 2 minutes. Each flag is a `watchdog.flagged` row, and the task's integration is told once: Linear gets an error activity on the agent session, which ends "Thinking…", and a GitHub task gets a comment on its tracking issue. An integration that isn't set up (no `LINEAR_CLIENT_ID`, or no GitHub App) isn't told. `wrangler deploy` sets up the cron from `wrangler.jsonc`; nothing else is needed.
+- **Retention.** The same cron deletes rows older than `ACTIVITY_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `30`). Set `0` to keep every row.
+- **Debug rows** are dropped unless the `LOG_DEBUG` var is set.
+- **Sending activity to your own store.** Every row is also printed to [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) as one JSON line with the same fields, so the dashboard can filter by `repo`, `kind` or `level`. Cloudflare can [export Workers Logs over OpenTelemetry](https://developers.cloudflare.com/workers/observability/opentelemetry-export/) to any OTLP destination, such as Grafana Cloud, Honeycomb, Axiom, Sentry, PostHog, New Relic or your own receiver, with no Feanor code:
+  1. In the Cloudflare dashboard, go to **Observability → Destinations → Add destination**, choose **Logs**, and enter your provider's OTLP logs endpoint and authentication headers ([providers and endpoints](https://developers.cloudflare.com/observability/export/opentelemetry/)).
+  2. Name that destination in `wrangler.jsonc`, then deploy again:
+
+     ```jsonc
+     "observability": { "enabled": true, "logs": { "enabled": true, "destinations": ["<destination name>"] } }
+     ```
+
+  D1 stays the source the console reads, so the console works whatever else you choose.
+
 ### Feanor's hosted Worker
 
 The hosted control plane is the `feanor-hosted` Worker, deployed from `.factory/relay` with `wrangler.jsonc` as committed. Its secrets are set in Cloudflare, not in the repository. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) deploys it on every push to `main` that touches the relay, the runner or the console, and builds every pull request that does as a Worker Preview, without touching production. Each build shows as Cloudflare's check run on the commit. It doesn't wait for GitHub Actions; every change reaches `main` through a pull request whose checks passed, and "Require status checks to pass" on `main` enforces that.

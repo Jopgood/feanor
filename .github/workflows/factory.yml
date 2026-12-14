@@ -199,3 +199,15 @@ jobs:
           path: ${{ runner.temp }}/factory-artifacts
           if-no-files-found: ignore
           retention-days: 30
+
+      # The last step: run.finished in the relay's activity log, with the job's status (success,
+      # failure, or cancelled for a Stop and a timeout alike; the relay tells them apart). It runs
+      # whatever happened before it, and only for a run that logged run.started (FEANOR_TASK_ISSUE).
+      # A relay that can't be reached never fails the job.
+      - name: Report run end
+        if: always() && env.FEANOR_TASK_ISSUE != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: node "$FEANOR_DIR/.factory/runner/run-log.ts" run-finished

@@ -33,6 +33,9 @@ export interface Env {
 	/** Keep `debug` activity rows (a var), when set to something other than 0 or false. Off by default (src/log.ts). */
 	LOG_DEBUG?: string;
 
+	/** Days of activity rows the watchdog keeps (a var): default 30, and 0 keeps every row (src/watchdog.ts). */
+	ACTIVITY_RETENTION_DAYS?: string;
+
 	/** A Standard Webhooks `whsec_` secret; enables /error-monitor. */
 	MONITOR_WEBHOOK_SECRET?: string;
 }

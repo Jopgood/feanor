@@ -81,3 +81,9 @@ export const BoundsRow = z.looseObject({ min: z.number().nullable(), max: z.numb
 
 /** `SELECT <bucket> AS bucket, level, count(*) AS n … GROUP BY bucket, level`. */
 export const ChartRow = z.looseObject({ bucket: z.number(), level: z.string(), n: z.number() });
+
+/** A task's integration IDs from its earlier rows. */
+export const TaskRefRow = z.looseObject({ external_ref: z.string().nullable(), account: z.string().nullable() });
+
+/** `SELECT at`. */
+export const AtRow = z.looseObject({ at: z.number() });

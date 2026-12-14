@@ -26,6 +26,7 @@ import { isMention, mentionConfig } from "./mention.ts";
 import { readState, writeState } from "./state.ts";
 import { ensureAppToken } from "./app-token.ts";
 import { causeText, relayUrl, report } from "./report.ts";
+import { budgetBlocked, logRun, rememberTask, runStarted, stageFinished, stageStarted } from "./run-log.ts";
 import { resolveSettings } from "./settings.ts";
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "./blueprint.ts";
 import { stepRecord } from "./trace.ts";
@@ -66,6 +67,7 @@ import type { Definition, NormalRoute, ParsedFrontmatter, Settings } from "./typ
 import type { GhFn, Log, UploadOptions } from "./types/io.ts";
 import type { MergeBaseline, MergeFound, RuleCheck, StepDecision } from "./types/gates.ts";
 import type { ClaudeRun, CreateStepIssues, CurrentIssue, PostOptions, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
+import type { RunLogEntry } from "./types/run-log.ts";
 
 export { isMention, linearUploads, readState, writeState };
 
@@ -684,6 +686,16 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 	const def = loadFactory();
 	const task = resolveTask(event, process.env.GITHUB_EVENT_NAME, def);
 	if (!task) return console.log("Event does not match a factory automation.");
+	// The run's rows in the relay's activity log (run-log.ts). A failed post is a warning only.
+	const logging = Boolean(relayUrl()) && !DRY;
+	const logRows = async (...entries: RunLogEntry[]): Promise<void> => {
+		if (logging) for (const entry of entries) await logRun(entry);
+	};
+	// A stop runs in its own job, which reports no run of its own.
+	if (!task.stop && logging) {
+		rememberTask(task.issue);
+		await logRows(runStarted(task.issue, event.action ?? process.env.GITHUB_EVENT_NAME));
+	}
 
 	let saved = loadState(task.issue);
 	let state: TaskState;
@@ -790,6 +802,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		const settings = { ...resolved, budget_usd: budget.check.budget };
 		if (budget.stop) {
 			const stop = budget.stop;
+			await logRows(budgetBlocked(task.issue, name, budget.check));
 			const now = new Date().toISOString();
 			const next = stop.end ? "end" : "wait";
 			if (viaRelay)
@@ -815,6 +828,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			} catch (e) {
 				warnMerge(e);
 			}
+		await logRows(stageStarted(task.issue, name, settings.model));
 		const run = runClaude(buildPrompt(def, name, stage, state, uploads, current), def, name, settings, branch, budgetLeft(budget.check.spent, budget.check.budget));
 		state.cost_usd = (state.cost_usd ?? 0) + run.cost;
 		const result = extractResult(run.text);
@@ -838,6 +852,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			}
 		const decision = decideStep({ name, stage, state, run, result, merge: found && baseline && { found, branch: baseline.branch }, rules: broken, runUrl });
 		const { next, message } = decision;
+		await logRows(...stageFinished(task.issue, name, run, next, settings.model, decision.gate));
 		// Every finished run is traced, failed and gated ones included.
 		if (viaRelay)
 			await report("trace", stepRecord({ issue: task.issue, linear: state.linear, stage: name, runUrl, settings, run, next, gate: decision.gate })).catch(warnRelay);
