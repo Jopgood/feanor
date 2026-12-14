@@ -26,8 +26,8 @@ type FilterableKeys<T extends TableSchemaDefinition> = {
 }[keyof T];
 
 // Extract T and F separately — TS struggles to infer both at once from ColBuilder
-type GetColValue<B> = B extends ColBuilder<infer T, any> ? T : never;
-type GetColFilter<B> = B extends ColBuilder<any, infer F> ? F : never;
+type GetColValue<B> = B extends ColBuilder<infer T, infer _F> ? T : never;
+type GetColFilter<B> = B extends ColBuilder<infer _T, infer F> ? F : never;
 
 /**
  * Map a single ColBuilder to the correct FieldBuilder type based on its

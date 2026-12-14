@@ -2,15 +2,10 @@
 
 import {
   DataTableCellBadge,
-  DataTableCellBar,
   DataTableCellBoolean,
   DataTableCellCode,
-  DataTableCellGauge,
-  DataTableCellHeatmap,
   DataTableCellLevelIndicator,
   DataTableCellNumber,
-  DataTableCellStar,
-  DataTableCellStatusCode,
   DataTableCellText,
   DataTableCellTimestamp,
 } from "@/components/data-table/data-table-cell";
@@ -29,7 +24,6 @@ import type { DisplayDescriptor, TableSchemaDefinition } from "../types";
 function renderCell(
   display: DisplayDescriptor,
   value: unknown,
-  context?: { min: number; max: number },
 ): JSX.Element | null {
   const fallback = <DataTableCellText value={String(value ?? "")} />;
   const colorMap = "colorMap" in display ? display.colorMap : undefined;
@@ -97,67 +91,10 @@ function renderCell(
         fallback
       );
     }
-    case "star": {
-      return typeof value === "boolean" ? (
-        <DataTableCellStar value={value} />
-      ) : (
-        fallback
-      );
-    }
-    case "status-code": {
-      const hex = colorMap?.[String(value)];
-      return typeof value === "number" ? (
-        <DataTableCellStatusCode value={value} color={hex} />
-      ) : (
-        fallback
-      );
-    }
     case "level-indicator": {
       const hex = colorMap?.[String(value)];
       return typeof value === "string" ? (
         <DataTableCellLevelIndicator value={value} color={hex} />
-      ) : (
-        fallback
-      );
-    }
-    case "heatmap": {
-      const { min = 0, max = 100 } = context ?? {};
-      return typeof value === "number" ? (
-        <DataTableCellHeatmap
-          value={value}
-          min={min}
-          max={max}
-          unit={display.unit}
-          color={display.color}
-        />
-      ) : (
-        fallback
-      );
-    }
-    case "bar": {
-      const { min = 0, max = 100 } = context ?? {};
-      return typeof value === "number" ? (
-        <DataTableCellBar
-          value={value}
-          min={min}
-          max={max}
-          unit={display.unit}
-          color={display.color}
-        />
-      ) : (
-        fallback
-      );
-    }
-    case "gauge": {
-      const { min = 0, max = 100 } = context ?? {};
-      return typeof value === "number" ? (
-        <DataTableCellGauge
-          value={value}
-          min={min}
-          max={max}
-          unit={display.unit}
-          color={display.color}
-        />
       ) : (
         fallback
       );
@@ -296,36 +233,19 @@ export function generateColumns<TData extends RowData>(
           }) => <DataTableColumnHeader column={column} title={config.label} />
         : config.label;
 
-    const needsMinMax =
-      config.display.type === "heatmap" ||
-      config.display.type === "bar" ||
-      config.display.type === "gauge";
-
     const customCell = config.renderers.cell;
 
     const cell = ({
       getValue,
       row,
-      column,
     }: {
       getValue: () => unknown;
       row: { original: TData };
-      column: { getFacetedMinMaxValues?: () => [number, number] | undefined };
     }) => {
       // A custom renderer overrides the descriptor's display. The descriptor
       // still carries a real display type, which is what the sheet and
       // `toJSON()` fall back to.
       if (customCell) return customCell(getValue(), row.original);
-      if (needsMinMax) {
-        const display = config.display as {
-          min?: number;
-          max?: number;
-        };
-        const faceted = column.getFacetedMinMaxValues?.();
-        const min = faceted?.[0] ?? display.min ?? 0;
-        const max = faceted?.[1] ?? display.max ?? 100;
-        return renderCell(config.display, getValue(), { min, max });
-      }
       return renderCell(config.display, getValue());
     };
 

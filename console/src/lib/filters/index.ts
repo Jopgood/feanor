@@ -14,18 +14,7 @@ import type {
   Scalar,
 } from "./types";
 
-export { evaluateOp, getValueAtKey } from "./evaluate";
-export { isActive, normalize } from "./normalize";
-export type {
-  ColKind,
-  FilterOp,
-  FilterSelection,
-  FilterSpec,
-  FilterType,
-  FilterValueFor,
-  FilterValues,
-  Scalar,
-} from "./types";
+export { isActive } from "./normalize";
 
 /**
  * Where a `Filters` gets its declarations.
@@ -34,7 +23,7 @@ export type {
  * as data: `table-schema.tsx` cannot be imported server-side, but its
  * `toJSON()` can.
  */
-export type FilterSource =
+type FilterSource =
   | TableSchemaDefinition
   | SchemaJSON
   | readonly FilterSpec[];
@@ -48,7 +37,7 @@ export type FilterSource =
  * the wire delivers — but declarations written by hand (an action's `when`
  * guard) and the output of `coerce` are checked against it.
  */
-export interface Filters<TValues = Record<string, unknown>> {
+interface Filters<TValues = Record<string, unknown>> {
   readonly specs: readonly FilterSpec[];
 
   /** Look up one column's declaration. */

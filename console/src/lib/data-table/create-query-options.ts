@@ -1,4 +1,3 @@
-import type { ActionDescriptor } from "@/lib/actions/types";
 import {
   infiniteQueryOptions,
   isServer,
@@ -7,11 +6,14 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import type { PaginationStrategy, Transport } from "./transport";
+import type {
+  PaginationStrategy,
+  TimestampCursorPageParam,
+  Transport,
+} from "./transport";
 import {
   DataTableAuthError,
   resolveUrl,
-  timestampCursorPagination,
   transportFetch,
 } from "./transport";
 import type { BaseChartSchema, FacetMetadataSchema } from "./types";
@@ -21,11 +23,6 @@ export type InfiniteQueryMeta<TMeta = Record<string, unknown>> = {
   filterRowCount: number;
   chartData: BaseChartSchema[];
   facets: Record<string, FacetMetadataSchema>;
-  /**
-   * What can be done to these rows. Rendered as-is by the `data-table-actions`
-   * block; the server owns the list (see `createActionHandler`).
-   */
-  actions?: ActionDescriptor[];
   metadata?: TMeta;
 };
 
@@ -52,12 +49,9 @@ const DEFAULT_OMIT_KEYS = ["uuid", "live"] as const;
  * flag has to work whether pages are addressed by cursor, opaque token, or
  * offset.
  */
-// `any` for the same reason as `pagination` below: the strategy owns this type
-// and nothing here can name it without leaking a generic through every call site.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type MetaPageParam = { page: any; _meta: boolean };
+type MetaPageParam<TPageParam> = { page: TPageParam; _meta: boolean };
 
-export type DataTableQueryOptionsConfig<TData, TMeta> = {
+type DataTableQueryOptionsConfig<TData, TMeta, TPageParam> = {
   queryKeyPrefix: string;
   apiEndpoint: string;
   /**
@@ -89,17 +83,11 @@ export type DataTableQueryOptionsConfig<TData, TMeta> = {
    */
   transport?: Transport<TData, TMeta>;
   /**
-   * How pages are addressed. Defaults to a bidirectional cursor over a
-   * timestamp column, which is what a log table wants; see
-   * `offsetPagination` and `opaqueCursorPagination` for endpoints that page
-   * some other way.
+   * How pages are addressed, for example `timestampCursorPagination()`: a
+   * bidirectional cursor over a timestamp column, which is what a log table
+   * wants. The strategy owns the page param's type (`TPageParam`).
    */
-  // `any` on the page param is deliberate: the param type is existential — the
-  // strategy owns it and nothing else in this config refers to it, so surfacing
-  // it as a third generic would force every call site that names `TData` and
-  // `TMeta` to name it too, just to keep the default.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  pagination?: PaginationStrategy<any>;
+  pagination: PaginationStrategy<TPageParam>;
   /** Extra search keys to clear from the request and the cache key. */
   omitKeys?: readonly string[];
   /** Overrides merged into the generated `infiniteQueryOptions`. */
@@ -130,7 +118,7 @@ type RetrySetting =
  * `base` undefined means React Query's built-in default: three retries in the
  * browser, none on the server.
  */
-export function retryUnlessAuthError(
+function retryUnlessAuthError(
   base: RetrySetting | undefined,
   failureCount: number,
   error: Error,
@@ -148,10 +136,12 @@ export function retryUnlessAuthError(
  * pagination — everything else (caching, the stable key, page-param plumbing)
  * is shared.
  */
-export function createDataTableQueryOptions<TData, TMeta>(
-  config: DataTableQueryOptionsConfig<TData, TMeta>,
-) {
-  const pagination = config.pagination ?? timestampCursorPagination();
+export function createDataTableQueryOptions<
+  TData,
+  TMeta,
+  TPageParam = TimestampCursorPageParam,
+>(config: DataTableQueryOptionsConfig<TData, TMeta, TPageParam>) {
+  const { pagination } = config;
   // Both the request and the cache key drop these. Kept as a plain object so
   // spreading it cannot be reordered into a no-op by a later key.
   const cleared: Record<string, null> = {};
@@ -160,7 +150,7 @@ export function createDataTableQueryOptions<TData, TMeta>(
   }
 
   return (search: Record<string, unknown>) => {
-    const initialPageParam: MetaPageParam = {
+    const initialPageParam: MetaPageParam<TPageParam> = {
       page: pagination.getInitialPageParam(search),
       _meta: true,
     };
@@ -298,9 +288,9 @@ export function getMetaPage<TData, TMeta>(
  *
  * Returns `undefined` for an empty cache so `setQueryData` leaves it alone.
  */
-export function resetPagesForRefresh<
+function resetPagesForRefresh<
   TPage,
-  TPageParam extends Pick<MetaPageParam, "_meta">,
+  TPageParam extends { _meta: boolean },
 >(
   data: InfiniteData<TPage, TPageParam> | undefined,
   initialPageParam: TPageParam,
@@ -331,7 +321,7 @@ export function resetPagesForRefresh<
  * rather than left to refetch a list with no meta on it.
  */
 export function refreshDataTableQuery<
-  TPageParam extends Pick<MetaPageParam, "_meta">,
+  TPageParam extends { _meta: boolean },
 >(
   queryClient: QueryClient,
   options: { queryKey: QueryKey; initialPageParam: TPageParam },

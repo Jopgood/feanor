@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import * as React from "react";
 
-export interface DataTableSheetDetailsProps {
+interface DataTableSheetDetailsProps {
   title?: React.ReactNode;
   titleClassName?: string;
   children?: React.ReactNode;

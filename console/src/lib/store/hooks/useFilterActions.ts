@@ -6,7 +6,7 @@ import { useStoreContext } from "../context";
 /**
  * Actions returned by useFilterActions
  */
-export interface FilterActions<T extends Record<string, unknown>> {
+interface FilterActions<T extends Record<string, unknown>> {
   /**
    * Set a single filter field value
    */

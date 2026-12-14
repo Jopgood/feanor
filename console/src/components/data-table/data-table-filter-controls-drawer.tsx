@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useHotKey } from "@/hooks/use-hot-key";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
+import { VisuallyHidden } from "radix-ui";
 import { FilterIcon } from "lucide-react";
 import React from "react";
 import { DataTableFilterControls } from "./data-table-filter-controls";
@@ -60,12 +60,12 @@ export function DataTableFilterControlsDrawer() {
         </Tooltip>
       </TooltipProvider>
       <DrawerContent className="max-h-[calc(100dvh-4rem)]">
-        <VisuallyHidden>
+        <VisuallyHidden.Root>
           <DrawerHeader>
             <DrawerTitle>Filters</DrawerTitle>
             <DrawerDescription>Adjust your table filters</DrawerDescription>
           </DrawerHeader>
-        </VisuallyHidden>
+        </VisuallyHidden.Root>
         <div className="flex-1 overflow-y-auto px-4">
           <DataTableFilterControls />
         </div>

@@ -1,4 +1,4 @@
-import { createColBuilder, defaultDisplayForKind } from "./col";
+import { defaultDisplayForKind } from "./col";
 import type {
   ColKind,
   ColumnDescriptor,
@@ -12,7 +12,7 @@ import type {
 } from "./types";
 
 /** The current `SchemaJSON` version. Bump alongside a `migrateSchemaJSON` step. */
-export const SCHEMA_JSON_VERSION: SchemaJSONVersion = 1;
+const SCHEMA_JSON_VERSION: SchemaJSONVersion = 1;
 
 // ── Serialization ───────────────────────────────────────────────────────────
 //
@@ -41,15 +41,6 @@ export function serializeSchema(definition: TableSchemaDefinition): SchemaJSON {
 // component/condition) are closures and cannot be serialized. A deserialized
 // column falls back to its descriptor's display, which is why the descriptor
 // keeps a real display type even when a custom renderer was supplied.
-
-export function deserializeSchema(json: SchemaJSON): TableSchemaDefinition {
-  const definition: TableSchemaDefinition = {};
-  for (const { key, ...descriptor } of json.columns) {
-    definition[key] = createColBuilder(descriptor as ColumnDescriptor, {});
-  }
-  return definition;
-}
-
 // ── Migration ───────────────────────────────────────────────────────────────
 
 const COL_KINDS: readonly ColKind[] = [
@@ -184,38 +175,4 @@ function normalizeColumn(raw: unknown): ColumnDescriptor & { key: string } {
     };
   }
   return { key, ...common, kind } as ColumnDescriptor & { key: string };
-}
-
-/**
- * Bring untrusted schema JSON up to the current version.
- *
- * `SchemaJSON` is persisted (the builder cache) and pasted by hand into the
- * schema editor, so every entry point that accepts it must run through here
- * first. This is the one hand-written conversion the descriptor split
- * deliberately keeps.
- *
- * v0 (no `version` field) → v1: `dataType` → `kind`, `arrayItemType` →
- * recursive `arrayItem`, and the newly-required `resizable`, `enableHiding`,
- * `hideHeader`, and `provenance` get their defaults.
- *
- * @throws if `json` is not an object with a `columns` array.
- */
-export function migrateSchemaJSON(json: unknown): SchemaJSON {
-  if (!isRecord(json) || !Array.isArray(json.columns)) {
-    throw new Error(
-      "[migrateSchemaJSON] Expected an object with a `columns` array.",
-    );
-  }
-
-  if (json.version !== undefined && json.version !== SCHEMA_JSON_VERSION) {
-    throw new Error(
-      `[migrateSchemaJSON] Unknown schema version ${JSON.stringify(json.version)}. ` +
-        `This build understands version ${SCHEMA_JSON_VERSION}.`,
-    );
-  }
-
-  return {
-    version: SCHEMA_JSON_VERSION,
-    columns: json.columns.map(normalizeColumn),
-  };
 }

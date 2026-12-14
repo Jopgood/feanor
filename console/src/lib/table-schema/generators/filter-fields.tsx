@@ -57,7 +57,7 @@ const candidatesCache = new WeakMap<Option[], string[]>();
  * The labels that might be the widest. Character count only shortlists them —
  * the browser does the measuring — so a miss costs alignment, never text.
  */
-export function widestLabelCandidates(options?: Option[]): string[] {
+function widestLabelCandidates(options?: Option[]): string[] {
   if (!options) return [];
   const cached = candidatesCache.get(options);
   if (cached) return cached;

@@ -6,7 +6,7 @@ import { buttonVariants } from "@/components/ui/button";
  * Variant-prefixed ones (`in-data-[slot=button-group]:rounded-lg`) are
  * conditional, so they say nothing about the box at rest and are skipped.
  */
-export function getRadiusClassName(className: string, fallback = "rounded-md") {
+function getRadiusClassName(className: string, fallback = "rounded-md") {
   const radius = className
     .split(/\s+/)
     .filter((token) => token === "rounded" || token.startsWith("rounded-"))
@@ -34,7 +34,7 @@ export const boxRadiusClassName = getRadiusClassName(
  * `aria-expanded:bg-muted`) are skipped, and so is `bg-clip-*`, which is not a
  * colour.
  */
-export function getBackgroundClassName(className: string) {
+function getBackgroundClassName(className: string) {
   return className
     .split(/\s+/)
     .filter((token) => /^(dark:)?bg-(?!clip-)/.test(token))
@@ -47,7 +47,7 @@ export function getBackgroundClassName(className: string) {
  * (nova: `border-transparent` in the base, `border-border` in the variant); the
  * tokens keep their order, so `cn` resolves them the way it does for the button.
  */
-export function getBorderClassName(className: string) {
+function getBorderClassName(className: string) {
   return className
     .split(/\s+/)
     .filter((token) => /^(dark:)?border(-|$)/.test(token))

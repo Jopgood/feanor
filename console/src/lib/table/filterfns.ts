@@ -1,35 +1,33 @@
-import { FilterFn } from "@tanstack/react-table";
+import { constructFilterFn } from "@tanstack/react-table";
 import { isSameDay } from "date-fns";
 import { isArrayOfDates } from "../is-array";
 
 /**
- * `FilterFn` is generic over `TFeatures`/`TData` in v9, and both parameters are
- * invariant (`in out`). A `const` cannot be generic, and the `filterFns` slot on
- * `tableFeatures()` is typed `Record<string, FilterFn<any, any>>` — so `any` is
- * the only pair that fits here, and it is exactly what the registry expects.
- * These predicates only ever touch `row.getValue()`, so nothing is lost.
+ * Built with `constructFilterFn`, as TanStack Table v9's own filter functions are: the result fits
+ * the `filterFns` slot of `tableFeatures()` whatever the table's features and row type, and these
+ * predicates only read the cell value, so they need neither.
  */
-type AnyFilterFn = FilterFn<any, any>;
+export const inDateRange = constructFilterFn({
+  filter: (cell: unknown, value: unknown) => {
+    const date = new Date(cell as string | number | Date); // a timestamp column's cell
+    const [start, end] = value as Date[]; // autoRemove below lets only a Date list through
 
-export const inDateRange: AnyFilterFn = (row, columnId, value) => {
-  const date = new Date(row.getValue(columnId));
-  const [start, end] = value as Date[];
+    if (isNaN(date.getTime())) return false;
 
-  if (isNaN(date.getTime())) return false;
+    // if no end date, check if it's the same day
+    if (!end) return isSameDay(date, start);
 
-  // if no end date, check if it's the same day
-  if (!end) return isSameDay(date, start);
+    // Inclusive bounds to match server-side filtering
+    return date.getTime() >= start.getTime() && date.getTime() <= end.getTime();
+  },
+  autoRemove: (val: unknown) =>
+    !Array.isArray(val) || !val.length || !isArrayOfDates(val),
+});
 
-  // Inclusive bounds to match server-side filtering
-  return date.getTime() >= start.getTime() && date.getTime() <= end.getTime();
-};
-
-inDateRange.autoRemove = (val: unknown) =>
-  !Array.isArray(val) || !val.length || !isArrayOfDates(val);
-
-export const arrSome: AnyFilterFn = (row, columnId, filterValue) => {
-  if (!Array.isArray(filterValue)) return false;
-  return filterValue.some((val) => row.getValue<unknown[]>(columnId) === val);
-};
-
-arrSome.autoRemove = (val: unknown) => !Array.isArray(val) || !val?.length;
+export const arrSome = constructFilterFn({
+  filter: (cell: unknown, filterValue: unknown) => {
+    if (!Array.isArray(filterValue)) return false;
+    return filterValue.some((val) => cell === val);
+  },
+  autoRemove: (val: unknown) => !Array.isArray(val) || !val?.length,
+});

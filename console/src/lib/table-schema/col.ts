@@ -62,7 +62,7 @@ const MANUAL: Provenance = { source: "manual" };
  * Exported for `infer.ts`, which builds descriptors outside the builder and so
  * has to hold the same invariant.
  */
-export function compact<T extends Record<string, unknown>>(object: T): T {
+function compact<T extends Record<string, unknown>>(object: T): T {
   const result = {} as Record<string, unknown>;
   for (const [key, value] of Object.entries(object)) {
     if (value !== undefined) result[key] = value;
@@ -331,10 +331,10 @@ export function withProvenance<T, F extends FilterType>(
  * Prefer this over reaching into `_descriptor` / `_renderers`, which are
  * `@internal` and may change shape.
  */
-// `any` on the filter-type parameter: callers hold builders of every filter
+// Any filter type: callers hold builders of every filter
 // type at once, and the read model does not depend on which one it is.
-export function resolveColumn(
-  builder: ColBuilder<unknown, any>,
+function resolveColumn(
+  builder: ColBuilder<unknown, FilterType>,
 ): ResolvedColumn {
   return { ...builder._descriptor, renderers: builder._renderers };
 }
@@ -512,7 +512,7 @@ function colEnum<T extends readonly string[]>(
  * })
  */
 function array<U>(
-  itemBuilder: ColBuilder<U, any>,
+  itemBuilder: ColBuilder<U, FilterType>,
 ): ColBuilder<U[], "checkbox"> {
   return createColBuilder<U[], "checkbox">({
     ...base("array"),

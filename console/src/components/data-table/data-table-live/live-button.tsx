@@ -85,7 +85,7 @@ export function LiveButton({
  * mode turns off (or the component unmounts) schedules nothing more, and
  * a call that fails is retried at the next interval.
  */
-export function useLivePolling(
+function useLivePolling(
   live: boolean,
   fetchPreviousPage: LiveButtonProps["fetchPreviousPage"],
   interval = REFRESH_INTERVAL,

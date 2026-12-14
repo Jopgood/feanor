@@ -1,6 +1,21 @@
 import type { DataTableFilterField } from "@/components/data-table/types";
-import type { RowData, RowModel, Table as TTable } from "@tanstack/react-table";
 import type { FacetMetadataSchema } from "./types";
+
+/**
+ * The part of a table this reads: a column's faceted rows and their values.
+ * Structural rather than `Table<TFeatures, TData>`, because the slot hands over
+ * a table of any feature set, and naming the concrete feature set here would
+ * make this module import the features module that already imports it.
+ */
+type FacetedTable = {
+  getColumn(columnId: string):
+    | {
+        getFacetedRowModel():
+          | { flatRows: { getValue(columnId: string): unknown }[] }
+          | undefined;
+      }
+    | undefined;
+};
 
 /**
  * Drop-in replacement for TanStack's `createFacetedUniqueValues` that flattens
@@ -11,17 +26,15 @@ import type { FacetMetadataSchema } from "./types";
  *
  * The signature mirrors `createFacetedUniqueValues` so this can be handed to the
  * `facetedUniqueValues` slot on `tableFeatures()` in its place — which is the
- * only way it is ever used. `TFeatures` is `any` because the slot itself is
- * untyped (`(table: any, columnId: string) => ...`) and because naming the
- * concrete feature set here would make this module import the features module
- * that already imports it.
+ * only way it is ever used.
  */
-export function getFacetedUniqueValuesFlattened<
-  TData extends RowData = any,
->(): (table: TTable<any, TData>, columnId: string) => () => Map<any, number> {
+export function getFacetedUniqueValuesFlattened(): (
+  table: FacetedTable,
+  columnId: string,
+) => () => Map<unknown, number> {
   return (table, columnId) => {
     return () => {
-      const facetedRowModel: RowModel<any, TData> | undefined = table
+      const facetedRowModel = table
         .getColumn(columnId)
         ?.getFacetedRowModel();
       if (!facetedRowModel) return new Map();

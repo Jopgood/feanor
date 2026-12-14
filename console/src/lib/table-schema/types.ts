@@ -21,35 +21,9 @@ export type DisplayConfig =
   | { type: "text"; colorMap?: Record<string, string> }
   | { type: "code"; colorMap?: Record<string, string> }
   | { type: "boolean"; colorMap?: Record<string, string> }
-  | { type: "star"; colorMap?: Record<string, string> }
   | { type: "badge"; colorMap?: Record<string, string> }
   | { type: "timestamp"; colorMap?: Record<string, string> }
   | { type: "number"; unit?: string; colorMap?: Record<string, string> }
-  | {
-      type: "bar";
-      min?: number;
-      max?: number;
-      unit?: string;
-      color?: string;
-      colorMap?: Record<string, string>;
-    }
-  | {
-      type: "heatmap";
-      min?: number;
-      max?: number;
-      unit?: string;
-      color?: string;
-      colorMap?: Record<string, string>;
-    }
-  | {
-      type: "gauge";
-      min?: number;
-      max?: number;
-      unit?: string;
-      color?: string;
-      colorMap?: Record<string, string>;
-    }
-  | { type: "status-code"; colorMap?: Record<string, string> }
   | { type: "level-indicator"; colorMap?: Record<string, string> }
   | {
       type: "custom";
@@ -127,15 +101,12 @@ export interface ColBuilder<T, F extends FilterType = FilterType> {
    * - `"badge"` — colored chip (enums, categories, tags)
    * - `"timestamp"` — relative time ("3m ago"), absolute datetime on hover
    * - `"number"` — formatted number with optional `unit` suffix
-   * - `"bar"` — horizontal bar with `min`/`max` range and optional `unit`
-   * - `"heatmap"` — background color intensity based on `min`/`max` range
+   * - `"level-indicator"` — a coloured dot for a log level
    * - `"custom"` — developer-supplied JSX renderer (not serializable)
    *
    * @example
    * col.string().display("code")
    * col.number().display("number", { unit: "ms" })
-   * col.number().display("bar", { min: 0, max: 5000, unit: "ms" })
-   * col.number().display("heatmap", { min: 0, max: 100 })
    * col.enum(LEVELS).display("custom", { cell: (value) => <LevelBadge value={value} /> })
    */
   display(
@@ -143,10 +114,8 @@ export interface ColBuilder<T, F extends FilterType = FilterType> {
       | "text"
       | "code"
       | "boolean"
-      | "star"
       | "badge"
       | "timestamp"
-      | "status-code"
       | "level-indicator",
     options?: { colorMap?: Record<string, string> },
   ): ColBuilder<T, F>;
@@ -155,37 +124,10 @@ export interface ColBuilder<T, F extends FilterType = FilterType> {
     options?: { unit?: string; colorMap?: Record<string, string> },
   ): ColBuilder<T, F>;
   display(
-    type: "bar",
-    options: {
-      min: number;
-      max: number;
-      unit?: string;
-      colorMap?: Record<string, string>;
-    },
-  ): ColBuilder<T, F>;
-  display(
-    type: "heatmap",
-    options: {
-      min: number;
-      max: number;
-      color?: string;
-      colorMap?: Record<string, string>;
-    },
-  ): ColBuilder<T, F>;
-  display(
     type: "custom",
     options: {
       cell: (value: unknown, row: unknown) => JSX.Element | null;
       colorMap?: Record<string, string>;
-    },
-  ): ColBuilder<T, F>;
-  display(
-    type: "heatmap" | "bar" | "gauge",
-    options?: {
-      min?: number;
-      max?: number;
-      unit?: string;
-      color?: string;
     },
   ): ColBuilder<T, F>;
 
@@ -372,11 +314,11 @@ export interface ColBuilder<T, F extends FilterType = FilterType> {
   sheetOnly(): ColBuilder<T, never>;
 }
 
-export type TableSchemaDefinition = Record<string, ColBuilder<unknown, any>>;
+export type TableSchemaDefinition = Record<string, ColBuilder<unknown, FilterType>>;
 
 // Infer the data row type from a table schema definition
 export type InferTableType<T extends TableSchemaDefinition> = {
-  [K in keyof T]: T[K] extends ColBuilder<infer U, any> ? U : never;
+  [K in keyof T]: T[K] extends ColBuilder<infer U, infer _F> ? U : never;
 };
 
 // ── Serializable descriptors (function-free) ────────────────────────────────

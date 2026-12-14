@@ -78,7 +78,7 @@ export class DataTableAuthError extends DataTableFetchError {
  * `"Bearer"`). The same rule as the manifest's `parseWwwAuthenticateScheme`,
  * repeated because this block does not depend on the schema block.
  */
-export function authSchemeFromHeader(
+function authSchemeFromHeader(
   header: string | null | undefined,
 ): string | undefined {
   if (!header) return undefined;
@@ -87,7 +87,7 @@ export function authSchemeFromHeader(
 }
 
 /** The error message for a 401/403, worded for which of the two it was. */
-export function authFailureMessage(
+function authFailureMessage(
   url: string,
   status: number,
   statusText = "",
@@ -121,23 +121,11 @@ async function readBodySnippet(
  * The historical default: the server `SuperJSON.stringify`s its payload, so
  * `Date`s survive the wire without the client knowing which columns hold them.
  */
-export function superjsonParser<TData, TMeta>(): ResponseParser<TData, TMeta> {
+function superjsonParser<TData, TMeta>(): ResponseParser<TData, TMeta> {
   return async (response) => {
     const json = await response.json();
     return SuperJSON.parse<InfiniteQueryResponse<TData, TMeta>>(json);
   };
-}
-
-/**
- * Plain JSON, taken exactly as the endpoint sent it.
- *
- * Timestamps arrive as whatever the endpoint serialized them to — usually ISO
- * strings. Use {@link schemaJsonParser} when the schema is available and those
- * should become `Date`s.
- */
-export function jsonParser<TData, TMeta>(): ResponseParser<TData, TMeta> {
-  return async (response) =>
-    (await response.json()) as InfiniteQueryResponse<TData, TMeta>;
 }
 
 /**
@@ -164,12 +152,12 @@ const RESERVED_SEGMENTS: ReadonlySet<string> = new Set([
 ]);
 
 /** True when every segment of a dotted path addresses own data. */
-export function isSafeKeyPath(path: string): boolean {
+function isSafeKeyPath(path: string): boolean {
   return path.split(".").every((segment) => !RESERVED_SEGMENTS.has(segment));
 }
 
 /** The subset of a `SchemaJSON` this module needs: which keys hold timestamps. */
-export type TimestampKeySource = {
+type TimestampKeySource = {
   columns: readonly { key: string; kind?: string }[];
 };
 
@@ -177,7 +165,7 @@ export type TimestampKeySource = {
  * Collect the keys of every `timestamp` column, including nested ones written
  * with the `"timing.dns"` dotted convention.
  */
-export function timestampKeys(schema: TimestampKeySource): string[] {
+function timestampKeys(schema: TimestampKeySource): string[] {
   return schema.columns
     .filter((column) => column.kind === "timestamp")
     .map((column) => column.key)
@@ -253,7 +241,7 @@ function setPath(
  * do not understand stays as it was rather than becoming an `Invalid Date` that
  * renders as "Invalid Date" three layers down.
  */
-export function coerceRowTimestamps<TRow>(row: TRow, keys: string[]): TRow {
+function coerceRowTimestamps<TRow>(row: TRow, keys: string[]): TRow {
   if (row === null || typeof row !== "object") return row;
   const record = row as Record<string, unknown>;
   for (const key of keys) {
@@ -265,30 +253,6 @@ export function coerceRowTimestamps<TRow>(row: TRow, keys: string[]): TRow {
     setPath(record, key, date);
   }
   return row;
-}
-
-/**
- * Plain JSON, with timestamp columns revived to `Date` using the schema.
- *
- * This is what makes a third-party endpoint work without asking it to adopt
- * SuperJSON: we already know from the schema which columns are timestamps, so
- * ISO strings can be revived on the way in.
- */
-export function schemaJsonParser<TData, TMeta>(
-  schema: TimestampKeySource,
-): ResponseParser<TData, TMeta> {
-  const keys = timestampKeys(schema);
-  return async (response) => {
-    const payload = (await response.json()) as InfiniteQueryResponse<
-      TData,
-      TMeta
-    >;
-    if (keys.length === 0) return payload;
-    if (Array.isArray(payload.data)) {
-      for (const row of payload.data) coerceRowTimestamps(row, keys);
-    }
-    return payload;
-  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -310,7 +274,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * in SuperJSON and still send its dates as strings. A body of none of these
  * shapes is passed through for the contract check to report.
  */
-export function reviveListPayload<TData, TMeta>(
+function reviveListPayload<TData, TMeta>(
   body: unknown,
   timestampColumns: readonly string[],
 ): InfiniteQueryResponse<TData, TMeta> {
@@ -385,7 +349,7 @@ export type Transport<TData = unknown, TMeta = unknown> = {
 };
 
 /** Same-origin in the browser; `VERCEL_URL` or localhost on the server. */
-export function defaultBaseUrl(): string {
+function defaultBaseUrl(): string {
   if (typeof window !== "undefined") return "";
   if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
   return `http://localhost:${process.env.PORT ?? 3000}`;
@@ -542,66 +506,6 @@ export function timestampCursorPagination(options?: {
       ...search,
       [cursorKey]: new Date(pageParam.cursor),
       [directionKey]: pageParam.direction,
-    }),
-  };
-}
-
-/**
- * An opaque cursor the client never interprets — the server's `nextCursor` is
- * echoed back verbatim. Forward-only, because an opaque token carries no
- * ordering the client could reverse.
- */
-export function opaqueCursorPagination(options?: {
-  cursorKey?: string;
-}): PaginationStrategy<string | number | null> {
-  const cursorKey = options?.cursorKey ?? "cursor";
-  return {
-    pageParamKeys: [cursorKey],
-    getInitialPageParam: (search) =>
-      (search[cursorKey] as string | number | null | undefined) ?? null,
-    getNextPageParam: (lastPage) => lastPage.nextCursor ?? null,
-    getPreviousPageParam: () => null,
-    applyPageParam: (search, pageParam) => ({
-      ...search,
-      [cursorKey]: pageParam,
-    }),
-  };
-}
-
-/**
- * Offset/limit paging, for endpoints with no cursor at all.
- *
- * `nextCursor` is honoured as the next offset when the server sends one;
- * otherwise the offset advances by `size` until a page comes back short, which
- * is the only end-of-list signal a bare offset API gives.
- */
-export function offsetPagination(options: {
-  size: number;
-  offsetKey?: string;
-  sizeKey?: string;
-}): PaginationStrategy<number> {
-  const offsetKey = options.offsetKey ?? "offset";
-  const sizeKey = options.sizeKey ?? "size";
-  const size = options.size;
-  return {
-    pageParamKeys: [offsetKey],
-    getInitialPageParam: (search) => Number(search[offsetKey] ?? 0),
-    getNextPageParam: (lastPage, lastPageParam) => {
-      if (lastPage.nextCursor !== null && lastPage.nextCursor !== undefined) {
-        return Number(lastPage.nextCursor);
-      }
-      // No cursor from the server: infer from what arrived. A short page is the
-      // last page; a full one might not be, so ask for the next window. The
-      // offset has to accumulate across pages, which is why the strategy is
-      // handed the page param that produced this page.
-      const rows = Array.isArray(lastPage.data) ? lastPage.data.length : 0;
-      return rows < size ? null : lastPageParam + rows;
-    },
-    getPreviousPageParam: () => null,
-    applyPageParam: (search, pageParam) => ({
-      ...search,
-      [offsetKey]: pageParam,
-      [sizeKey]: search[sizeKey] ?? size,
     }),
   };
 }

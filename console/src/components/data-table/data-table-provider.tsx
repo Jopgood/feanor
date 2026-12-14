@@ -33,7 +33,7 @@ interface DataTableStateContextType {
  *
  * v9 declares it `in out` — invariant — so a component generic over `TFeatures`
  * cannot resolve any feature API (TypeScript cannot evaluate the feature-map
- * lookup behind an unresolved type parameter), and `Table<any, TData>` is not a
+ * lookup behind an unresolved type parameter), and no erased table type is a
  * supertype it could fall back to. Pinning is the only typing that works, and
  * it costs nothing here: `features.ts` ships as part of the block, so a
  * consumer who registers extra features edits that one file and every type
@@ -68,10 +68,10 @@ interface DataTableContextType<
 > extends DataTableStateContextType,
     DataTableBaseContextType<TData, TValue> {}
 
-export const DataTableContext = createContext<DataTableContextType<
-  any,
-  any
-> | null>(null);
+// Erased to `unknown`: React contexts cannot be generic, and `TData` is
+// invariant in v9, so no one concrete context type fits every table.
+// `useDataTable` restores the caller's types.
+const DataTableContext = createContext<unknown>(null);
 
 export function DataTableProvider<TData extends RowData, TValue>({
   children,
@@ -112,11 +112,7 @@ export function DataTableProvider<TData extends RowData, TValue>({
   );
 
   return (
-    // `TData` is invariant in v9, so a concrete `DataTableContextType<TData>`
-    // is not assignable to the erased `<any, any>` the context is declared
-    // with — even though `any` is involved. React contexts cannot be generic,
-    // so the erasure happens here and `useDataTable` casts it back.
-    <DataTableContext.Provider value={value as DataTableContextType<any, any>}>
+    <DataTableContext.Provider value={value}>
       <ControlsProvider>
         <DataTableStoreSync />
         {children}
@@ -132,5 +128,7 @@ export function useDataTable<TData extends RowData, TValue>() {
     throw new Error("useDataTable must be used within a DataTableProvider");
   }
 
+  // Safe: the one provider above stores a DataTableContextType built from the
+  // table's own TData and TValue, and a component reads the table it sits in.
   return context as DataTableContextType<TData, TValue>;
 }

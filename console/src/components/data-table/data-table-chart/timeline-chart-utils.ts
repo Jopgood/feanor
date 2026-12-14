@@ -2,57 +2,10 @@ import type { BaseChartSchema } from "@/lib/data-table/types";
 import { format, isSameDay } from "date-fns";
 
 /**
- * Sums every numeric bucket value for the buckets falling inside the inclusive
- * `[from, to]` timestamp range.
- *
- * Stays generic over the bucket shape on purpose: `TimelineChart` is rendered
- * with different schemas across the demos (e.g. `success`/`warning`/`error` for
- * logs), so every key but `timestamp` is treated as a count.
- */
-export function sumBucketRows<TChart extends BaseChartSchema>(
-  data: TChart[],
-  from: number,
-  to: number,
-): number {
-  return Object.values(sumBucketValues(data, from, to)).reduce(
-    (total, value) => total + value,
-    0,
-  );
-}
-
-/**
- * The same sum, kept per key, so the selection can break its total down the way
- * the tooltip does (`success`/`warning`/`error` for logs).
- *
- * Keys absent from every bucket in range are absent from the result - the
- * caller decides whether that reads as `0` or as "not a series".
- */
-export function sumBucketValues<TChart extends BaseChartSchema>(
-  data: TChart[],
-  from: number,
-  to: number,
-): Record<string, number> {
-  const [start, end] = from <= to ? [from, to] : [to, from];
-
-  const totals: Record<string, number> = {};
-  for (const bucket of data) {
-    if (bucket.timestamp < start || bucket.timestamp > end) continue;
-    for (const [key, value] of Object.entries(bucket)) {
-      if (key === "timestamp") continue;
-      // the index signature promises `number`, runtime data doesn't
-      if (typeof value === "number" && Number.isFinite(value)) {
-        totals[key] = (totals[key] ?? 0) + value;
-      }
-    }
-  }
-  return totals;
-}
-
-/**
  * The time each bucket covers, derived from the gap between the first two
  * buckets. Returns `0` when there aren't enough buckets to tell.
  */
-export function getBucketInterval<TChart extends BaseChartSchema>(
+function getBucketInterval<TChart extends BaseChartSchema>(
   data: TChart[],
 ): number {
   if (data.length < 2) return 0;
@@ -131,7 +84,7 @@ export function isPointerEvent(event: unknown): boolean {
 }
 
 /** How much time the chart covers - it decides how every label is formatted. */
-export type ChartPeriod = "10m" | "1d" | "1w" | "1mo";
+type ChartPeriod = "10m" | "1d" | "1w" | "1mo";
 
 /**
  * An x-axis tick, as coarse as the period the chart covers.
@@ -187,7 +140,7 @@ export type Box = { x: number; y: number; width: number; height: number };
  * Every overlay is positioned against the selection but has to stay fully
  * visible, so a selection on a plot boundary pushes its overlays back inside.
  */
-export function centerWithin(
+function centerWithin(
   center: number,
   width: number,
   chartWidth: number,
@@ -202,7 +155,7 @@ function clamp(value: number, min: number, max: number) {
 }
 
 /** The breathing room left between the card and the selection it belongs to. */
-export const SELECTION_CARD_GAP = 8;
+const SELECTION_CARD_GAP = 8;
 
 /**
  * The left edge for the card describing a selection.
@@ -238,9 +191,9 @@ export function getSelectionCardLeft(
 }
 
 /** Width of the vertical line marking each end of the selection. */
-export const SELECTION_EDGE_WIDTH = 1;
+const SELECTION_EDGE_WIDTH = 1;
 /** Width of the rounded grip sitting on the middle of each edge. */
-export const SELECTION_GRIP_WIDTH = 2;
+const SELECTION_GRIP_WIDTH = 2;
 const SELECTION_GRIP_RATIO = 0.4;
 const SELECTION_GRIP_MIN_HEIGHT = 8;
 const SELECTION_GRIP_MAX_HEIGHT = 24;
@@ -278,9 +231,9 @@ export function getSelectionEdges(
  * puts a tick: its `tickSize` (6) plus its `tickMargin` (2). They stand in for
  * the axis ticks while a selection is up, so they have to land on the same line.
  */
-export const SELECTION_LABEL_OFFSET = 8;
+const SELECTION_LABEL_OFFSET = 8;
 /** The smallest gap left between the two labels before the end one is dropped. */
-export const SELECTION_LABEL_GAP = 8;
+const SELECTION_LABEL_GAP = 8;
 
 /**
  * Where the labels for a selection's two edges go, each centered on its edge

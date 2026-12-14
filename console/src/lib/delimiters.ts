@@ -1,6 +1,5 @@
 export const ARRAY_DELIMITER = ",";
 export const SLIDER_DELIMITER = "-";
-export const SPACE_DELIMITER = "_";
 // NOTE: intentionally the same character as SLIDER_DELIMITER. Sliders and
 // timeranges both serialize as `min-max`, and the parser picks the branch from
 // the column's filter type, not the delimiter. Keep these two in sync — changing

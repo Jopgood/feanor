@@ -8,6 +8,7 @@ import {
 } from "@/components/custom/accordion";
 import { useDataTable } from "@/components/data-table/data-table-provider";
 import * as React from "react";
+import type { DataTableFilterField } from "./types";
 import { DataTableFilterCheckbox } from "./data-table-filter-checkbox";
 import { DataTableFilterInput } from "./data-table-filter-input";
 import { DataTableFilterResetButton } from "./data-table-filter-reset-button";
@@ -19,13 +20,21 @@ import { DataTableFilterTimerange } from "./data-table-filter-timerange";
 // TODO: only pass the columns to generate the filters!
 // https://tanstack.com/table/latest/docs/framework/react/examples/filters
 
-// Pluggable filter registry — extend by adding entries
-export const FILTER_COMPONENTS: Record<string, React.ComponentType<any>> = {
-  checkbox: DataTableFilterCheckbox,
-  input: DataTableFilterInput,
-  slider: DataTableFilterSlider,
-  timerange: DataTableFilterTimerange,
-};
+/** The filter control for a field's type; extend by adding a case. */
+function FilterControl<TData>({ field }: { field: DataTableFilterField<TData> }) {
+  switch (field.type) {
+    case "checkbox":
+      return <DataTableFilterCheckbox {...field} />;
+    case "input":
+      return <DataTableFilterInput {...field} />;
+    case "slider":
+      return <DataTableFilterSlider {...field} />;
+    case "timerange":
+      return <DataTableFilterTimerange {...field} />;
+    default:
+      return null;
+  }
+}
 
 export function DataTableFilterControls() {
   const { filterFields } = useDataTable();
@@ -50,8 +59,6 @@ export function DataTableFilterControls() {
     >
       {filterFields?.map((field) => {
         const value = field.value as string;
-        const FilterComponent = FILTER_COMPONENTS[field.type];
-        if (!FilterComponent) return null;
         return (
           // REMINDER: -mx-2 lets the border-b span the full sidebar width despite the parent p-2; px-2 keeps the content aligned
           <AccordionItem key={value} value={value} className="-mx-2 px-2">
@@ -73,7 +80,7 @@ export function DataTableFilterControls() {
               {/* REMINDER: avoid the focus state to be cut due to overflow-hidden */}
               {/* REMINDER: need to move within here because of accordion height animation */}
               <div className="p-1">
-                <FilterComponent {...field} />
+                <FilterControl field={field} />
               </div>
             </AccordionContent>
           </AccordionItem>

@@ -1,4 +1,4 @@
-export type LiveRowLayout = {
+type LiveRowLayout = {
   /** Visible column ids before the indicator column. */
   leading: string[];
   /** The indicator column id, or `undefined` when it is not visible. */

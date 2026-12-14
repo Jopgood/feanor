@@ -60,7 +60,7 @@ import { canLoadMore, columnSizeStyle } from "./utils";
  * `columns` table option is typed against the default `CellData`. Every call
  * site in this repo passed `unknown` anyway.
  */
-export interface DataTableInfiniteProps<TData extends RowData> {
+interface DataTableInfiniteProps<TData extends RowData> {
   columns: ColumnDef<DataTableFeatures, TData>[];
   /**
    * Extra classes for each row, re-evaluated whenever this callback's identity

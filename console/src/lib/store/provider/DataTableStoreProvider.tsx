@@ -4,7 +4,7 @@ import React, { useEffect, useMemo } from "react";
 import type { StoreAdapter } from "../adapter/types";
 import { StoreContext, type StoreContextValue } from "../context";
 
-export interface DataTableStoreProviderProps<
+interface DataTableStoreProviderProps<
   T extends Record<string, unknown>,
 > {
   /**

@@ -1,4 +1,4 @@
-import type { FieldBuilder, InferSchemaType, SchemaDefinition } from "./types";
+import type { InferSchemaType, SchemaDefinition } from "./types";
 
 /**
  * Get default values from a schema definition
@@ -13,99 +13,6 @@ export function getSchemaDefaults<T extends SchemaDefinition>(
   }
 
   return defaults as InferSchemaType<T>;
-}
-
-/**
- * Serialize state to a string map (for URL params or storage)
- */
-export function serializeState<T extends SchemaDefinition>(
-  schema: T,
-  state: Partial<InferSchemaType<T>>,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(state)) {
-    const fieldBuilder = schema[key] as FieldBuilder<unknown> | undefined;
-    if (!fieldBuilder) continue;
-
-    const serialized = fieldBuilder._config.serialize(value);
-    if (serialized !== "") {
-      result[key] = serialized;
-    }
-  }
-
-  return result;
-}
-
-/**
- * Parse a string map back to state
- */
-export function parseState<T extends SchemaDefinition>(
-  schema: T,
-  stringMap: Record<string, string | string[] | undefined>,
-): Partial<InferSchemaType<T>> {
-  const result: Record<string, unknown> = {};
-
-  for (const [key, fieldBuilder] of Object.entries(schema)) {
-    const rawValue = stringMap[key];
-    if (rawValue === undefined) continue;
-
-    // Handle array values from URL (Next.js can pass arrays)
-    const strValue = Array.isArray(rawValue) ? rawValue.join(",") : rawValue;
-
-    const parsed = (fieldBuilder as FieldBuilder<unknown>)._config.parse(
-      strValue,
-    );
-    if (parsed !== null) {
-      result[key] = parsed;
-    }
-  }
-
-  return result as Partial<InferSchemaType<T>>;
-}
-
-/**
- * Validate and coerce state, returning defaults for invalid values
- */
-export function validateState<T extends SchemaDefinition>(
-  schema: T,
-  state: unknown,
-): InferSchemaType<T> {
-  const defaults = getSchemaDefaults(schema);
-
-  if (!state || typeof state !== "object") {
-    return defaults;
-  }
-
-  const result: Record<string, unknown> = { ...defaults };
-
-  for (const [key, fieldBuilder] of Object.entries(schema)) {
-    const value = (state as Record<string, unknown>)[key];
-    if (value === undefined) continue;
-
-    // Serialize and re-parse to validate
-    const config = (fieldBuilder as FieldBuilder<unknown>)._config;
-    const serialized = config.serialize(value);
-    const parsed = config.parse(serialized);
-
-    if (parsed !== null) {
-      result[key] = parsed;
-    }
-    // If invalid, default is already in result
-  }
-
-  return result as InferSchemaType<T>;
-}
-
-/**
- * Merge partial state with defaults
- */
-export function mergeWithDefaults<T extends SchemaDefinition>(
-  schema: T,
-  partial: Partial<InferSchemaType<T>>,
-): InferSchemaType<T> {
-  const defaults = getSchemaDefaults(schema);
-  return { ...defaults, ...partial };
 }
 
 /**
@@ -164,24 +71,4 @@ export function isStateEqual<T extends Record<string, unknown>>(
   }
 
   return true;
-}
-
-/**
- * Create a URL search string from state
- */
-export function stateToSearchString<T extends SchemaDefinition>(
-  schema: T,
-  state: Partial<InferSchemaType<T>>,
-): string {
-  const serialized = serializeState(schema, state);
-  const params = new URLSearchParams();
-
-  for (const [key, value] of Object.entries(serialized)) {
-    if (value) {
-      params.set(key, value);
-    }
-  }
-
-  const str = params.toString();
-  return str ? `?${str}` : "";
 }

@@ -2,14 +2,10 @@
 
 import {
   DataTableCellBadge,
-  DataTableCellBar,
   DataTableCellBoolean,
   DataTableCellCode,
-  DataTableCellHeatmap,
   DataTableCellLevelIndicator,
   DataTableCellNumber,
-  DataTableCellStar,
-  DataTableCellStatusCode,
   DataTableCellText,
   DataTableCellTimestamp,
 } from "@/components/data-table/data-table-cell";
@@ -33,7 +29,7 @@ import { SheetDetailsContentSkeleton } from "./data-table-sheet-skeleton";
  * whose sheet component did not travel with the manifest printed
  * "[object Object]".
  */
-export function sheetValueText(value: unknown): string | null {
+function sheetValueText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value.toISOString();
@@ -95,42 +91,10 @@ function renderSheetValue(
         renderSheetFallback(rawValue)
       );
     }
-    case "bar": {
-      return typeof rawValue === "number" ? (
-        <DataTableCellBar
-          value={rawValue}
-          min={display.min ?? 0}
-          max={display.max ?? 100}
-          unit={display.unit}
-          color={colorMap?.[String(rawValue)]}
-        />
-      ) : (
-        renderSheetFallback(rawValue)
-      );
-    }
-    case "heatmap": {
-      return typeof rawValue === "number" ? (
-        <DataTableCellHeatmap
-          value={rawValue}
-          min={display.min ?? 0}
-          max={display.max ?? 100}
-          color={display.color}
-        />
-      ) : (
-        renderSheetFallback(rawValue)
-      );
-    }
     case "boolean": {
       const hex = colorMap?.[String(rawValue)];
       return typeof rawValue === "boolean" ? (
         <DataTableCellBoolean value={rawValue} color={hex} />
-      ) : (
-        renderSheetFallback(rawValue)
-      );
-    }
-    case "star": {
-      return typeof rawValue === "boolean" ? (
-        <DataTableCellStar value={rawValue} />
       ) : (
         renderSheetFallback(rawValue)
       );
@@ -164,14 +128,6 @@ function renderSheetValue(
         renderSheetFallback(rawValue)
       );
     }
-    case "status-code": {
-      const hex = colorMap?.[String(rawValue)];
-      return typeof rawValue === "number" ? (
-        <DataTableCellStatusCode value={rawValue} color={hex} />
-      ) : (
-        renderSheetFallback(rawValue)
-      );
-    }
     case "level-indicator": {
       const hex = colorMap?.[String(rawValue)];
       return typeof rawValue === "string" ? (
@@ -193,10 +149,9 @@ function renderSheetValue(
   }
 }
 
-// v9 requires `TData extends RowData` (`Record<string, any> | Array<any>`).
-// A details sheet indexes its row by field name, so the object half of that
-// union is the accurate constraint here.
-interface DataTableSheetContentProps<TData extends Record<string, any>, TMeta>
+// v9 requires `TData extends RowData`, an object or an array. A details sheet
+// indexes its row by field name, so an object is the accurate constraint here.
+interface DataTableSheetContentProps<TData extends Record<string, unknown>, TMeta>
   extends React.HTMLAttributes<HTMLDListElement> {
   data?: TData;
   table: Table<DataTableFeatures, TData>;
@@ -212,8 +167,8 @@ interface DataTableSheetContentProps<TData extends Record<string, any>, TMeta>
   };
 }
 
-export function DataTableSheetContent<
-  TData extends Record<string, any>,
+function DataTableSheetContent<
+  TData extends Record<string, unknown>,
   TMeta,
 >({
   data,

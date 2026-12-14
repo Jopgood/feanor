@@ -34,7 +34,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { Button } from "@/components/ui/button";
 import { composeRefs } from "@/lib/compose-refs";
 import { cn } from "@/lib/utils";
-import { Slot, type SlotProps } from "@radix-ui/react-slot";
+import { Slot } from "radix-ui";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
@@ -254,7 +254,7 @@ function useSortableItem() {
   return context;
 }
 
-interface SortableItemProps extends SlotProps {
+interface SortableItemProps extends Slot.SlotProps {
   /**
    * The unique identifier of the item.
    * @example "item-1"
@@ -319,7 +319,7 @@ function SortableItem({
     transition,
   };
 
-  const Comp = asChild || render ? Slot : "div";
+  const Comp = asChild || render ? Slot.Root : "div";
 
   // Base UI nests the children inside the `render` element; Radix's `asChild`
   // expects them to already be there.

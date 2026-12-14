@@ -3,7 +3,6 @@ import {
   RANGE_DELIMITER,
   SLIDER_DELIMITER,
 } from "@/lib/delimiters";
-import { isArrayOfDates } from "@/lib/is-array";
 import type {
   FieldBuilder,
   SchemaDefinition,
@@ -201,51 +200,7 @@ export function getFilterValue({
   return 0;
 }
 
-export function getFieldValueByType<TData>({
-  field,
-  value,
-}: {
-  field?: DataTableFilterField<TData>;
-  value: unknown;
-}) {
-  if (!field) return null;
-
-  switch (field.type) {
-    case "slider": {
-      if (Array.isArray(value)) {
-        return value.join(SLIDER_DELIMITER);
-      }
-      return value;
-    }
-    case "checkbox": {
-      if (Array.isArray(value)) {
-        return value.join(ARRAY_DELIMITER);
-      }
-      // REMINER: inversed logic
-      if (typeof value === "string") {
-        return value.split(ARRAY_DELIMITER);
-      }
-      return value;
-    }
-    case "timerange": {
-      if (Array.isArray(value)) {
-        if (isArrayOfDates(value)) {
-          return value.map((date) => date.getTime()).join(RANGE_DELIMITER);
-        }
-        return value.join(RANGE_DELIMITER);
-      }
-      if (value instanceof Date) {
-        return value.getTime();
-      }
-      return value;
-    }
-    default: {
-      return value;
-    }
-  }
-}
-
-export function notEmpty<TValue>(
+function notEmpty<TValue>(
   value: TValue | null | undefined,
 ): value is TValue {
   return value !== null && value !== undefined;
@@ -259,7 +214,7 @@ export function notEmpty<TValue>(
  * - `name:"john doe" regions:ams` → [["name", "john doe"], ["regions", "ams"]]
  * - `url:"https://example.com/path with spaces"` → [["url", "https://example.com/path with spaces"]]
  */
-export function tokenizeFilterInput(input: string): Array<[string, string]> {
+function tokenizeFilterInput(input: string): Array<[string, string]> {
   const results: Array<[string, string]> = [];
   const trimmed = input.trim();
 
@@ -286,7 +241,7 @@ export function tokenizeFilterInput(input: string): Array<[string, string]> {
 /**
  * Serialize a value, adding quotes if it contains spaces
  */
-export function serializeFilterValue(value: string): string {
+function serializeFilterValue(value: string): string {
   if (value.includes(" ")) {
     return `"${value}"`;
   }

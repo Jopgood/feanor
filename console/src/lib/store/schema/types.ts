@@ -10,8 +10,10 @@ export interface FieldConfig<T> {
   type: PrimitiveType | "array" | "sort";
   defaultValue: T;
   delimiter: string;
-  serialize: (value: T) => string;
-  parse: (value: string) => T | null;
+  // Methods, not function properties: methods are bivariant in their parameters, so a
+  // FieldConfig<string> is also a FieldConfig<unknown> and a schema can hold every field type.
+  serialize(value: T): string;
+  parse(value: string): T | null;
   // For stringLiteral type
   literals?: readonly string[];
   // For array type
@@ -49,7 +51,7 @@ export interface FieldBuilder<T> {
 
 // Schema definition as a record of field builders
 
-export type SchemaDefinition = Record<string, FieldBuilder<any>>;
+export type SchemaDefinition = Record<string, FieldBuilder<unknown>>;
 
 // Infer the TypeScript type from a schema definition
 export type InferSchemaType<T extends SchemaDefinition> = {
@@ -81,14 +83,3 @@ export interface StoreSnapshot<T> {
 }
 
 // Adapter options passed during creation
-export interface AdapterOptions {
-  /**
-   * Unique ID for this table (required for multi-table support)
-   */
-  id: string;
-
-  /**
-   * Initial state to override defaults
-   */
-  initialState?: Record<string, unknown>;
-}

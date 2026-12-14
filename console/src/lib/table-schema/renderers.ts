@@ -1,5 +1,4 @@
 import { createColBuilder } from "./col";
-import { isSafeColumnKey } from "./manifest";
 import type {
   ColRenderers,
   ColumnDescriptor,
@@ -15,7 +14,7 @@ import type {
  * named display its descriptor carries, which is why the descriptor keeps a
  * real display type even when a custom renderer was originally supplied.
  *
- * The named displays (`badge`, `bar`, `status-code`, `level-indicator`, …)
+ * The named displays (`badge`, `code`, `level-indicator`, …)
  * already cover most of what a table needs, and they travel as data. This
  * module is the escape hatch for the rest: an app pointed at a remote schema
  * supplies the handful of columns it wants to draw itself, by key, and keeps
@@ -32,9 +31,9 @@ import type {
  */
 
 /** Renderer closures to attach, keyed by column key. */
-export type RendererOverrides = Record<string, ColRenderers>;
+type RendererOverrides = Record<string, ColRenderers>;
 
-export type ApplyRenderersOptions = {
+type ApplyRenderersOptions = {
   /**
    * Called for an override whose key is not in the schema.
    *
@@ -121,31 +120,10 @@ export function applyRenderers(
   return result;
 }
 
-/**
- * The display types a schema can name without shipping code.
- *
- * Exported so a tool — a schema builder UI, an agent writing a schema, a
- * validator — can enumerate what is available declaratively before reaching
- * for {@link applyRenderers}.
- */
-export const NAMED_DISPLAY_TYPES = [
-  "text",
-  "code",
-  "boolean",
-  "star",
-  "badge",
-  "timestamp",
-  "number",
-  "bar",
-  "heatmap",
-  "gauge",
-  "status-code",
-  "level-indicator",
-] as const;
+/** Keys that would address the prototype rather than the row's own data. */
+const RESERVED_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
-export type NamedDisplayType = (typeof NAMED_DISPLAY_TYPES)[number];
-
-/** Is this display type one the renderer can draw from the descriptor alone? */
-export function isNamedDisplayType(type: string): type is NamedDisplayType {
-  return (NAMED_DISPLAY_TYPES as readonly string[]).includes(type);
+/** True when every segment of a dotted key addresses own data. */
+function isSafeColumnKey(key: string): boolean {
+  return key.split(".").every((segment) => !RESERVED_SEGMENTS.has(segment));
 }

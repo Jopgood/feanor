@@ -26,7 +26,7 @@ export function DataTableStoreSync() {
 /**
  * Hook version for more control - syncs filters, sorting, and selection
  */
-export function useDataTableStoreSync() {
+function useDataTableStoreSync() {
   const context = useStoreContext();
   const { table, filterFields, sorting, rowSelection } = useDataTable();
   const { setFilters } = useFilterActions();

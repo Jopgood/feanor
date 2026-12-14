@@ -1,5 +1,5 @@
 import { getSchemaDefaults } from "./serialization";
-import type { InferSchemaType, Schema, SchemaDefinition } from "./types";
+import type { Schema, SchemaDefinition } from "./types";
 
 /**
  * Schema System for BYOS (Bring Your Own Store)
@@ -22,24 +22,8 @@ import type { InferSchemaType, Schema, SchemaDefinition } from "./types";
  */
 
 export { field } from "./field";
-export type {
-  FieldBuilder,
-  FieldConfig,
-  SchemaDefinition,
-  InferSchemaType,
-  Schema,
-  StoreSnapshot,
-  AdapterOptions,
-} from "./types";
-export {
-  getSchemaDefaults,
-  serializeState,
-  parseState,
-  validateState,
-  mergeWithDefaults,
-  isStateEqual,
-  stateToSearchString,
-} from "./serialization";
+export type { FieldBuilder, SchemaDefinition, Schema } from "./types";
+export { isStateEqual } from "./serialization";
 
 /**
  * Create a schema from field definitions

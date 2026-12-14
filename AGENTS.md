@@ -5,7 +5,7 @@
 Run these before pushing. CI (`.github/workflows/ci.yml`) runs the same ones on pull requests.
 
 ```bash
-! grep -rnE --include='*.ts' --exclude-dir=node_modules --exclude=worker-configuration.d.ts '(:[[:space:]]*any\b|\bas[[:space:]]+any\b|<[[:space:]]*any[[:space:]]*[>,]|,[[:space:]]*any[[:space:]]*>)' .factory console/fixtures   # no explicit any
+! grep -rnE --include='*.ts' --include='*.tsx' --exclude-dir=node_modules --exclude=worker-configuration.d.ts '(:[[:space:]]*any\b|\bas[[:space:]]+any\b|<[[:space:]]*any[[:space:]]*[>,]|,[[:space:]]*any[[:space:]]*>)' .factory console/fixtures console/src console/testing   # no explicit any
 pnpm install --dir .factory/runner --no-lockfile
 pnpm --dir .factory/runner typecheck
 node --test .factory/runner/*.test.ts
@@ -38,7 +38,7 @@ The runner (`.factory/runner/`), the relay Worker (`.factory/relay/src/`), `.fac
 The relay's typecheck runs `wrangler types --include-env=false` first. That writes the Workers runtime types to `worker-configuration.d.ts`, which is generated and not committed. The `Env` bindings are hand-written in `src/types/env.ts`; add a binding there when you add one to `wrangler.jsonc`.
 
 - **Erasable syntax only:** no `enum`, `namespace` or parameter properties. Relative imports name the `.ts` file. `tsc` enforces both.
-- **No `any`:** no explicit `any` in source or tests. CI greps `.factory/` and `console/fixtures/` for `: any`, `as any` and `<any>` (the first line of Checks), comments included, so reword a comment that trips it. Outside data is `unknown` until a schema parses it. A cast (`as`) needs a one-line comment saying why it is safe.
+- **No `any`:** no explicit `any` in source or tests. CI greps `.factory/` and `console/` (`fixtures/`, `src/` and `testing/`, the copied data-table blocks and shadcn components included) for `: any`, `as any` and `<any>` (the first line of Checks), comments included, so reword a comment that trips it. Outside data is `unknown` until a schema parses it. A cast (`as`) needs a one-line comment saying why it is safe.
 - **Check every boundary with zod:** the event file, `gh api` and relay responses, `claude`'s result line and result block, parsed `factory.yaml` and frontmatter, and the stored task state. In the relay: webhook, runner and `/api` request bodies (after authentication), GitHub, Linear and OAuth responses, cookie payloads, OIDC token claims and the JWKS, and D1 rows (`first`/`all` in `src/db.ts`). Use `parse(schema, data, source)` from `schemas/parse.ts`: it throws a `SchemaError` naming the source and each failing path. Schemas use `z.looseObject`, declare only the fields the code reads, and keep a field optional when the code treats it as optional.
 - **Relay errors:** parse a request body with `parseBody` from `src/body.ts`. Its `BodyError` becomes `400` with the error text (`index.ts` for webhooks, `api.ts` for `/api`). Every other `SchemaError` is a bad upstream response: log it and keep the route's existing error response. A cookie or token that doesn't parse reads as signed out, with no detail.
 - **Types live in their own files:** schemas for outside data in `schemas/` (`.factory/relay/src/schemas/` for the relay), one file per source, each exporting the schema and `export type X = z.infer<typeof X>`. Internal types (definitions, the relay's `Env`, option bags, the fixtures server's seeded data in `console/fixtures/types/`) go in `types/`. Logic files import them with `import type`, and declare at most small local helper types. The relay's shared test fakes are in `src/testing.ts`.

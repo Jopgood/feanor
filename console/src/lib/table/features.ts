@@ -124,7 +124,7 @@ export const dataTableFeatures = tableFeatures({
  * `TFeatures` is invariant in v9 (`in out`), and TypeScript cannot resolve the
  * feature-map lookup behind an unresolved type parameter — so a component
  * generic over `TFeatures` can call no feature API at all (`getCanSort`,
- * `getFacetedRowModel`, …), and `Table<any, …>` is not a supertype to fall back
+ * `getFacetedRowModel`, …), and no erased `Table` type is a supertype to fall back
  * on either.
  *
  * Registering an extra feature therefore means editing `dataTableFeatures`
