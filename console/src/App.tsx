@@ -1,4 +1,5 @@
-import { ChevronsUpDown, Clock, Factory, FolderPlus, LayoutList, ListTodo, LogOut, Plus, Workflow, Zap } from "lucide-react";
+import { Activity as ActivityIcon, ChevronsUpDown, Clock, Factory, FolderPlus, LayoutList, ListTodo, LogOut, Plus, Workflow, Zap } from "lucide-react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -39,11 +40,18 @@ import { AllRepos, NoAccess, NoRepos } from "@/views/AllRepos";
 import { Search_, Tasks } from "@/views/Tasks";
 import { Automations, BlueprintView, Runs } from "@/views/Tables";
 
+// The Activity view and the data-table blocks load on their own, so the other views' bundle doesn't grow.
+const Activity = lazy(() => import("@/views/Activity").then((m) => ({ default: m.Activity })));
+
+/** One client for the app; the Activity view reads `/api/activity` through it. */
+const queryClient = new QueryClient();
+
 // Add a project loads on its own, with libsodium, so the other views' bundle doesn't grow.
 const AddProject = lazy(() => import("@/views/AddProject"));
 
 const NAV: { id: View; label: string; icon: typeof ListTodo }[] = [
 	{ id: "tasks", label: "Tasks", icon: ListTodo },
+	{ id: "activity", label: "Activity", icon: ActivityIcon },
 	{ id: "blueprint", label: "Blueprint", icon: Workflow },
 	{ id: "automations", label: "Automations", icon: Zap },
 	{ id: "runs", label: "Runs", icon: Clock },
@@ -82,6 +90,7 @@ export default function App() {
 	const repos = list.data?.repos ?? null;
 	const repo = visibleRepo(route, repos ?? []);
 	const view = route.kind === "repo" ? route.view : null;
+	const allView = route.kind === "all" ? route.view : null;
 
 	// Every view reads the repository in the address, never a constant.
 	const at = (...rest: string[]) => (repo ? repoApi(repo, ...rest) : null);
@@ -89,7 +98,7 @@ export default function App() {
 	const runs = usePoll<{ runs: RunRow[] }>(at("runs"));
 	const blueprint = usePoll<Blueprint>(at("blueprint"));
 	const automations = usePoll<{ automations: Automation[] }>(at("automations"));
-	const all = usePoll<AllTasks>(route.kind === "all" ? "/api/tasks?scope=all" : null);
+	const all = usePoll<AllTasks>(allView === "tasks" ? "/api/tasks?scope=all" : null);
 
 	useEffect(() => setActionError(null), [repo, view]);
 
@@ -97,7 +106,9 @@ export default function App() {
 	// A repository hidden after the list loaded answers 404 on its own routes.
 	const hidden = scoped.some((p) => p.error?.status === 404);
 	const page = hidden ? "no-access" : pageFor(route, repos);
-	const active = page === "all" ? all : page === "repo" && view ? { tasks, runs, blueprint, automations }[view] : list;
+	// The Activity view loads its own rows; until then it waits on the repository list.
+	const activity = view === "activity" || allView === "activity";
+	const active = activity ? list : page === "all" ? all : page === "repo" && view ? { tasks, runs, blueprint, automations }[view] : list;
 	const apiError = active.error?.kind === "api" ? active.error : list.error?.kind === "api" ? list.error : null;
 	const offline = [list, all, ...scoped].some((p) => p.error?.kind === "offline");
 	const banner = actionError ?? apiError;
@@ -105,10 +116,11 @@ export default function App() {
 	const user = me.data?.user;
 	const issue = route.kind === "repo" ? route.issue : null;
 	const where = page === "all" ? "All repositories" : page === "add" ? "Add a project" : (repo ?? (route.kind === "repo" ? route.repo : "Not found"));
-	const crumb = page === "repo" ? NAV.find((n) => n.id === view)?.label : null;
+	const crumb = page === "repo" ? NAV.find((n) => n.id === view)?.label : page === "all" && allView === "activity" ? "Activity" : null;
 	const loading = page !== "add" && (page === "loading" || (!active.data && !active.error));
 
 	return (
+		<QueryClientProvider client={queryClient}>
 		<TooltipProvider>
 		<SidebarProvider defaultOpen={initialOpen()} className="h-full min-h-0">
 			<Sidebar collapsible="icon">
@@ -165,10 +177,18 @@ export default function App() {
 						<SidebarGroupContent>
 							<SidebarMenu>
 								<SidebarMenuItem>
-									<SidebarMenuButton asChild isActive={page === "all"} tooltip="All repositories">
+									<SidebarMenuButton asChild isActive={page === "all" && allView === "tasks"} tooltip="All repositories">
 										<a href={formatHash(ALL)}>
 											<LayoutList />
 											<span>All repositories</span>
+										</a>
+									</SidebarMenuButton>
+								</SidebarMenuItem>
+								<SidebarMenuItem>
+									<SidebarMenuButton asChild isActive={page === "all" && allView === "activity"} tooltip="All activity">
+										<a href={formatHash({ kind: "all", view: "activity", query: "" })}>
+											<ActivityIcon />
+											<span>All activity</span>
 										</a>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
@@ -191,7 +211,7 @@ export default function App() {
 									{NAV.map(({ id, label, icon: Icon }) => (
 										<SidebarMenuItem key={id}>
 											<SidebarMenuButton asChild isActive={view === id} tooltip={label}>
-												<a href={formatHash({ kind: "repo", repo, view: id, issue: null })}>
+												<a href={formatHash({ kind: "repo", repo, view: id, issue: null, query: "" })}>
 													<Icon />
 													<span>{label}</span>
 												</a>
@@ -287,7 +307,12 @@ export default function App() {
 					</Suspense>
 				)}
 				{page === "no-access" && <NoAccess repo={route.kind === "repo" ? route.repo : null} />}
-				{page === "all" && all.data && repos && <AllRepos data={all.data} repos={repos} refresh={all.refresh} />}
+				{page === "all" && allView === "activity" && repos && repos.length > 0 && (
+					<Suspense fallback={<Loading />}>
+						<div className="min-h-0 flex-1 *:h-full"><Activity key="all" repo={null} repos={repos} /></div>
+					</Suspense>
+				)}
+				{page === "all" && allView === "tasks" && all.data && repos && <AllRepos data={all.data} repos={repos} refresh={all.refresh} />}
 				{page === "all" && repos?.length === 0 && !all.data && (
 					<div className="p-6">
 						<NoRepos />
@@ -303,14 +328,19 @@ export default function App() {
 								query={query}
 								refresh={tasks.refresh}
 								selected={issue}
-								onSelect={(n) => go(formatHash({ kind: "repo", repo, view: "tasks", issue: n }))}
+								onSelect={(n) => go(formatHash({ kind: "repo", repo, view: "tasks", issue: n, query: "" }))}
 								onError={setActionError}
 							/>
+						)}
+						{view === "activity" && (
+							<Suspense fallback={<Loading />}>
+								<div className="min-h-0 flex-1 *:h-full"><Activity key={repo} repo={repo} repos={repos ?? []} /></div>
+							</Suspense>
 						)}
 						{view === "blueprint" && blueprint.data && <BlueprintView bp={blueprint.data} />}
 						{view === "automations" && automations.data && <Automations automations={automations.data.automations} />}
 						{view === "runs" && runs.data && (
-							<Runs runs={runs.data.runs} onOpenTask={(n) => go(formatHash({ kind: "repo", repo, view: "tasks", issue: n }))} />
+							<Runs runs={runs.data.runs} onOpenTask={(n) => go(formatHash({ kind: "repo", repo, view: "tasks", issue: n, query: "" }))} />
 						)}
 					</>
 				)}
@@ -322,5 +352,14 @@ export default function App() {
 			</SidebarInset>
 		</SidebarProvider>
 		</TooltipProvider>
+		</QueryClientProvider>
+	);
+}
+
+function Loading() {
+	return (
+		<div className="flex items-center gap-2 p-6 text-muted-foreground">
+			<Spinner /> Loading…
+		</div>
 	);
 }

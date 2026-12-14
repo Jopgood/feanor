@@ -80,7 +80,8 @@ Replying, approving, retrying and stopping all work against the fixtures, which 
 
 ## Other
 
-- `pnpm build` typechecks the console and the fixtures server, then builds; `pnpm test` runs the formatting, session, router and sealing tests.
+- `pnpm build` typechecks the console and the fixtures server, then builds; `pnpm test` runs the formatting, session, router, sealing and activity store tests. `testing/register.ts` lets those tests load the data-table blocks' modules, which import with `@/` and no extensions.
+- The Activity view (`#/all/activity`, `#/owner/name/activity`) is built from the [data-table-filters](https://data-table.openstatus.dev) blocks in `src/components/data-table/` and `src/lib/{data-table,store,table-schema,filters}/`, added with `npx shadcn@latest add @data-table-filters/<block>` (`components.json` lists the registry). They are source we own; the local changes are marked in `data-table-infinite.tsx` (`className`, `emptySlot`, `import.meta.env`) and `live-button.tsx` (pauses while the tab is hidden). The table is defined in `src/lib/activity-schema.ts`, its filters live in the address through `src/lib/activity-store.ts`, and Live or Refresh every is kept in `localStorage` (`src/lib/activity-refresh.ts`). With `pnpm fixtures` it shows a few hundred seeded rows.
 - Not yet: toggling automations, creating tasks, websockets, mobile layouts.
 - "New task" and the "..." menu from the mock are shown but disabled.
 
