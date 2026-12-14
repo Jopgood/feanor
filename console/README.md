@@ -76,7 +76,7 @@ The two repositories with tasks are `Jopgood/feanor` (this repository's own `.fa
 
 Add a project runs the relay's real `/api/projects/*` routes over an in-memory D1 (the relay's migrations on `node:sqlite`) and the fake GitHub and Linear in `fixtures/projects.ts`: `Jopgood/notes` is new, `Jopgood/website` already has `.factory/factory.yaml`, `Jopgood/archive` has no admin, and `acme/api` is half done, with its setup pull request blocked by a required check and an installation without the Secrets permission. Opening, merging and setting the secret change that world until the script restarts. The secret's fake GitHub opens the sealed box with its own key, and the script refuses any secret request with a field other than `name`, `encrypted_value` and `key_id`.
 
-Replying, approving, retrying and stopping all work against the fixtures. Screenshots of the console belong in the pull request that changes it, not in the repository.
+Replying, approving, retrying and stopping all work against the fixtures, which is how the screenshots in `screenshots/` were taken.
 
 ## Other
 
