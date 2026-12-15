@@ -35,7 +35,7 @@ import {
 interface DataTableFilterCommandProps {
   // Schema definition for parsing/serializing filter values (BYOS)
   schema: SchemaDefinition;
-  // Unique ID for this table (used to namespace localStorage)
+  // Unique ID for this table (used to namespace its stored preferences)
   tableId?: string;
 }
 

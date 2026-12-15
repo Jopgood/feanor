@@ -332,6 +332,7 @@ export function DataTableInfinite<TData extends RowData>({
 
   return (
     <DataTableProvider
+      tableId={tableId}
       table={table}
       columns={columns}
       filterFields={filterFields}

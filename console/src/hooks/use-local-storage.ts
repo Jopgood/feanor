@@ -1,69 +1,42 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { preferences, preferenceSlot, usePreferences } from "@/lib/preferences";
 
-function getItemFromLocalStorage<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const item = window.localStorage.getItem(key);
-    return item ? JSON.parse(item) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
+/**
+ * A preference for the data-table blocks, by the key from `lib/constants/local-storage.ts`. It keeps
+ * the blocks' `useLocalStorage` signature, but the value is in the preferences store
+ * (`src/lib/preferences.ts`), which read it synchronously, so the first render already has it.
+ * A key the store doesn't know throws in development; outside it, the value is kept in memory.
+ */
 export function useLocalStorage<T>(
   key: string,
   initialValue: T,
 ): [T, React.Dispatch<React.SetStateAction<T>>] {
-  // Render `initialValue` first, even in the browser: the server has no access
-  // to localStorage, so reading it during the initial render makes the first
-  // client render differ from the server HTML and hydration fails. The stored
-  // value is picked up right after mount instead.
-  const [storedValue, setStoredValue] = useState<T>(initialValue);
-  const initialValueRef = useRef(initialValue);
-  // Which key was last written to, so the post-mount read never overwrites a
-  // fresh write (e.g. an interaction that lands before the effect runs). Scoped
-  // to the key rather than a bare boolean: a write followed by a `key` change
-  // before the mount effect flushed would otherwise skip hydration for the new
-  // key, which never had a write of its own.
-  const dirtyKeyRef = useRef<string | null>(null);
-  const isMountRunRef = useRef(true);
+  const slot = preferenceSlot(key);
+  if (!slot && import.meta.env.DEV) {
+    throw new Error(`useLocalStorage: "${key}" isn't a preference. Add it to src/lib/preferences.ts.`);
+  }
+  const table = slot?.table;
+  const field = slot?.field;
+  const stored = usePreferences((s) => (table && field ? s.tables[table]?.[field] : undefined));
+  const [memory, setMemory] = useState<T>(initialValue);
+  const initialRef = useRef(initialValue);
+  initialRef.current = initialValue;
 
-  // Declared before the effect below so it runs first: effects fire in hook
-  // order, and the read needs the defaults belonging to the *current* key, not
-  // the ones captured on the first render.
-  useEffect(() => {
-    initialValueRef.current = initialValue;
-  });
-
-  useEffect(() => {
-    const isMountRun = isMountRunRef.current;
-    isMountRunRef.current = false;
-    // Keep a value written before this effect ran; a changed `key` still wins.
-    if (isMountRun && dirtyKeyRef.current === key) return;
-    dirtyKeyRef.current = null;
-    setStoredValue(getItemFromLocalStorage(key, initialValueRef.current));
-  }, [key]);
+  // The store checked the stored value against this key's field schema, which is the `T` its block passes.
+  const value = table && field ? (stored === undefined ? initialValue : (stored as T)) : memory;
 
   const setValue: React.Dispatch<React.SetStateAction<T>> = useCallback(
-    (value) => {
-      dirtyKeyRef.current = key;
-      setStoredValue((prev) => {
-        const newValue = value instanceof Function ? value(prev) : value;
-        // Save to localStorage asynchronously to avoid blocking UI
-        queueMicrotask(() => {
-          try {
-            window.localStorage.setItem(key, JSON.stringify(newValue));
-          } catch {
-            // Ignore localStorage errors (quota exceeded, etc.)
-          }
-        });
-        return newValue;
-      });
+    (next) => {
+      if (!table || !field) return setMemory(next);
+      const prev = preferences.getState().tables[table]?.[field];
+      // As above: the stored value has this key's type.
+      const current = prev === undefined ? initialRef.current : (prev as T);
+      preferences.getState().setTableField(table, field, next instanceof Function ? next(current) : next);
     },
-    [key],
+    [table, field],
   );
 
-  return [storedValue, setValue];
+  return [value, setValue];
 }

@@ -1,5 +1,5 @@
 import { useLocalStorage } from "@/hooks/use-local-storage";
-import { CONTROLS_KEY } from "@/lib/constants/local-storage";
+import { getControlsKey } from "@/lib/constants/local-storage";
 import { createContext, useContext } from "react";
 
 interface ControlsContextType {
@@ -9,8 +9,14 @@ interface ControlsContextType {
 
 const ControlsContext = createContext<ControlsContextType | null>(null);
 
-export function ControlsProvider({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useLocalStorage(CONTROLS_KEY, true);
+export function ControlsProvider({
+  children,
+  tableId = "default",
+}: {
+  children: React.ReactNode;
+  tableId?: string;
+}) {
+  const [open, setOpen] = useLocalStorage(getControlsKey(tableId), true);
 
   return (
     <ControlsContext.Provider value={{ open, setOpen }}>

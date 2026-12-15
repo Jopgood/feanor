@@ -47,6 +47,14 @@ The relay's typecheck runs `wrangler types --include-env=false` first. That writ
 
 `console/` is the web console (Vite, React, Tailwind). Its API is the relay Worker's `/api` routes (`.factory/relay/src/api.ts`). Run it with `pnpm fixtures` and `pnpm dev` in `console/` for seeded data, or see `console/README.md` for the real repo.
 
+### State
+
+Each kind of state has one place:
+
+- **Server data** is in TanStack Query. It never goes in the preferences store or the address.
+- **Filters** (and the Activity view's `live`) are in the address, through nuqs and the data-table BYOS store (`src/lib/store/`), so a copied link opens the same view.
+- **Preferences** (column layouts, the filter panel, recent searches, the Live or Refresh every choice, secret marks) are in the zustand store in `src/lib/preferences.ts`, checked with zod on read (`src/lib/schemas/preferences.ts`). Add a new preference there, with its schema; no `localStorage` call goes outside that file.
+
 ### shadcn/ui
 
 The console uses shadcn/ui (`console/components.json`).
