@@ -8,7 +8,7 @@
 		"dev": "vite",
 		"build": "tsc --noEmit && pnpm typecheck:fixtures && vite build",
 		"typecheck": "tsc --noEmit",
-		"test": "node --import ./testing/register.ts --test src/lib/*.test.ts registry/*.test.ts",
+		"test": "node --import ./testing/register.ts --test src/lib/*.test.ts src/data/*.test.ts registry/*.test.ts",
 		"fixtures": "node fixtures/server.ts",
 		"registry:build": "shadcn build",
 		"typecheck:fixtures": "pnpm --dir ../.factory/relay types && tsc -p tsconfig.fixtures.json"

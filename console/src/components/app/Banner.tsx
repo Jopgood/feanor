@@ -1,5 +1,5 @@
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import type { ApiFailure } from "@/lib/api";
+import type { ApiFailure } from "@/data/client";
 
 /** The page's error banner, below the header: an API error or a failed action. */
 export function Banner({ failure }: { failure: ApiFailure | null }) {

@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ExternalLink, Filter } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { usePullRequest } from "@/hooks/use-pull-request";
+import { usePullRequest } from "@/data/pull-requests";
 import { apiRepo, rowLinks } from "@/lib/activity-links";
 import { repoParams } from "@/lib/routes";
 import type { ActivityRow, FilterState } from "@/lib/activity-schema";

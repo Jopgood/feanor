@@ -1,21 +1,7 @@
-// What the root route polls and shares with the routes below it, until JOP-138 moves the
-// repository list to TanStack Query: the visible repositories, and the shell's status that a
-// route reports up (the Tasks badge, offline) or reads (the Tasks search in the header).
+// What the shell shares with the routes below it: the status a route reports up (the Tasks badge,
+// offline) or reads (the Tasks search in the header). The visible repositories are a query
+// (`useRepos` in `src/data/repos.ts`), shared through TanStack Query's cache.
 import { createContext, useContext, useEffect } from "react";
-import type { ApiFailure } from "@/lib/api";
-
-export interface Repos {
-	/** The repositories the session can see, as the API spells them; null until the list loads. */
-	repos: string[] | null;
-	/** The list's own failure, for the routes' banner. */
-	error: ApiFailure | null;
-	refresh: () => Promise<void>;
-}
-
-export const ReposContext = createContext<Repos>({ repos: null, error: null, refresh: async () => {} });
-
-/** The visible repositories, from the root route. */
-export const useRepos = () => useContext(ReposContext);
 
 /**
  * What a route tells the shell: tasks waiting (the Tasks entry's badge), whether its polls are

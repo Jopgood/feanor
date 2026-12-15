@@ -1,12 +1,12 @@
 import { GitPullRequest } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { StatusBadge as ToneBadge, type Tone } from "@feanor/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { sendReview, type ApiFailure, type CheckState, type PullRequestView } from "@/lib/api";
-import { usePoll } from "@/lib/poll";
-import { repoApi } from "@/lib/api-paths";
+import { type ApiFailure, failure } from "@/data/client";
+import { type CheckState, pullRequestQuery, useSendReview } from "@/data/pull-requests";
 
 const PR_STATE = {
 	draft: { label: "Draft", tone: "grey" },
@@ -27,15 +27,15 @@ export function PullRequestPanel({
 	repo,
 	issue,
 	onError,
-	refreshTask,
 }: {
 	repo: string;
 	issue: number;
 	onError: (e: ApiFailure | null) => void;
-	refreshTask: () => void;
 }) {
-	const { data, error, refresh } = usePoll<PullRequestView>(repoApi(repo, "tasks", issue, "pr"));
-	const [busy, setBusy] = useState(false);
+	const { data, error } = useQuery(pullRequestQuery(repo, issue));
+	// Sending invalidates the task and this pull request, so both refresh (behavior 12).
+	const sender = useSendReview(repo, issue);
+	const busy = sender.isPending;
 	const [sent, setSent] = useState<number | null>(null);
 
 	if (!data) {
@@ -50,17 +50,12 @@ export function PullRequestPanel({
 	async function send() {
 		if (!review) return;
 		if (resend && !window.confirm("This review was already sent. Send it again?")) return;
-		setBusy(true);
 		onError(null);
 		try {
-			await sendReview(repo, issue);
+			await sender.mutateAsync();
 			setSent(review.id);
-			refreshTask();
-			refresh();
 		} catch (e) {
-			onError(e as ApiFailure);
-		} finally {
-			setBusy(false);
+			onError(failure(e));
 		}
 	}
 

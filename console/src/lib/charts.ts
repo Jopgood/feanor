@@ -1,4 +1,5 @@
-import type { RunRow, Status, Task } from "./api.ts";
+import type { RunRow } from "../data/runs.ts";
+import type { Status, Task } from "../data/tasks.ts";
 
 export const RUN_WINDOW = 50;
 

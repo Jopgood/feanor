@@ -1,0 +1,97 @@
+// Behavior 12: each mutation invalidates the queries it changes, checked with a QueryClient spy.
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { MutationObserver, type MutationOptions, QueryClient, type QueryKey } from "@tanstack/react-query";
+import { keys } from "./keys.ts";
+import { mergeSetupPrMutation, openSetupPrMutation, putSecretMutation, removeLinksMutation, saveLinkMutation } from "./projects.ts";
+import { sendReviewMutation } from "./pull-requests.ts";
+import { taskActionMutation } from "./tasks.ts";
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+	globalThis.fetch = realFetch;
+});
+
+/** Answers every request with `body`, and records the method and path. */
+function answer(body: unknown, status = 200) {
+	const calls: string[] = [];
+	globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+		calls.push(`${init?.method ?? "GET"} ${String(input)}`);
+		return new Response(JSON.stringify(body), { status });
+	};
+	return calls;
+}
+
+/** A client whose `invalidateQueries` records the keys it was given. */
+function spyClient() {
+	const client = new QueryClient();
+	const invalidated: QueryKey[] = [];
+	client.invalidateQueries = async (filters) => {
+		if (filters?.queryKey) invalidated.push(filters.queryKey);
+	};
+	return { client, invalidated };
+}
+
+async function run<TData, TVars>(client: QueryClient, options: MutationOptions<TData, Error, TVars>, vars: TVars): Promise<TData> {
+	return new MutationObserver(client, options).mutate(vars);
+}
+
+const sorted = (ks: readonly QueryKey[]) => ks.map((k) => JSON.stringify(k)).sort();
+
+const taskKeys = (repo: string, issue: number) => [keys.repo(repo).task(issue), keys.repo(repo).pr(issue), keys.repo(repo).tasks(), keys.tasks.all()];
+const projectKeys = (repo: string) => [keys.projects.project(repo), keys.projects.list(), keys.repos()];
+
+for (const action of ["reply", "approve", "retry", "stop"] as const) {
+	test(`a task's ${action} invalidates the task, its pull request, the repository's tasks and all tasks`, async () => {
+		const calls = answer({ ok: true });
+		const { client, invalidated } = spyClient();
+		await run(client, taskActionMutation(client, "Jopgood/feanor", 9), { action, text: "hi" });
+		assert.deepEqual(calls, [`POST /api/repos/Jopgood/feanor/tasks/9/${action}`]);
+		assert.deepEqual(sorted(invalidated), sorted(taskKeys("Jopgood/feanor", 9)));
+	});
+}
+
+test("sending a review invalidates the same keys as a task action", async () => {
+	const calls = answer({ ok: true, review: 4 });
+	const { client, invalidated } = spyClient();
+	await run(client, sendReviewMutation(client, "Jopgood/feanor", 9), undefined);
+	assert.deepEqual(calls, ["POST /api/repos/Jopgood/feanor/tasks/9/review"]);
+	assert.deepEqual(sorted(invalidated), sorted(taskKeys("Jopgood/feanor", 9)));
+});
+
+test("a failed task action invalidates nothing", async () => {
+	answer({ error: "nope" }, 500);
+	const { client, invalidated } = spyClient();
+	await assert.rejects(run(client, taskActionMutation(client, "a/b", 1), { action: "retry" }));
+	assert.deepEqual(invalidated, []);
+});
+
+const repo = "Jopgood/marky";
+const projectMutations: [string, unknown, (c: QueryClient) => Promise<unknown>, string][] = [
+	["saving a link", { links: [], moved: null }, (c) => run(c, saveLinkMutation(c, repo), { team: "t" }), `PUT /api/projects/${repo}/link`],
+	["removing the links", { deleted: 1, otherOrgLinks: 0 }, (c) => run(c, removeLinksMutation(c, repo), undefined), `DELETE /api/projects/${repo}/link`],
+	["opening the setup pull request", { pr: { url: "u", number: 3 } }, (c) => run(c, openSetupPrMutation(c, repo), undefined), `POST /api/projects/${repo}/setup-pr`],
+	["merging the setup pull request", { merged: true, sha: null }, (c) => run(c, mergeSetupPrMutation(c, repo), 3), `POST /api/projects/${repo}/setup-pr/merge`],
+	[
+		"putting the secret",
+		{ ok: true, name: "CLAUDE_CODE_OAUTH_TOKEN" },
+		(c) => run(c, putSecretMutation(c, repo), { name: "CLAUDE_CODE_OAUTH_TOKEN", encrypted_value: "x", key_id: "k" }),
+		`PUT /api/projects/${repo}/secret`,
+	],
+];
+
+for (const [name, body, mutate, call] of projectMutations) {
+	test(`${name} invalidates the repository's project state, the project list and /api/repos`, async () => {
+		const calls = answer(body);
+		const { client, invalidated } = spyClient();
+		await mutate(client);
+		assert.deepEqual(calls, [call]);
+		assert.deepEqual(sorted(invalidated), sorted(projectKeys(repo)));
+	});
+}
+
+test("a link that would move comes back as linkedTo, not a failure", async () => {
+	answer({ error: "Linked elsewhere.", linkedTo: "a/other" }, 409);
+	const { client } = spyClient();
+	assert.deepEqual(await run(client, saveLinkMutation(client, repo), { team: "t" }), { linkedTo: "a/other" });
+});

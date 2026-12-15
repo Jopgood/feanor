@@ -52,7 +52,11 @@ const DEFAULT_OMIT_KEYS = ["uuid", "live"] as const;
 type MetaPageParam<TPageParam> = { page: TPageParam; _meta: boolean };
 
 type DataTableQueryOptionsConfig<TData, TMeta, TPageParam> = {
-  queryKeyPrefix: string;
+  /**
+   * The cache key's start: a string, or a key from the app's key factory.
+   * Local change: the block takes only a string; the console passes `keys.activity(repo)`.
+   */
+  queryKeyPrefix: string | readonly unknown[];
   apiEndpoint: string;
   /**
    * Turns search state into a query string (`?a=1`, or `""` when empty).
@@ -142,6 +146,10 @@ export function createDataTableQueryOptions<
   TPageParam = TimestampCursorPageParam,
 >(config: DataTableQueryOptionsConfig<TData, TMeta, TPageParam>) {
   const { pagination } = config;
+  const prefix =
+    typeof config.queryKeyPrefix === "string"
+      ? [config.queryKeyPrefix]
+      : config.queryKeyPrefix;
   // Both the request and the cache key drop these. Kept as a plain object so
   // spreading it cannot be reordered into a no-op by a later key.
   const cleared: Record<string, null> = {};
@@ -184,12 +192,9 @@ export function createDataTableQueryOptions<
     let clientRetry: RetrySetting | undefined;
 
     return infiniteQueryOptions({
-      queryKey: [config.queryKeyPrefix, stableKey],
+      queryKey: [...prefix, stableKey],
       queryFn: async ({ pageParam, signal, client }) => {
-        clientRetry = (client?.getQueryDefaults([
-          config.queryKeyPrefix,
-          stableKey,
-        ]).retry ?? client?.getDefaultOptions().queries?.retry) as
+        clientRetry = (client?.getQueryDefaults([...prefix, stableKey]).retry ?? client?.getDefaultOptions().queries?.retry) as
           | RetrySetting
           | undefined;
         const serialize = config.searchParamsSerializer({
