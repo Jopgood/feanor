@@ -4,11 +4,12 @@
 import { parse } from "../../runner/schemas/parse.ts";
 import { installationToken } from "./config.ts";
 import { WorkflowRun } from "./schemas/github.ts";
+import type { Access } from "./types/access.ts";
 import type { Env } from "./types/env.ts";
 
 /** The run's conclusion, or its status while it has none. Throws when it can't be read. */
-export async function runConclusion(env: Env, repo: string, runId: string): Promise<string> {
-	const token = await installationToken(env, repo);
+export async function runConclusion(env: Env, access: Access, repo: string, runId: string): Promise<string> {
+	const token = await installationToken(env, access, repo);
 	const r = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${encodeURIComponent(runId)}`, {
 		headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "feanor-relay" },
 	});

@@ -5,10 +5,14 @@ import { log } from "./log.ts";
 import { ActivityRow } from "./schemas/activity.ts";
 import { d1, fakeCtx } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
+import { systemAccess } from "./data/access.ts";
 import type { ActivityEntry } from "./types/activity.ts";
 import type { Flag, Integration, IntegrationTask } from "./types/integration.ts";
 import type { WatchdogDeps } from "./types/watchdog.ts";
 import { openFlags, prune, retentionDays, runWatchdog } from "./watchdog.ts";
+
+/** The tests call the handlers as the entry points do, with a system access. */
+const SYSTEM = systemAccess("test");
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 11, 14, 9, 0);
@@ -19,7 +23,7 @@ function fake(name: string, fail = false) {
 	const integration: Integration = {
 		name,
 		describe: () => null,
-		async notify(_env, task, flag) {
+		async notify(_env, _access, task, flag) {
 			told.push({ task, flag });
 			if (fail) throw new Error("down");
 		},
@@ -35,7 +39,7 @@ function setup(retention?: string) {
 	const deps = (now: number, over: Partial<WatchdogDeps> = {}): WatchdogDeps => ({
 		now,
 		registry: new Map([[linear.integration.name, linear.integration], [github.integration.name, github.integration]]),
-		runConclusion: async (_env, repo, runId) => {
+		runConclusion: async (_env, _access, repo, runId) => {
 			conclusions.push(`${repo} ${runId}`);
 			return "cancelled";
 		},
@@ -49,7 +53,7 @@ function setup(retention?: string) {
 	/** One pass, with its rows written before it returns. */
 	const pass = async (now: number, over: Partial<WatchdogDeps> = {}) => {
 		const ctx = fakeCtx();
-		const r = await runWatchdog(env, ctx, deps(now, over));
+		const r = await runWatchdog(env, SYSTEM, ctx, deps(now, over));
 		await ctx.settled();
 		return r;
 	};
@@ -107,15 +111,15 @@ test("a later ok row clears a flag, and a new miss on the task flags it again", 
 	const w = setup();
 	w.add(T0, dispatch());
 	await w.pass(T0 + 11 * MIN);
-	assert.equal((await openFlags(w.env.DB)).length, 1);
+	assert.equal((await openFlags(SYSTEM, w.env.DB)).length, 1);
 	w.add(T0 + 12 * MIN, { ...task, source: "runner", kind: "run.started", run_id: "1" });
-	assert.equal((await openFlags(w.env.DB)).length, 0);
+	assert.equal((await openFlags(SYSTEM, w.env.DB)).length, 0);
 	// A row on another task doesn't clear it.
 	const other = setup();
 	other.add(T0, dispatch());
 	await other.pass(T0 + 11 * MIN);
 	other.add(T0 + 12 * MIN, { repo: "o/r", issue: 8, source: "runner", kind: "run.started", run_id: "2" });
-	assert.equal((await openFlags(other.env.DB)).length, 1);
+	assert.equal((await openFlags(SYSTEM, other.env.DB)).length, 1);
 	// After the run ends, a new dispatch that never starts is a new flag.
 	w.add(T0 + 20 * MIN, { ...task, source: "runner", kind: "run.finished", run_id: "1", data: { status: "success" } });
 	w.add(T0 + 30 * MIN, dispatch("console-reply"));
@@ -225,7 +229,7 @@ test("pruning: rows older than ACTIVITY_RETENTION_DAYS go, default 30, and 0 kee
 		assert.equal(r.pruned, 3 - kept);
 	}
 	const env: TestEnv = { DB: d1(), ACTIVITY_RETENTION_DAYS: "0" };
-	assert.equal(await prune(env, T0), 0);
+	assert.equal(await prune(env, SYSTEM, T0), 0);
 });
 
 test("the Worker's scheduled handler runs the watchdog at the cron's time", async () => {

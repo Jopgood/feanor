@@ -21,6 +21,7 @@ import {
 	PullRequestFiles,
 	RepoSettings,
 } from "./schemas/github.ts";
+import type { Access } from "./types/access.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 import type { SetupFile, SetupPullRequest, SetupState } from "./types/projects.ts";
@@ -85,12 +86,12 @@ async function pathsOn(g: GitHub, repo: string, branch: string): Promise<{ base:
  * The template's version of each of `paths`, written for `repo`: `factory.yaml` points at it, and the
  * caller carries `relayUrl` when one is given. Read from TEMPLATE_REPO at TEMPLATE_REF.
  */
-export async function templateFiles(env: Env, paths: string[], repo: string, relayUrl?: string): Promise<Record<string, string>> {
+export async function templateFiles(env: Env, access: Access, paths: string[], repo: string, relayUrl?: string): Promise<Record<string, string>> {
 	const tpl = env.TEMPLATE_REPO || "Jopgood/feanor";
 	const ref = env.TEMPLATE_REF || "main";
 	// Signed-in reads: GitHub allows 60 anonymous API calls an hour per IP, and Workers share IPs.
 	// Use TEMPLATE_TOKEN, else the App's token when it's installed on the template repo.
-	const readToken = env.TEMPLATE_TOKEN || (await githubAuth(env, tpl).then((a) => a.token, () => null));
+	const readToken = env.TEMPLATE_TOKEN || (await githubAuth(env, access, tpl).then((a) => a.token, () => null));
 	const g = github(readToken);
 	const tree = await g.get(GitTree, `/repos/${tpl}/git/trees/${ref}?recursive=1`);
 	const out: Record<string, string> = {};
@@ -115,18 +116,19 @@ export async function templateFiles(env: Env, paths: string[], repo: string, rel
  */
 export async function openTemplatePr(
 	env: Env,
+	access: Access,
 	repo: string,
 	relayUrl: string,
 	auth: AuthFn = githubAuth,
 ): Promise<{ url: string; number: number } | null> {
-	const { token } = await auth(env, repo);
+	const { token } = await auth(env, access, repo);
 	const g = github(token);
 	const info = await g.get(RepoSettings, `/repos/${repo}`);
 	const head = await pathsOn(g, repo, info.default_branch);
 	const missing = Object.keys(SETUP_FILES).filter((p) => !head.paths.has(p));
 	if (!missing.length) return null;
 
-	const files = await templateFiles(env, missing, repo, relayUrl);
+	const files = await templateFiles(env, access, missing, repo, relayUrl);
 	const entries = missing.map((path) => ({ path, mode: "100644", type: "blob", content: files[path] ?? "" }));
 	const branch = `${SETUP_BRANCH}${Date.now().toString(36)}`;
 	const newTree = await g.send(GitObject, "POST", `/repos/${repo}/git/trees`, { base_tree: head.tree, tree: entries });
@@ -207,14 +209,14 @@ const textAt = (g: GitHub, repo: string, path: string, ref: string): Promise<str
  * read-only, with the template's version beside it), and the newest open `feanor/setup-*` pull
  * request with its files and what blocks its merge.
  */
-export async function setupPrState(env: Env, repo: string, relayUrl?: string, auth: AuthFn = githubAuth): Promise<SetupState> {
-	const { token } = await auth(env, repo);
+export async function setupPrState(env: Env, access: Access, repo: string, relayUrl?: string, auth: AuthFn = githubAuth): Promise<SetupState> {
+	const { token } = await auth(env, access, repo);
 	const g = github(token);
 	const info = await g.get(RepoSettings, `/repos/${repo}`);
 	const head = await pathsOn(g, repo, info.default_branch);
 	const paths = Object.keys(SETUP_FILES);
 	const kept = paths.filter((p) => head.paths.has(p));
-	const template = kept.length ? await templateFiles(env, kept, repo, relayUrl).catch(() => ({}) as Record<string, string>) : {};
+	const template = kept.length ? await templateFiles(env, access, kept, repo, relayUrl).catch(() => ({}) as Record<string, string>) : {};
 	const files: SetupFile[] = await Promise.all(
 		paths.map(async (path) => {
 			const exists = head.paths.has(path);
@@ -268,8 +270,8 @@ export function mergeMethod(s: { allow_squash_merge?: boolean | undefined; allow
  * Merges setup pull request `number` with the App's token, after checking it is one and that
  * nothing blocks it. A merge GitHub refuses (405 or 409) is a 409 with GitHub's message.
  */
-export async function mergeSetupPr(env: Env, repo: string, number: number, auth: AuthFn = githubAuth): Promise<{ merged: true; sha: string | null }> {
-	const { token } = await auth(env, repo);
+export async function mergeSetupPr(env: Env, access: Access, repo: string, number: number, auth: AuthFn = githubAuth): Promise<{ merged: true; sha: string | null }> {
+	const { token } = await auth(env, access, repo);
 	const g = github(token);
 	const [info, pr] = await Promise.all([
 		g.get(RepoSettings, `/repos/${repo}`),

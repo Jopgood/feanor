@@ -1,5 +1,6 @@
-// Webhook dedup: the `events` table remembers delivery IDs.
-import type { Env } from "./types/env.ts";
+// Webhook dedup: the `events` table remembers delivery IDs. Deliveries name no repository, so these
+// take no access.
+import type { Env } from "../types/env.ts";
 
 /** Records a delivery; false if it was seen before. */
 export async function firstDelivery(env: Env, id: string): Promise<boolean> {

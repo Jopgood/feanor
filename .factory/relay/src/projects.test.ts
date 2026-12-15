@@ -4,7 +4,8 @@ import { beforeEach, test } from "node:test";
 import type { TestContext } from "node:test";
 import { clearCache, handleApi } from "./api.ts";
 import { saveWorkspace } from "./config.ts";
-import { clearVisibleCache, consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { clearVisibleCache } from "./data/user-access.ts";
 import { clearManageCache } from "./projects.ts";
 import { d1, fakeAuth, header, mockFetch, sentJson, workersFetch } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
@@ -155,7 +156,9 @@ test("a repository without the App, or a malformed name, is a 404 without asking
 	const c = await cookie(e, "org1");
 	assert.equal((await api(e, "GET", "/projects/o/unknown", c)).status, 404);
 	assert.equal((await api(e, "GET", "/projects/o/r%20x", c)).status, 404);
-	assert.equal(seen.length, 0);
+	// Only the request's access is built (each installed repository's push check, once, cached):
+	// nothing asks about the named repository or the user's installations.
+	assert.deepEqual(seen.map((s) => s.url).sort(), ["https://api.github.com/repos/o/other", "https://api.github.com/repos/o/r", "https://api.github.com/repos/x/y"]);
 });
 
 test("installation access and admin together allow it, and the check is cached per user", async (t) => {

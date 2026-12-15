@@ -6,14 +6,15 @@ import type { TaskState } from "../../runner/schemas/state.ts";
 import { readState } from "../../runner/state.ts";
 import { parseBody } from "./body.ts";
 import { githubAuth } from "./config.ts";
-import { first } from "./db.ts";
-import { firstDelivery, forgetDelivery } from "./deliveries.ts";
+import { firstDelivery, forgetDelivery } from "./data/deliveries.ts";
+import { isInstalled } from "./data/installations.ts";
+import { hasSession } from "./data/sessions.ts";
 import { sendDispatch } from "./dispatch.ts";
 import { errorData, logIn, withIds } from "./log.ts";
-import { AnyRow } from "./schemas/d1.ts";
 import { SubmittedReviewEvent } from "./schemas/github-webhooks.ts";
 import type { PullRequestReviewEvent } from "./schemas/github-webhooks.ts";
 import { Issue, IssueComments, Issues, ReviewComments } from "./schemas/github.ts";
+import type { Access } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 import type { GetFn } from "./types/github.ts";
@@ -69,6 +70,7 @@ async function taskState(get: GetFn, repo: string, number: number): Promise<Task
  */
 export async function taskForPullRequest(
 	env: Env,
+	access: Access,
 	repo: string,
 	pr: SubmittedReviewEvent["pull_request"],
 	get: GetFn,
@@ -81,7 +83,7 @@ export async function taskForPullRequest(
 		const state = await taskState(get, repo, n);
 		let ok = stateReferences(state, pr.html_url);
 		if (!ok && pr.user?.type === "Bot")
-			ok = Boolean(await first(AnyRow, env.DB.prepare("SELECT 1 AS x FROM sessions WHERE repo = ? AND tracking_issue = ?").bind(repo.toLowerCase(), n), "sessions"));
+			ok = await hasSession(access, env.DB, repo, n);
 		if (ok) return state?.stopped ? null : n;
 	}
 	const r = await get(`repos/${repo}/issues?state=open&per_page=${SCAN}`);
@@ -101,6 +103,7 @@ async function hasContent(r: SubmittedReviewEvent["review"], get: GetFn, repo: s
 
 export async function handleReview(
 	env: Env,
+	access: Access,
 	event: PullRequestReviewEvent,
 	delivery: string | null,
 	scope: LogScope = { ctx: undefined, source: "github" },
@@ -122,14 +125,13 @@ export async function handleReview(
 		return text("duplicate");
 	}
 	try {
-		const installed = await env.DB.prepare("SELECT 1 AS x FROM installations WHERE repo = ?").bind(repo).first();
-		if (!installed) return ignored("not installed");
-		const get = api((await githubAuth(env, repo)).token);
+		if (!(await isInstalled(access, env.DB, repo))) return ignored("not installed");
+		const get = api((await githubAuth(env, access, repo)).token);
 		if (!(await hasContent(r, get, repo, pr.number))) return ignored("empty approval");
-		const issue = await taskForPullRequest(env, repo, pr, get);
+		const issue = await taskForPullRequest(env, access, repo, pr, get);
 		if (!issue) return ignored("no task");
 		scope = withIds(scope, { issue });
-		const res = await sendDispatch(env, "github-review", {
+		const res = await sendDispatch(env, access, "github-review", {
 			issue, pr: pr.number, review: r.id, reviewer: r.user.login, state: r.state, repo,
 		}, repo, scope);
 		if (!res.ok) throw new Error(`dispatch ${res.status}`);

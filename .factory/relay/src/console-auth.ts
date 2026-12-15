@@ -7,20 +7,18 @@
 //   GET /console/auth/linear             → Connect Linear: a Linear user OAuth (read scope)
 //   GET /console/auth/linear/callback    → stores that user's Linear workspace in the console cookie
 //
-// The cookie is signed and holds the GitHub login, user id and
-// the user's OAuth token, encrypted. `visibleRepos` is the one function that decides access.
+// The cookie is signed and holds the GitHub login, user id and the user's OAuth token, encrypted.
+// Which repositories the user sees is decided in data/access.ts (`userAccess`, `visibleRepos`).
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { exchangeCode } from "./config.ts";
-import { decrypt, encrypt } from "./crypto.ts";
-import { all, first } from "./db.ts";
-import { StatusError } from "./errors.ts";
+import { encrypt } from "./crypto.ts";
+import { hasWorkspace } from "./data/linear.ts";
 import { errorData, log } from "./log.ts";
 import { safeNext } from "./github-install.ts";
 import { gql } from "./linear-agent.ts";
 import { ConsoleSession } from "./schemas/cookies.ts";
-import { AnyRow, RepoRow } from "./schemas/d1.ts";
-import { OAuthToken, RepoPermissions, User } from "./schemas/github.ts";
+import { OAuthToken, User } from "./schemas/github.ts";
 import { Organization } from "./schemas/linear.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
@@ -29,7 +27,6 @@ const COOKIE = "feanor_console";
 const STATE = "feanor_console_state";
 const LINEAR_STATE = "feanor_linear_state";
 const MAX_AGE = 60 * 60 * 24 * 7;
-export const VISIBLE_TTL_MS = 60_000;
 const GH = { Accept: "application/vnd.github+json", "User-Agent": "feanor-relay" };
 
 const sign = (env: Env, payload: string) => createHmac("sha256", env.TOKEN_ENCRYPTION_KEY ?? "").update(payload).digest("base64url");
@@ -55,9 +52,6 @@ export async function consoleCookie(
 	return signedCookie(env, { login, id, tok: await encrypt(env.TOKEN_ENCRYPTION_KEY, token), exp: now + age * 1000 }, now);
 }
 
-/** A 401 from GitHub on the user's own token: it expired or was revoked, so the console signs in again. */
-export const signInAgain = () => new StatusError(401, "Your GitHub sign-in has expired. Sign in again.");
-
 /** The same session with its Linear workspace set (Connect Linear, or the Linear app install). */
 export const consoleCookieWithOrg = (env: Env, session: ConsoleSession, org: string, now: number = Date.now()): string =>
 	signedCookie(env, { ...session, org }, now);
@@ -77,60 +71,6 @@ export function readConsoleSession(env: Env, request: Request, now: number = Dat
 	} catch {
 		return null;
 	}
-}
-
-// ---------- visible repositories ----------
-
-const visible = new Map<number, { at: number; repos: string[] }>(); // user id → { at, repos }
-export const clearVisibleCache = (): void => visible.clear();
-/** Drops one user's cached repositories, after a link changes, so the switcher shows it at once. */
-export const forgetVisible = (userId: number): void => {
-	visible.delete(userId);
-};
-
-/**
- * The linked repositories the user can see: in `links`, with the GitHub App installed, and writable
- * with the user's own token. Cached per user for 60 seconds, so revoked access stops within a minute.
- */
-export async function visibleRepos(
-	env: Env,
-	user: Pick<ConsoleSession, "id" | "tok">,
-	fetchImpl: FetchFn = fetch,
-	now: number = Date.now(),
-	ctx?: ExecutionContext,
-): Promise<string[]> {
-	const hit = visible.get(user.id);
-	if (hit && now - hit.at < VISIBLE_TTL_MS) return hit.repos;
-	const results = await all(
-		RepoRow,
-		env.DB.prepare("SELECT DISTINCT l.repo AS repo FROM links l JOIN installations i ON lower(i.repo) = lower(l.repo) ORDER BY l.repo"),
-		"linked repositories",
-	);
-	const token = await decrypt(env.TOKEN_ENCRYPTION_KEY, user.tok);
-	const checked = await Promise.all(
-		results.map(async ({ repo }) => {
-			try {
-				const r = await fetchImpl(`https://api.github.com/repos/${repo}`, {
-					headers: { ...GH, Authorization: `Bearer ${token}` },
-				});
-				if (r.status === 401) throw signInAgain();
-				if (!r.ok) return null;
-				const d = parse(RepoPermissions, await r.json().catch(() => ({})), `GitHub repository ${repo}`);
-				// Write access, not just read: a public repository is readable by every GitHub user,
-				// and the console can reply, approve, retry and stop tasks with the App's token.
-				const p = d.permissions ?? {};
-				return p.push || p.maintain || p.admin ? repo : null;
-			} catch (e) {
-				if (e instanceof StatusError) throw e;
-				if (e instanceof SchemaError)
-					log(env, ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `GitHub's answer for ${repo} didn't parse`, data: errorData("visible repos", e) });
-				return null;
-			}
-		}),
-	);
-	const repos = checked.filter((r) => r !== null);
-	visible.set(user.id, { at: now, repos });
-	return repos;
 }
 
 // ---------- sign in ----------
@@ -254,8 +194,7 @@ async function connectLinear(request: Request, env: Env, ctx: ExecutionContext |
 		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", integration: "linear", message: "Connect Linear failed", data: errorData("connect linear", e) });
 		return page(`<p>Linear didn't accept the sign-in. <a href="/console/auth/linear">Try again</a>.</p>`, 502);
 	}
-	const installed = await first(AnyRow, env.DB.prepare("SELECT 1 FROM workspaces WHERE linear_org_id = ?").bind(org.id), "workspaces");
-	if (!installed)
+	if (!(await hasWorkspace(env.DB, org.id)))
 		return page(
 			`<h1 style="font-size:1.25rem">Add Feanor to ${esc(org.name ?? "your Linear workspace")} first</h1>
 <p>Feanor isn't added to this Linear workspace yet. <a href="/install/linear">Add to Linear</a>, then <a href="/console/auth/linear">connect again</a>.</p>`,

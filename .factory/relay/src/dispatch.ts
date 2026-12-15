@@ -1,6 +1,7 @@
 import { githubAuth } from "./config.ts";
 import { errorText } from "./errors.ts";
 import { logIn, withIds } from "./log.ts";
+import type { Access } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { GitHubAuth } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
@@ -9,10 +10,12 @@ import type { Env } from "./types/env.ts";
  * Sends a repository_dispatch and returns the response. `target` is the repository (default:
  * GITHUB_REPO), or a repository and the installation token a caller already holds for it.
  * Writes `dispatch.sent` or `dispatch.failed` in `scope` (the caller's source and the task's IDs);
- * GitHub's answer to a refused dispatch goes in the row's `data`, never its message.
+ * GitHub's answer to a refused dispatch goes in the row's `data`, never its message. A token is
+ * minted only for a repository `access` can see.
  */
 export async function sendDispatch(
 	env: Env,
+	access: Access,
 	event_type: string,
 	client_payload: unknown = {},
 	target?: string | GitHubAuth,
@@ -22,7 +25,7 @@ export async function sendDispatch(
 	const at = (s: LogScope) => withIds(s, { repo });
 	const where = () => `${repo}${scope.ids?.issue ? ` #${scope.ids.issue}` : ""}`;
 	try {
-		const auth = typeof target === "object" ? target : await githubAuth(env, target);
+		const auth = typeof target === "object" ? target : await githubAuth(env, access, target);
 		repo = auth.repo;
 		const r = await fetch(`https://api.github.com/repos/${repo}/dispatches`, {
 			method: "POST",

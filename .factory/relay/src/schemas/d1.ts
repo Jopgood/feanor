@@ -8,6 +8,7 @@ export const WorkspaceRow = z.looseObject({
 	app_user_id: z.string().nullish(),
 	expires_at: z.number().nullish(),
 });
+export type WorkspaceRow = z.infer<typeof WorkspaceRow>;
 
 /** `SELECT github_installation_id AS id`. */
 export const InstallationIdRow = z.looseObject({ id: z.number() });
@@ -18,12 +19,14 @@ export const OrgRow = z.looseObject({ linear_org_id: z.string() });
 
 /** A task's repository and tracking issue. */
 export const SessionRow = z.looseObject({ repo: z.string(), tracking_issue: z.number().nullable() });
+export type SessionRow = z.infer<typeof SessionRow>;
 
 /** The Linear issue and agent session for a tracking issue. */
 export const AgentSessionRow = z.looseObject({
 	linear_issue_id: z.string(),
 	agent_session_id: z.string().nullish(),
 });
+export type AgentSessionRow = z.infer<typeof AgentSessionRow>;
 
 export const LinkRow = z.looseObject({
 	linear_org_id: z.string(),

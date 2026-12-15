@@ -1,6 +1,7 @@
 // The seam between Feanor's core and the places tasks come from (specs/observability.md,
 // Integrations). Core code (log.ts, the watchdog, /api/activity) reaches an integration only through
 // the registry in src/integrations/index.ts, so it never imports a Linear or GitHub module.
+import type { Access } from "./access.ts";
 import type { ActivityIds } from "./activity.ts";
 import type { Env } from "./env.ts";
 
@@ -32,5 +33,5 @@ export interface Integration {
 	/** The label and link for a row of this integration's tasks, or null when it has nothing to show. */
 	describe(row: IntegrationTask): RowLink | null;
 	/** Tells the person who asked that something went wrong. Throws when it couldn't. */
-	notify(env: Env, task: IntegrationTask, flag: Flag): Promise<void>;
+	notify(env: Env, access: Access, task: IntegrationTask, flag: Flag): Promise<void>;
 }

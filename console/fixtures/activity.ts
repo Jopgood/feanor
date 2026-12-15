@@ -1,10 +1,11 @@
 // Seeded activity for the fixtures server: a few hundred rows over the last week across both
 // fixture repositories, as the relay and the runner would write them. Every kind appears, with
 // some failures and an open watchdog flag. `/api/activity` then runs the relay's own SQL
-// (activity-query.ts) on node:sqlite over these rows, so the view and its filters are realistic.
+// (data/activity.ts) on node:sqlite over these rows, so the view and its filters are realistic.
 // Each entry passes the relay's `checkEntry`, so a seed can't drift from the kinds' schemas.
 import type { DatabaseSync } from "node:sqlite";
-import { ACTIVITY_COLUMNS, activityRow, checkEntry, INSERT_ACTIVITY } from "../../.factory/relay/src/log.ts";
+import { INSERT_ACTIVITY } from "../../.factory/relay/src/data/activity.ts";
+import { ACTIVITY_COLUMNS, activityRow, checkEntry } from "../../.factory/relay/src/log.ts";
 import type { ActivityEntry } from "../../.factory/relay/src/types/activity.ts";
 import type { SeedTask } from "./types/fixtures.ts";
 

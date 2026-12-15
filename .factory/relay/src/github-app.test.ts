@@ -6,6 +6,7 @@ import { sendDispatch } from "./dispatch.ts";
 import relay from "./index.ts";
 import { d1, header, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
+import { systemAccess } from "./data/access.ts";
 
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 // GITHUB_TOKEN is not a binding the relay reads: set to show a personal token is never used.
@@ -66,16 +67,16 @@ test("hosted dispatch uses an installation token, not a personal one", async (t)
 		calls.push({ url, auth: header(init, "Authorization"), body: sentJson(init) });
 		return url.includes("/access_tokens") ? Response.json({ token: "ghs_inst" }, { status: 201 }) : new Response(null, { status: 204 });
 	});
-	assert.equal((await sendDispatch(e, "console-stop")).status, 204);
+	assert.equal((await sendDispatch(e, systemAccess("test"), "console-stop")).status, 204);
 	assert.equal(calls[0]?.url, "https://api.github.com/app/installations/9/access_tokens");
 	assert.match(calls[0]?.auth ?? "", /^Bearer ey/);
 	assert.deepEqual(calls[0]?.body, { repositories: ["r"] });
 	assert.equal(calls[1]?.url, "https://api.github.com/repos/o/r/dispatches");
 	assert.equal(calls[1]?.auth, "Bearer ghs_inst");
-	await sendDispatch(e, "x", {}, "O/R");
+	await sendDispatch(e, systemAccess("test"), "x", {}, "O/R");
 	assert.equal(calls[3]?.url, "https://api.github.com/repos/O/R/dispatches");
 });
 
 test("hosted githubAuth fails when the App is not installed on the repo", async () => {
-	await assert.rejects(githubAuth(env(), "o/none"), /not installed/);
+	await assert.rejects(githubAuth(env(), systemAccess("test"), "o/none"), /not installed/);
 });

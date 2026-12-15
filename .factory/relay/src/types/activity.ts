@@ -168,6 +168,17 @@ export interface ActivityList {
 	prevCursor: number | null;
 }
 
+// ---------- stored rows ----------
+
+/** The `activity` columns in insert order; `activityRow` (log.ts) gives the values in the same order. */
+export const ACTIVITY_COLUMNS = [
+	"id", "at", "level", "source", "kind", "outcome", "integration", "account", "external_ref", "external_session",
+	"repo", "issue", "run_id", "stage", "delivery_id", "duration_ms", "cost_usd", "message", "data",
+] as const;
+
+/** A checked row, as the JSON line prints it and the insert stores it. */
+export type ActivityRecord = { [C in (typeof ACTIVITY_COLUMNS)[number]]: string | number | null };
+
 /** A SQL fragment and its bound values, in order. */
 export interface Sql {
 	sql: string;

@@ -2,10 +2,11 @@
 // App installation tokens (specs/feanor-app.md).
 import { parse } from "../../runner/schemas/parse.ts";
 import { decrypt, encrypt } from "./crypto.ts";
-import { all, first } from "./db.ts";
-import { InstallationIdRow, OrgRow, WorkspaceRow } from "./schemas/d1.ts";
+import { defaultsInstallationId, installationId } from "./data/installations.ts";
+import { linkedOrg, putWorkspace, someWorkspaces, workspaceRow } from "./data/linear.ts";
 import { InstallationToken } from "./schemas/github.ts";
 import { LinearToken } from "./schemas/linear.ts";
+import type { Access } from "./types/access.ts";
 import type { AgentConfig, GitHubAuth } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 
@@ -13,7 +14,7 @@ export const AGENT_NAMES = ["feanor", "factory"];
 
 /** Linear agent config for a workspace, or null when it hasn't installed the app. */
 export async function agentConfig(env: Env, org: string | null): Promise<AgentConfig | null> {
-	const row = await first(WorkspaceRow, env.DB.prepare("SELECT * FROM workspaces WHERE linear_org_id = ?").bind(org), "workspaces");
+	const row = await workspaceRow(env.DB, org);
 	if (!row) return null;
 	let token = await decrypt(env.TOKEN_ENCRYPTION_KEY, row.app_token_enc);
 	// Refresh a day before expiry, when Linear gave us a refresh token.
@@ -31,16 +32,12 @@ export async function agentConfig(env: Env, org: string | null): Promise<AgentCo
 	};
 }
 
-/** The Linear workspace `repo` is linked to, or null. */
-export const linkedOrg = (env: Env, repo: string): Promise<{ linear_org_id: string } | null> =>
-	first(OrgRow, env.DB.prepare("SELECT linear_org_id FROM links WHERE repo = ?").bind(repo), "links");
-
 /** The Linear workspace a repo is linked to, else the only workspace there is. */
-export async function workspaceFor(env: Env, repo: string): Promise<string | null> {
-	const link = await linkedOrg(env, repo);
+export async function workspaceFor(env: Env, access: Access, repo: string): Promise<string | null> {
+	const link = await linkedOrg(access, env.DB, repo);
 	if (link) return link.linear_org_id;
-	const orgs = await all(OrgRow, env.DB.prepare("SELECT linear_org_id FROM workspaces LIMIT 2"), "workspaces");
-	return orgs.length === 1 ? (orgs[0]?.linear_org_id ?? null) : null;
+	const orgs = await someWorkspaces(env.DB);
+	return orgs.length === 1 ? (orgs[0] ?? null) : null;
 }
 
 const tokenRequest = async (env: Env, params: Record<string, string>): Promise<LinearToken> => {
@@ -67,18 +64,16 @@ export async function saveWorkspace(env: Env, org: string, appUserId: string | n
 	const key = env.TOKEN_ENCRYPTION_KEY;
 	const refresh = t.refresh_token ? await encrypt(key, t.refresh_token) : null;
 	const expires = t.expires_in ? Date.now() + t.expires_in * 1000 : null;
-	await env.DB.prepare(
-		`INSERT INTO workspaces (linear_org_id, app_token_enc, refresh_token_enc, app_user_id, expires_at)
-		 VALUES (?1, ?2, ?3, ?4, ?5)
-		 ON CONFLICT(linear_org_id) DO UPDATE SET app_token_enc = ?2, refresh_token_enc = ?3,
-		   app_user_id = COALESCE(?4, app_user_id), expires_at = ?5`,
-	).bind(org, await encrypt(key, t.access_token), refresh, appUserId ?? null, expires).run();
+	await putWorkspace(env.DB, { org, appTokenEnc: await encrypt(key, t.access_token), refreshTokenEnc: refresh, appUserId: appUserId ?? null, expiresAt: expires });
 }
 
-/** The repo to dispatch to and a token for it. */
-export async function githubAuth(env: Env, repo: string = env.GITHUB_REPO ?? ""): Promise<GitHubAuth> {
-	return { repo, token: await installationToken(env, repo) };
+/** The repo to dispatch to (default: GITHUB_REPO) and a token for it, when `access` can see it. */
+export async function githubAuth(env: Env, access: Access, repo: string = env.GITHUB_REPO ?? ""): Promise<GitHubAuth> {
+	return { repo, token: await installationToken(env, access, repo) };
 }
+
+/** Whether `repo` is Feanor's defaults repository (TEMPLATE_REPO), whose `.factory/` every repository falls back to. */
+export const isDefaultsRepo = (env: Env, repo: string): boolean => repo.toLowerCase() === (env.TEMPLATE_REPO || "Jopgood/feanor").toLowerCase();
 
 const b64url = (u8: Uint8Array) => Buffer.from(u8).toString("base64url");
 
@@ -95,15 +90,14 @@ export async function appJwt(env: Env, now: number = Date.now()): Promise<string
 	return `${input}.${b64url(new Uint8Array(sig))}`;
 }
 
-/** Mints a short-lived installation token for a repo, scoped to that repo. */
-export async function installationToken(env: Env, repo: string): Promise<string> {
-	const row = await first(
-		InstallationIdRow,
-		env.DB.prepare("SELECT github_installation_id AS id FROM installations WHERE repo = ?").bind(String(repo).toLowerCase()),
-		"installations",
-	);
-	if (!row) throw new Error(`the GitHub App is not installed on ${repo}`);
-	const r = await fetch(`https://api.github.com/app/installations/${row.id}/access_tokens`, {
+/**
+ * Mints a short-lived installation token for a repo, scoped to that repo. `access` must see the
+ * repository, except Feanor's defaults repository, which every request reads its defaults from.
+ */
+export async function installationToken(env: Env, access: Access, repo: string): Promise<string> {
+	const id = isDefaultsRepo(env, repo) ? await defaultsInstallationId(env) : await installationId(access, env.DB, repo);
+	if (id === null) throw new Error(`the GitHub App is not installed on ${repo}`);
+	const r = await fetch(`https://api.github.com/app/installations/${id}/access_tokens`, {
 		method: "POST",
 		headers: {
 			Authorization: `Bearer ${await appJwt(env)}`,

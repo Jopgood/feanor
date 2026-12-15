@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessWhere, activityPage, bucketMs, filterWhere } from "./activity-query.ts";
-import { ACTIVITY_COLUMNS, activityRow, INSERT_ACTIVITY } from "./log.ts";
+import { bucketMs, filterWhere } from "./activity-query.ts";
+import { accessWhere } from "./data/access.ts";
+import { activityPage, INSERT_ACTIVITY } from "./data/activity.ts";
+import { ACTIVITY_COLUMNS, activityRow } from "./log.ts";
 import { parse } from "../../runner/schemas/parse.ts";
 import { ActivityQuery } from "./schemas/activity.ts";
 import { d1 } from "./testing.ts";
 import type { FakeD1 } from "./testing.ts";
+import type { Access } from "./types/access.ts";
 import type { ActivityEntry, ActivityList, ActivityMeta } from "./types/activity.ts";
 
 const T0 = 1_800_000_000_000;
@@ -17,7 +20,8 @@ type Seed = Partial<ActivityEntry> & { min: number; id?: string };
 function db(seeds: Seed[]): FakeD1 {
 	const DB = d1();
 	DB.raw.exec("INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES ('org1', 'x'), ('org2', 'x')");
-	DB.raw.exec("INSERT INTO links VALUES ('org1', 'team1', '', 'o/r'), ('org2', 'team2', '', 'o/secret')");
+	// Links play no part in access: org2 linked to o/r still doesn't show org2's rows to o/r's users.
+	DB.raw.exec("INSERT INTO links VALUES ('org1', 'team1', '', 'o/r'), ('org2', 'team2', '', 'o/r')");
 	const insert = DB.raw.prepare(INSERT_ACTIVITY);
 	seeds.forEach((s, i) => {
 		const entry: ActivityEntry = { level: "info", source: "relay", kind: "error", outcome: "ok", message: `row ${i}`, data: { where: "test" }, ...s } as ActivityEntry; // the seed's fields over a whole entry
@@ -28,7 +32,9 @@ function db(seeds: Seed[]): FakeD1 {
 }
 
 const q = (params: Record<string, string> = {}) => parse(ActivityQuery, params, "test query");
-const page = (DB: FakeD1, params: Record<string, string> = {}, repos = ["o/r"]) => activityPage(DB, q(params), repos, T0 + 1000 * MIN);
+/** A console user who sees `repos`, connected to the Linear workspaces in `accounts`. */
+const user = (repos: string[], accounts: string[] = []): Access => ({ kind: "user", login: "me", repos, accounts });
+const page = (DB: FakeD1, params: Record<string, string> = {}, access: Access = user(["o/r"], ["org1"])) => activityPage(access, DB, q(params), T0 + 1000 * MIN);
 const metaOf = (l: ActivityList): ActivityMeta => {
 	assert.ok("facets" in l.meta, "the page has meta");
 	return l.meta as ActivityMeta; // checked just above
@@ -43,12 +49,12 @@ const world: Seed[] = [
 	{ min: 5, repo: "o/r", issue: 2, level: "info", kind: "console.action", source: "console", outcome: "blocked", data: { action: "stop" } },
 	// Another repository's rows: never returned to a session that can't see it.
 	{ min: 6, repo: "o/secret", issue: 1, level: "error", kind: "stage.finished", source: "runner", stage: "triage", duration_ms: 50_000, data: {} },
-	// No repository yet: shown to those who see a repository linked to the account.
+	// No repository yet: shown to those whose accounts include the row's (Connect Linear).
 	{ min: 7, account: "org1", level: "warn", kind: "webhook.ignored", source: "linear", data: { reason: "team not linked" } },
 	{ min: 8, account: "org2", level: "warn", kind: "webhook.ignored", source: "linear", data: { reason: "team not linked" } },
 ];
 
-test("access: only the session's repositories, and rows with no repository from an account linked to one of them", async () => {
+test("access: only the session's repositories, and rows with no repository from one of the session's accounts", async () => {
 	const DB = db(world);
 	const all = await page(DB);
 	assert.deepEqual(all.data.map((r) => r.message), ["row 6", "row 4", "row 3", "row 2", "row 1", "row 0"]);
@@ -61,10 +67,17 @@ test("access: only the session's repositories, and rows with no repository from 
 		assert.ok(l.data.every((r) => r.repo !== "o/secret" && r.account !== "org2"), JSON.stringify(params));
 		assert.equal(metaOf(l).totalRowCount, 6);
 	}
-	// Nothing at all for a session that sees no repository.
-	assert.equal((await page(DB, {}, [])).data.length, 0);
-	// Both visible: the second account's unlinked webhook shows too.
-	assert.equal((await page(DB, {}, ["o/r", "o/secret"])).data.length, 8);
+	// Nothing at all for a session that sees no repository and has connected no account.
+	assert.equal((await page(DB, {}, user([]))).data.length, 0);
+	// No repository but Linear connected: only that workspace's rows with no repository.
+	assert.deepEqual((await page(DB, {}, user([], ["org1"]))).data.map((r) => r.message), ["row 6"]);
+	// The repositories without Linear connected: no rows with no repository at all.
+	assert.ok((await page(DB, {}, user(["o/r"]))).data.every((r) => r.repo === "o/r"));
+	// Both repositories and both workspaces: every row.
+	assert.equal((await page(DB, {}, user(["o/r", "o/secret"], ["org1", "org2"]))).data.length, 8);
+	// A run sees its repository's rows only; the system sees all.
+	assert.ok((await page(DB, {}, { kind: "run", repo: "o/secret", runId: null })).data.every((r) => r.repo === "o/secret"));
+	assert.equal((await page(DB, {}, { kind: "system", why: "test" })).data.length, 8);
 });
 
 test("each filter narrows the rows", async () => {
@@ -177,7 +190,8 @@ test("the SQL binds every value", () => {
 	const where = filterWhere(q({ level: "error'); DROP TABLE activity; --", issue: "3", external_ref: "x' OR 1=1", duration: "1-2", at: "3-4" }));
 	const sql = [...where.other, ...where.slider].map((p) => p.sql).join(" ");
 	assert.ok(!sql.includes("DROP") && !sql.includes("OR 1=1"), sql);
-	assert.ok(!accessWhere(["o/r'; --"]).sql.includes("o/r"));
+	assert.ok(!accessWhere(user(["o/r'; --"], ["org'; --"])).sql.includes("o/r"));
+	assert.ok(!accessWhere(user(["o/r'; --"], ["org'; --"])).sql.includes("org"));
 });
 
 test("the query parameters: lists, ranges, size and sort", () => {

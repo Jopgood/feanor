@@ -5,13 +5,15 @@
 import { parse } from "../../runner/schemas/parse.ts";
 import type { SubIssue } from "../../runner/schemas/relay.ts";
 import { parseBody } from "./body.ts";
-import { agentConfig, linkedOrg } from "./config.ts";
+import { agentConfig } from "./config.ts";
+import { linkedOrg } from "./data/linear.ts";
 import { errorData, logIn } from "./log.ts";
 import { gql } from "./linear-agent.ts";
 import { IssueCreated, ParentIssue } from "./schemas/linear.ts";
 import type { ParentIssue as Parent } from "./schemas/linear.ts";
 import { SubIssuesBody } from "./schemas/runner.ts";
 import type { Step } from "./schemas/runner.ts";
+import type { RunAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
@@ -45,7 +47,7 @@ export function stepIssueDescription(
  * before, and returns them in order. It only creates children of the parent:
  * it never edits or deletes an issue.
  */
-export async function handleSubIssues(env: Env, scope: LogScope, repo: string, body: string): Promise<Response> {
+export async function handleSubIssues(env: Env, scope: LogScope, access: RunAccess, body: string): Promise<Response> {
 	let json: unknown;
 	try {
 		json = JSON.parse(body);
@@ -55,7 +57,7 @@ export async function handleSubIssues(env: Env, scope: LogScope, repo: string, b
 	const p = parseBody(SubIssuesBody, json, "runner sub-issues");
 	const steps = p.steps;
 
-	const link = await linkedOrg(env, repo);
+	const link = await linkedOrg(access, env.DB, access.repo);
 	const cfg = link && (await agentConfig(env, link.linear_org_id));
 	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 403);
 

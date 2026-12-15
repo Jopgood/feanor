@@ -10,12 +10,12 @@ import type { Activity, StageReport } from "../../runner/types/task.ts";
 import { cancelRunsWith } from "./api.ts";
 import { parseBody } from "./body.ts";
 import { agentConfig, exchangeCode, githubAuth, saveWorkspace } from "./config.ts";
-import { first } from "./db.ts";
-import { claimDelivery, finishDelivery, forgetDelivery } from "./deliveries.ts";
+import { claimDelivery, finishDelivery, forgetDelivery } from "./data/deliveries.ts";
+import { deleteWorkspace, deleteWorkspaceLinks, repoForTeam } from "./data/linear.ts";
+import { saveSession, sessionOfIssue } from "./data/sessions.ts";
 import { sendDispatch } from "./dispatch.ts";
 import { badSignature, verifyLinear } from "./index.ts";
 import { errorData, logIn, withIds, word } from "./log.ts";
-import { SessionRow, RepoRow } from "./schemas/d1.ts";
 import { CreatedIssue, Issue } from "./schemas/github.ts";
 import {
 	GraphQLResponse,
@@ -28,6 +28,7 @@ import {
 import type { Actor, AgentSession, SessionIssue } from "./schemas/linear.ts";
 import { consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
 import { ADD_PROJECT } from "./github-install.ts";
+import type { Access } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { AgentConfig, GitHubAuth } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
@@ -114,9 +115,9 @@ export async function handleInstall(request: Request, env: Env): Promise<Respons
 }
 
 /** Deletes a workspace's stored token and its links. */
-export async function removeWorkspace(env: Env, org: string): Promise<void> {
-	await env.DB.prepare("DELETE FROM links WHERE linear_org_id = ?").bind(org).run();
-	await env.DB.prepare("DELETE FROM workspaces WHERE linear_org_id = ?").bind(org).run();
+export async function removeWorkspace(env: Env, access: Access, org: string): Promise<void> {
+	await deleteWorkspaceLinks(access, env.DB, org);
+	await deleteWorkspace(env.DB, org);
 }
 
 // ---------- webhook ----------
@@ -127,21 +128,13 @@ const GITHUB_URL = /github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/;
  * The repository a Linear issue's work goes to: the link for its team and
  * project, else the link for its whole team. Null when neither is linked.
  */
-export async function repoFor(env: Env, cfg: AgentConfig, org: string, issueId: string): Promise<string | null> {
+export async function repoFor(env: Env, access: Access, cfg: AgentConfig, org: string, issueId: string): Promise<string | null> {
 	const { issue } = parse(
 		IssueScope,
 		await gql(cfg.appToken, "query($id:String!){issue(id:$id){team{id} project{id}}}", { id: issueId }),
 		"Linear issue scope",
 	);
-	const row = await first(
-		RepoRow,
-		env.DB.prepare(
-			`SELECT repo FROM links WHERE linear_org_id = ? AND linear_team_id = ? AND linear_project_id IN (?, '')
-		 ORDER BY linear_project_id DESC LIMIT 1`,
-		).bind(org, issue.team.id, issue.project?.id ?? ""),
-		"links",
-	);
-	return row?.repo ?? null;
+	return repoForTeam(access, env.DB, org, issue.team.id, issue.project?.id ?? "");
 }
 
 /**
@@ -193,14 +186,6 @@ async function trackingIssue(cfg: AgentConfig, issue: SessionIssue, { repo, toke
 	return created.number;
 }
 
-// Repository names are stored lowercase, as the runner routes look them up.
-async function remember(env: Env, issue: string, repo: string, number: number, session: string): Promise<void> {
-	await env.DB.prepare(
-		`INSERT INTO sessions (linear_issue_id, repo, tracking_issue, agent_session_id) VALUES (?1,?2,?3,?4)
-		 ON CONFLICT(linear_issue_id) DO UPDATE SET tracking_issue = ?3, agent_session_id = ?4`,
-	).bind(issue, repo.toLowerCase(), number, session).run();
-}
-
 const ghHeaders = (token: string) => ({
 	Authorization: `Bearer ${token}`,
 	Accept: "application/vnd.github+json",
@@ -222,20 +207,17 @@ async function attachedIssues(cfg: AgentConfig, issueId: string, repo: string): 
 	return found;
 }
 
-/** A task's row in `sessions`: its repository and tracking issue. */
-const sessionOf = (env: Env, issueId: string) =>
-	first(SessionRow, env.DB.prepare("SELECT repo, tracking_issue FROM sessions WHERE linear_issue_id = ?").bind(issueId), "sessions");
-
 /** The tracking issue of a Linear issue Feanor already worked on: its session, else its attachment. */
 async function existingTracking(
 	env: Env,
+	access: Access,
 	cfg: AgentConfig,
 	org: string,
 	issueId: string,
 ): Promise<{ repo: string; number: number | null } | null> {
-	const known = await sessionOf(env, issueId);
+	const known = await sessionOfIssue(access, env.DB, issueId);
 	if (known) return { repo: known.repo, number: known.tracking_issue };
-	const repo = await repoFor(env, cfg, org, issueId);
+	const repo = await repoFor(env, access, cfg, org, issueId);
 	if (!repo) return null;
 	const [number] = await attachedIssues(cfg, issueId, repo);
 	return number === undefined ? null : { repo, number };
@@ -245,10 +227,10 @@ async function existingTracking(
  * A linked Linear issue became Done or Canceled: close its tracking issue as
  * completed or not planned. A tracking issue that is already closed is left alone.
  */
-async function closeFinished(env: Env, cfg: AgentConfig, p: LinearWebhook, issue: { id: string; identifier?: string | null | undefined }, done: boolean): Promise<Response> {
-	const found = await existingTracking(env, cfg, p.organizationId, issue.id);
+async function closeFinished(env: Env, access: Access, cfg: AgentConfig, p: LinearWebhook, issue: { id: string; identifier?: string | null | undefined }, done: boolean): Promise<Response> {
+	const found = await existingTracking(env, access, cfg, p.organizationId, issue.id);
 	if (!found) return text("ignored: no tracking issue");
-	const { token } = await githubAuth(env, found.repo);
+	const { token } = await githubAuth(env, access, found.repo);
 	const url = `https://api.github.com/repos/${found.repo}/issues/${found.number}`;
 	const current = await fetch(url, { headers: ghHeaders(token) });
 	if (!current.ok) throw new Error(`get tracking issue: ${current.status}`);
@@ -274,19 +256,19 @@ async function closeFinished(env: Env, cfg: AgentConfig, p: LinearWebhook, issue
 }
 
 /** Stop: halts the issue's task and its runs, starts no stage, and tells the session. */
-async function stopSession(env: Env, scope: LogScope, cfg: AgentConfig, s: AgentSession, issue: SessionIssue, actor: Actor | null | undefined): Promise<Response> {
+async function stopSession(env: Env, access: Access, scope: LogScope, cfg: AgentConfig, s: AgentSession, issue: SessionIssue, actor: Actor | null | undefined): Promise<Response> {
 	let body = "Stopped. Reply or mention Feanor to start again.";
 	try {
-		const known = await sessionOf(env, issue.id);
+		const known = await sessionOfIssue(access, env.DB, issue.id);
 		if (known) {
 			scope = withIds(scope, { repo: known.repo, issue: known.tracking_issue });
 			// console-stop marks the task stopped; cancelling the runs halts spend now.
-			const r = await sendDispatch(env, "console-stop", {
+			const r = await sendDispatch(env, access, "console-stop", {
 				issue: known.tracking_issue,
 				actor: actor?.name ?? "a Linear member",
 			}, known.repo, scope);
 			if (!r.ok) throw new Error(`dispatch ${r.status}`);
-			const { token } = await githubAuth(env, known.repo);
+			const { token } = await githubAuth(env, access, known.repo);
 			await cancelRunsWith(token, known.repo, known.tracking_issue);
 		} else
 			// A row on the session all the same, so the watchdog doesn't read the stop as unanswered.
@@ -321,7 +303,8 @@ function inBackground(env: Env, scope: LogScope, delivery: string, work: () => P
 	return text("accepted", 202);
 }
 
-export async function handleAgent(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
+/** Linear's agent webhook. `access` is the webhook's own (index.ts), used only after the signature checks. */
+export async function handleAgent(request: Request, env: Env, access: Access, body: string, ctx?: ExecutionContext): Promise<Response> {
 	const secret = env.LINEAR_AGENT_WEBHOOK_SECRET;
 	if (!verifyLinear(secret, request.headers.get("linear-signature"), body))
 		return badSignature(env, ctx, "linear");
@@ -349,7 +332,7 @@ export async function handleAgent(request: Request, env: Env, body: string, ctx?
 	// Uninstalling the app revokes its OAuth grant: drop the token and the links.
 	if (p.type === "OAuthApp" && p.action === "revoked") {
 		logIn(env, scope, { kind: "webhook.received", level: "info", outcome: "ok", message: "Linear revoked Feanor's access: removed the workspace", data: event });
-		await removeWorkspace(env, p.organizationId);
+		await removeWorkspace(env, access, p.organizationId);
 		return text("removed");
 	}
 	const cfg = await agentConfig(env, p.organizationId);
@@ -357,12 +340,13 @@ export async function handleAgent(request: Request, env: Env, body: string, ctx?
 	if (!(await claimDelivery(env, delivery))) return text(ignore("duplicate"));
 	logIn(env, scope, { kind: "webhook.received", level: "info", outcome: "ok", message: `Received a Linear ${event.event ?? "webhook"}${event.action ? ` (${event.action})` : ""}`, data: event });
 	const origin = new URL(request.url).origin;
-	return inBackground(env, scope, delivery, () => handleEvent(env, scope, cfg, p, origin, ignore));
+	return inBackground(env, scope, delivery, () => handleEvent(env, access, scope, cfg, p, origin, ignore));
 }
 
 /** A claimed delivery's work: closing a finished issue's tracking issue, or an agent session event. */
 async function handleEvent(
 	env: Env,
+	access: Access,
 	scope: LogScope,
 	cfg: AgentConfig,
 	p: LinearWebhook,
@@ -379,7 +363,7 @@ async function handleEvent(
 		["completed", "canceled"].includes(data.state?.type ?? "") && p.updatedFrom && "stateId" in p.updatedFrom
 	) {
 		try {
-			const r = await closeFinished(env, cfg, p, { id: data.id, identifier: data.identifier }, data.state?.type === "completed");
+			const r = await closeFinished(env, access, cfg, p, { id: data.id, identifier: data.identifier }, data.state?.type === "completed");
 			const said = await r.clone().text(); // closeFinished's own words
 			if (said.startsWith("ignored: ")) ignore(said.slice("ignored: ".length));
 			return r;
@@ -405,7 +389,7 @@ async function handleEvent(
 	}
 
 	// Linear's Stop button arrives as a prompted event carrying a stop signal.
-	if (p.action === "prompted" && activity?.signal === "stop") return stopSession(env, scope, cfg, s, issue, actor);
+	if (p.action === "prompted" && activity?.signal === "stop") return stopSession(env, access, scope, cfg, s, issue, actor);
 
 	// Linear shows an agent as unresponsive after ~10 s: answer first.
 	await postActivity(cfg.appToken, s.id, {
@@ -415,8 +399,8 @@ async function handleEvent(
 
 	try {
 		// A task stays in the repository it started in, even if its links change later.
-		const known = await sessionOf(env, issue.id);
-		const repo = known?.repo ?? (await repoFor(env, cfg, p.organizationId, issue.id));
+		const known = await sessionOfIssue(access, env.DB, issue.id);
+		const repo = known?.repo ?? (await repoFor(env, access, cfg, p.organizationId, issue.id));
 		if (!repo) {
 			ignore("team not linked", "warn");
 			await postActivity(cfg.appToken, s.id, {
@@ -428,10 +412,10 @@ async function handleEvent(
 		scope = withIds(scope, { repo });
 		await startIssue(env, scope, cfg, issue.id);
 		// One installation token for every GitHub call below.
-		const auth = await githubAuth(env, repo);
+		const auth = await githubAuth(env, access, repo);
 		const number = known?.tracking_issue ?? (await trackingIssue(cfg, issue, auth));
 		scope = withIds(scope, { issue: number });
-		await remember(env, issue.id, repo, number, s.id);
+		await saveSession(access, env.DB, { linearIssueId: issue.id, repo, trackingIssue: number, agentSessionId: s.id });
 		// Picked up again after being finished: a closed tracking issue reopens.
 		await fetch(`https://api.github.com/repos/${repo}/issues/${number}`, {
 			method: "PATCH",
@@ -440,7 +424,7 @@ async function handleEvent(
 		}).catch((e: unknown) => logIn(env, scope, { kind: "error", level: "warn", outcome: "failed", message: "Couldn't reopen the tracking issue", data: errorData("reopen tracking issue", e) }));
 		const reply =
 			p.action === "prompted" ? (activity?.content?.body ?? activity?.body ?? "") : (s.comment?.body ?? "");
-		const r = await sendDispatch(env, "linear-agent", {
+		const r = await sendDispatch(env, access, "linear-agent", {
 			issue: number,
 			session: s.id,
 			action: p.action,

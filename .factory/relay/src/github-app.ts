@@ -5,11 +5,14 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse } from "../../runner/schemas/parse.ts";
 import { parseBody } from "./body.ts";
 import { appJwt } from "./config.ts";
+import { addInstallations, removeInstallation, removeInstallations } from "./data/installations.ts";
+import { deleteInstallationLinks, deleteRepoLinks } from "./data/linear.ts";
 import { badSignature } from "./index.ts";
 import { logIn, word } from "./log.ts";
 import { handleReview } from "./review.ts";
 import { InstallationInfo } from "./schemas/github.ts";
 import { GitHubWebhook, InstallationEvent, PullRequestReviewEvent } from "./schemas/github-webhooks.ts";
+import type { Access } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
@@ -26,18 +29,8 @@ export function verifyGithub(secret: string | undefined, signature: string | nul
 const text = (body: string, status = 200) => new Response(body, { status });
 const names = (repos: readonly { full_name: string }[] | null | undefined) => (repos ?? []).map((r) => r.full_name.toLowerCase());
 
-// Links point at repositories, so they go when the App leaves a repository.
-const unlink = (env: Env, repos: string[]) =>
-	Promise.all(repos.map((repo) => env.DB.prepare("DELETE FROM links WHERE repo = ?").bind(repo).run()));
-
-const add = (env: Env, id: number, repos: string[]) =>
-	Promise.all(repos.map((repo) =>
-		env.DB.prepare("INSERT OR IGNORE INTO installations (github_installation_id, repo) VALUES (?, ?)").bind(id, repo).run()));
-const remove = (env: Env, id: number, repos: string[]) =>
-	Promise.all(repos.map((repo) =>
-		env.DB.prepare("DELETE FROM installations WHERE github_installation_id = ? AND repo = ?").bind(id, repo).run()));
-
-export async function handleGithub(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
+/** The GitHub App's webhooks. `access` is the webhook's own (index.ts), checked only after the signature. */
+export async function handleGithub(request: Request, env: Env, access: Access, body: string, ctx?: ExecutionContext): Promise<Response> {
 	if (!verifyGithub(env.GITHUB_WEBHOOK_SECRET, request.headers.get("x-hub-signature-256"), body))
 		return badSignature(env, ctx, "github");
 	const event = request.headers.get("x-github-event");
@@ -56,7 +49,7 @@ export async function handleGithub(request: Request, env: Env, body: string, ctx
 
 	if (event === "pull_request_review") {
 		received();
-		return handleReview(env, parseBody(PullRequestReviewEvent, json, "GitHub pull_request_review webhook"), request.headers.get("x-github-delivery"), scope);
+		return handleReview(env, access, parseBody(PullRequestReviewEvent, json, "GitHub pull_request_review webhook"), request.headers.get("x-github-delivery"), scope);
 	}
 
 	if (event === "installation" || event === "installation_repositories") {
@@ -64,15 +57,16 @@ export async function handleGithub(request: Request, env: Env, body: string, ctx
 		if (event === "installation" && p.action !== "created" && p.action !== "deleted") return ignored("installation change Feanor doesn't track");
 		received();
 		if (event === "installation_repositories") {
-			await add(env, id, names(p.repositories_added));
-			await remove(env, id, names(p.repositories_removed));
-			await unlink(env, names(p.repositories_removed));
+			await addInstallations(access, env.DB, id, names(p.repositories_added));
+			await removeInstallations(access, env.DB, id, names(p.repositories_removed));
+			// Links point at repositories, so they go when the App leaves a repository.
+			await deleteRepoLinks(access, env.DB, names(p.repositories_removed));
 			return text("ok");
 		}
-		if (p.action === "created") await add(env, id, names(p.repositories));
+		if (p.action === "created") await addInstallations(access, env.DB, id, names(p.repositories));
 		else if (p.action === "deleted") {
-			await env.DB.prepare("DELETE FROM links WHERE repo IN (SELECT repo FROM installations WHERE github_installation_id = ?)").bind(id).run();
-			await env.DB.prepare("DELETE FROM installations WHERE github_installation_id = ?").bind(id).run();
+			await deleteInstallationLinks(access, env.DB, id);
+			await removeInstallation(access, env.DB, id);
 		}
 		return text("ok");
 	}

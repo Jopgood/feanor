@@ -10,7 +10,11 @@ import { github } from "./integrations/github.ts";
 import { linear } from "./integrations/linear.ts";
 import { d1, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
+import { systemAccess } from "./data/access.ts";
 import type { Flag } from "./types/integration.ts";
+
+/** The tests call the handlers as the entry points do, with a system access. */
+const SYSTEM = systemAccess("test");
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -42,14 +46,14 @@ test("Linear's notify posts an error activity on the task's agent session", asyn
 		sent.push({ auth: new Headers(init.headers).get("Authorization"), body: sentJson(init) });
 		return Response.json({ data: { agentActivityCreate: { success: true } } });
 	});
-	await linear.notify(env, { integration: "linear", account: "org1", external_session: "s1" }, flag);
+	await linear.notify(env, SYSTEM, { integration: "linear", account: "org1", external_session: "s1" }, flag);
 	assert.equal(sent.length, 1);
 	assert.equal(sent[0]?.auth, "Bearer lin_tok");
 	assert.equal(sent[0]?.body.variables.i.agentSessionId, "s1");
 	assert.deepEqual(sent[0]?.body.variables.i.content, { type: "error", body: flag.message });
 	// Without a session or a workspace, it throws for the watchdog to log.
-	await assert.rejects(linear.notify(env, { integration: "linear", account: "org1" }, flag), /no Linear agent session/);
-	await assert.rejects(linear.notify(env, { integration: "linear", account: "nope", external_session: "s1" }, flag), /no Linear workspace/);
+	await assert.rejects(linear.notify(env, SYSTEM, { integration: "linear", account: "org1" }, flag), /no Linear agent session/);
+	await assert.rejects(linear.notify(env, SYSTEM, { integration: "linear", account: "nope", external_session: "s1" }, flag), /no Linear workspace/);
 });
 
 test("GitHub's notify comments on the tracking issue", async (t) => {
@@ -61,10 +65,10 @@ test("GitHub's notify comments on the tracking issue", async (t) => {
 		calls.push({ url, body: sentJson(init) });
 		return Response.json({ id: 1 }, { status: 201 });
 	});
-	await github.notify(env, { integration: "github", repo: "o/r", issue: 7 }, flag);
+	await github.notify(env, SYSTEM, { integration: "github", repo: "o/r", issue: 7 }, flag);
 	assert.equal(calls[0]?.url, "https://api.github.com/repos/o/r/issues/7/comments");
 	assert.match(calls[0]?.body.body ?? "", /didn't answer/);
-	await assert.rejects(github.notify(env, { integration: "github", repo: "o/r" }, flag), /no tracking issue/);
+	await assert.rejects(github.notify(env, SYSTEM, { integration: "github", repo: "o/r" }, flag), /no tracking issue/);
 });
 
 // ---------- the import boundary (specs/observability.md, Integrations) ----------

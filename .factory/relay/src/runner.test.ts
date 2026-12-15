@@ -703,3 +703,63 @@ test("GET /runner/activity?issue= gives the task's recent rows in the token's re
 	assert.equal((await get("?issue=7")).status, 401);
 	assert.equal((await get("?issue=seven", token())).status, 400);
 });
+
+// ---------- isolation (specs/data-access-layer.md, Validation: Relay, /runner isolation) ----------
+
+test("a token for A reads and writes no B rows through any /runner route", async (t) => {
+	// A is o/r (the token's repository); B is o/b, with its own task #5, steps, budget, activity and link.
+	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
+	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
+	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r'), (2, 'o/b')");
+	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 'ta', '', 'o/r'), ('org1', 'tb', '', 'o/b')");
+	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-a', 'o/r', 7, 'sess-a'), ('lin-b', 'o/b', 5, 'sess-b')");
+	env.DB.raw.exec("INSERT INTO budgets VALUES ('o/b', 5, 40, '2026-12-01T00:00:00Z')");
+	env.DB.raw.exec(`INSERT INTO steps (repo, issue, stage, run_url, preset, worker, model, cost_usd, started_at, duration_ms, result) VALUES ('o/b', 5, 'triage', 'u', 'p', 'w', 'm', 1, '2026-12-01T00:00:00Z', 1, 'end')`);
+	env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, integration, account, external_ref, repo, issue, message, data)
+		VALUES ('b1', 1, 'info', 'linear', 'dispatch.sent', 'ok', 'linear', 'org-b', 'JOP-B', 'o/b', 5, 'B dispatched', '{"event_type":"console-stop"}')`);
+	const rowsOf = (repo: string) =>
+		["steps", "budgets", "sessions", "links", "installations", "activity"].map((table) => JSON.stringify(env.DB.raw.prepare(`SELECT * FROM ${table} WHERE repo = ?`).all(repo)));
+	const before = rowsOf("o/b");
+
+	const linear: Gql[] = [];
+	const minted: string[] = [];
+	mockFetch(t, async (url, init) => {
+		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		if (url.startsWith("https://api.github.com/app/installations/")) {
+			minted.push(url);
+			return Response.json({ token: "ghs_a" });
+		}
+		if (url.startsWith("https://uploads.linear.app/")) return new Response("file", { headers: { "content-type": "text/plain" } });
+		const q = sentJson<Gql>(init);
+		linear.push(q);
+		// B's Linear issue, as Linear would answer anyone in the workspace.
+		if (q.query.includes("issue(id:$id){\n\tid identifier")) return Response.json({ data: { issue: { id: "lin-b", identifier: "JOP-B", title: "B", url: "u", children: { nodes: [] }, comments: { nodes: [] } } } });
+		return Response.json({ data: { ok: true } });
+	});
+	const a = token({ run_id: 4242 });
+	const get = (route: string) => relay.fetch(new Request(`${ORIGIN}/runner/${route}`, { headers: { authorization: `Bearer ${a}` } }), env);
+
+	// Reads: B's task number from A's token finds nothing of B's.
+	assert.deepEqual(await (await get("steps?issue=5")).json(), { steps: [], budget_usd: null });
+	assert.deepEqual(await (await get("activity?issue=5")).json(), { data: [] });
+	assert.equal((await get("issue?id=lin-b")).status, 403, "B's Linear issue isn't one of A's tasks");
+	// Posting to B's task: no session of A's, so nothing reaches B's agent session.
+	for (const route of ["message", "state", "activity"]) assert.equal((await post(env, route, { issue: 5, text: "x", type: "thought", body: "x", stage: "s" }, a)).status, 404, route);
+	assert.deepEqual(linear.filter((q) => q.query.startsWith("mutation")), [], "nothing was posted to B's session or issue");
+
+	// Writes: always to A, even when the body names B or B's task.
+	assert.equal((await post(env, "trace", record({ issue: 5, repo: "o/b" }), a)).status, 200);
+	assert.equal((await post(env, "budget", { issue: 5, budget_usd: 99, repo: "o/b" }, a)).status, 200);
+	assert.equal((await post(env, "activity", { kind: "run.finished", issue: 5, data: { status: "cancelled" }, repo: "o/b" }, a)).status, 200);
+	assert.equal((await post(env, "token", { repo: "o/b" }, a)).status, 200);
+	assert.deepEqual(minted, ["https://api.github.com/app/installations/1/access_tokens"], "the token is A's installation's");
+	// Sub-issues go to Linear in A's linked workspace; the route writes no D1 row at all.
+	await post(env, "sub-issues", { issue: "lin-b", steps: [{ title: "s", description: "d" }], repo: "o/b" }, a);
+
+	assert.deepEqual(rowsOf("o/b"), before, "no B row was written, changed or removed");
+	assert.deepEqual(env.DB.raw.prepare("SELECT repo, issue FROM steps WHERE repo = 'o/r'").all().map((r) => ({ ...r })), [{ repo: "o/r", issue: 5 }]);
+	assert.deepEqual(env.DB.raw.prepare("SELECT budget_usd FROM budgets WHERE repo = 'o/r'").all().map((r) => ({ ...r })), [{ budget_usd: 99 }]);
+	// A's run.finished took nothing from B's rows: no Linear IDs, and B's stop doesn't make A's cancel a stop.
+	const finished = env.DB.raw.prepare("SELECT repo, integration, account, external_ref, outcome FROM activity WHERE kind = 'run.finished'").get();
+	assert.deepEqual({ ...finished }, { repo: "o/r", integration: "github", account: null, external_ref: null, outcome: "failed" });
+});
