@@ -3,11 +3,18 @@ import { ApiFailure, get } from "./api";
 
 export const POLL_MS = 10_000;
 
+/** What `usePoll` returns: the last data and failure, and a way to fetch again now. */
+export interface Poll<T> {
+	data: T | null;
+	error: ApiFailure | null;
+	refresh: () => Promise<void>;
+}
+
 /**
  * Fetches a path now and every 10 s, pausing while the tab is hidden. Keeps the last data on failure.
  * A null path fetches nothing. A new path starts empty, so one repository's data never shows under another's.
  */
-export function usePoll<T>(path: string | null) {
+export function usePoll<T>(path: string | null): Poll<T> {
 	const [data, setData] = useState<T | null>(null);
 	const [error, setError] = useState<ApiFailure | null>(null);
 	const alive = useRef(true);

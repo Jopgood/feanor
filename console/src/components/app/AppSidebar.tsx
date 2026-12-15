@@ -13,40 +13,40 @@ import {
 	SidebarMenuItem,
 	SidebarRail,
 } from "@/components/ui/sidebar";
-import { ADD, ALL, formatPath, type AllView, type Page, type Route, type View } from "@/lib/route";
+import { Link } from "@tanstack/react-router";
+import type { Where } from "@/hooks/use-where";
+import { repoParams } from "@/lib/routes";
 import { NAV } from "./nav";
 import { RepoSwitcher } from "./RepoSwitcher";
 import { UserMenu } from "./UserMenu";
 
 /** The sidebar: the repository switcher, the pages across repositories, one repository's views, and the user. */
 export function AppSidebar({
-	route,
-	page,
+	where,
+	label,
 	repo,
 	repos,
-	view,
-	allView,
-	where,
 	waiting,
 	user,
 }: {
-	route: Route;
-	page: Page;
+	/** The matched route's scope and view. */
+	where: Where;
+	/** Where you are, as the switcher names it. */
+	label: string;
+	/** The repository shown, when it is visible. */
 	repo: string | null;
 	repos: string[] | null;
-	view: View | null;
-	allView: AllView | null;
-	where: string;
 	/** Tasks waiting on someone, as the Tasks entry's badge. */
 	waiting: number;
 	user: string | null | undefined;
 }) {
+	const all = where.scope === "all";
 	return (
 		<Sidebar collapsible="icon">
 			<SidebarHeader>
 				<SidebarMenu>
 					<SidebarMenuItem>
-						<RepoSwitcher route={route} where={where} value={page === "all" ? "all" : (repo ?? "")} repos={repos} />
+						<RepoSwitcher where={where} label={label} value={all ? "all" : (repo ?? "")} repos={repos} />
 					</SidebarMenuItem>
 				</SidebarMenu>
 			</SidebarHeader>
@@ -55,44 +55,44 @@ export function AppSidebar({
 					<SidebarGroupContent>
 						<SidebarMenu>
 							<SidebarMenuItem>
-								<SidebarMenuButton asChild isActive={page === "all" && allView === "tasks"} tooltip="All repositories">
-									<a href={formatPath(ALL)}>
+								<SidebarMenuButton asChild isActive={all && where.view === "tasks"} tooltip="All repositories">
+									<Link to="/all">
 										<LayoutList />
 										<span>All repositories</span>
-									</a>
+									</Link>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 							<SidebarMenuItem>
-								<SidebarMenuButton asChild isActive={page === "all" && allView === "activity"} tooltip="All activity">
-									<a href={formatPath({ kind: "all", view: "activity", query: "" })}>
+								<SidebarMenuButton asChild isActive={all && where.view === "activity"} tooltip="All activity">
+									<Link to="/all/activity" search={{}}>
 										<ActivityIcon />
 										<span>All activity</span>
-									</a>
+									</Link>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 							<SidebarMenuItem>
-								<SidebarMenuButton asChild isActive={page === "add"} tooltip="Add a project">
-									<a href={formatPath(ADD)}>
+								<SidebarMenuButton asChild isActive={where.scope === "add"} tooltip="Add a project">
+									<Link to="/add">
 										<FolderPlus />
 										<span>Add a project</span>
-									</a>
+									</Link>
 								</SidebarMenuButton>
 							</SidebarMenuItem>
 						</SidebarMenu>
 					</SidebarGroupContent>
 				</SidebarGroup>
-				{page === "repo" && repo && (
+				{repo && (
 					<SidebarGroup>
 						<SidebarGroupLabel className="font-mono tracking-wider uppercase">{repo.split("/")[1]}</SidebarGroupLabel>
 						<SidebarGroupContent>
 							<SidebarMenu>
 								{NAV.map(({ id, label, icon: Icon }) => (
 									<SidebarMenuItem key={id}>
-										<SidebarMenuButton asChild isActive={view === id} tooltip={label}>
-											<a href={formatPath({ kind: "repo", repo, view: id, issue: null, query: "" })}>
+										<SidebarMenuButton asChild isActive={where.view === id} tooltip={label}>
+											<Link to={`/r/$owner/$name/${id}`} params={repoParams(repo)}>
 												<Icon />
 												<span>{label}</span>
-											</a>
+											</Link>
 										</SidebarMenuButton>
 										{id === "tasks" && waiting > 0 && <SidebarMenuBadge aria-label={`${waiting} waiting`}>{waiting}</SidebarMenuBadge>}
 									</SidebarMenuItem>

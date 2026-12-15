@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useLoad } from "@/hooks/use-load";
 import type { ProjectList, ProjectRepo } from "@/lib/api";
-import { formatPath } from "@/lib/route";
+import { Link } from "@tanstack/react-router";
+import { repoParams } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { Loading } from "./Loading";
 import { StepError } from "./StepError";
@@ -67,9 +68,9 @@ function RepoRow({ repo: r }: { repo: ProjectRepo }) {
 	);
 	const cls = "flex items-center gap-3 border-b px-4 py-3 last:border-b-0";
 	return r.admin ? (
-		<a href={formatPath({ kind: "add", repo: r.repo })} className={cn(cls, "hover:bg-accent/60")}>
+		<Link to="/add/$owner/$name" params={repoParams(r.repo)} className={cn(cls, "hover:bg-accent/60")}>
 			{row}
-		</a>
+		</Link>
 	) : (
 		<div aria-disabled className={cn(cls, "cursor-not-allowed opacity-50")} title="You need admin on this repository to add it">
 			{row}

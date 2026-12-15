@@ -2,7 +2,8 @@ import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLoad } from "@/hooks/use-load";
 import type { LinearTeams, ProjectState } from "@/lib/api";
-import { formatPath } from "@/lib/route";
+import { Link } from "@tanstack/react-router";
+import { repoParams } from "@/lib/routes";
 
 /** Step 5 (behavior 8): the ready state, and where to mention Feanor. */
 export function DoneStep({ repo, state, ready }: { repo: string; state: ProjectState; ready: boolean }) {
@@ -26,7 +27,9 @@ export function DoneStep({ repo, state, ready }: { repo: string; state: ProjectS
 					</a>
 				</Button>
 				<Button asChild size="sm" variant="outline">
-					<a href={formatPath({ kind: "repo", repo, view: "tasks", issue: null, query: "" })}>Open {repo} in the console</a>
+					<Link to="/r/$owner/$name/tasks" params={repoParams(repo)}>
+						Open {repo} in the console
+					</Link>
 				</Button>
 			</div>
 		</div>

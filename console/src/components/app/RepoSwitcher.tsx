@@ -10,39 +10,52 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
-import { go } from "@/hooks/use-route";
-import { ADD, formatPath, switchTo, type Route } from "@/lib/route";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import type { Where } from "@/hooks/use-where";
+import { switchTarget } from "@/lib/routes";
 
 /** The sidebar's header: where you are, and a menu to switch repository or add a project. */
 export function RepoSwitcher({
-	route,
 	where,
+	label,
 	value,
 	repos,
 }: {
-	route: Route;
-	where: string;
+	where: Where;
+	/** Where you are, in words. */
+	label: string;
 	/** The radio item that is on: `all`, or the repository. */
 	value: string;
 	repos: string[] | null;
 }) {
+	const navigate = useNavigate();
+	const search = useLocation({ select: (l) => l.search });
+
+	/** One history entry to the target (behavior 5); the router replaces instead when it is the same address. */
+	function switchTo(target: string) {
+		const t = switchTarget({ ...where, search }, target);
+		if (!t.repo) return t.view === "activity" ? navigate({ to: "/all/activity", search: t.search ?? {} }) : navigate({ to: "/all" });
+		if (t.view === "activity") return navigate({ to: "/r/$owner/$name/activity", params: t.repo, search: t.search ?? {} });
+		return navigate({ to: `/r/$owner/$name/${t.view}`, params: t.repo });
+	}
+
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<SidebarMenuButton size="lg" tooltip={where} aria-label={`Repository: ${where}`}>
+				<SidebarMenuButton size="lg" tooltip={label} aria-label={`Repository: ${label}`}>
 					<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
 						<Factory className="size-4" />
 					</div>
 					<div className="grid flex-1 text-left leading-tight">
 						<span className="truncate font-semibold">Feanor</span>
-						<span className="truncate text-xs text-muted-foreground">{where}</span>
+						<span className="truncate text-xs text-muted-foreground">{label}</span>
 					</div>
 					<ChevronsUpDown className="ml-auto size-4" />
 				</SidebarMenuButton>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" className="min-w-64">
 				<DropdownMenuLabel>Repositories</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={value} onValueChange={(v) => go(switchTo(route, v))}>
+				<DropdownMenuRadioGroup value={value} onValueChange={(v) => void switchTo(v)}>
 					<DropdownMenuRadioItem value="all">
 						<LayoutList className="size-4" /> All repositories
 					</DropdownMenuRadioItem>
@@ -60,9 +73,9 @@ export function RepoSwitcher({
 				)}
 				<DropdownMenuSeparator />
 				<DropdownMenuItem asChild>
-					<a href={formatPath(ADD)}>
+					<Link to="/add">
 						<Plus className="size-4" /> Add a project
-					</a>
+					</Link>
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
