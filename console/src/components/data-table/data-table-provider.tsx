@@ -75,10 +75,13 @@ const DataTableContext = createContext<unknown>(null);
 
 export function DataTableProvider<TData extends RowData, TValue>({
   children,
+  tableId,
   ...props
 }: Partial<DataTableStateContextType> &
   DataTableBaseContextType<TData, TValue> & {
     children: React.ReactNode;
+    /** Names the table's stored preferences, such as whether the filter panel is open. */
+    tableId?: string;
   }) {
   const value = useMemo(
     // eslint-disable-next-line react-hooks/preserve-manual-memoization
@@ -113,7 +116,7 @@ export function DataTableProvider<TData extends RowData, TValue>({
 
   return (
     <DataTableContext.Provider value={value}>
-      <ControlsProvider>
+      <ControlsProvider tableId={tableId}>
         <DataTableStoreSync />
         {children}
       </ControlsProvider>

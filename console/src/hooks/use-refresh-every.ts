@@ -1,11 +1,12 @@
 import * as React from "react";
-import { readChoice, REFRESH_KEY, refreshMs, type RefreshChoice } from "@/lib/activity-refresh";
+import { refreshMs, type RefreshChoice } from "@/lib/activity-refresh";
 import type { FilterState } from "@/lib/activity-schema";
 import { useFilterActions } from "@/lib/store/hooks/useFilterActions";
 import { useFilterState } from "@/lib/store/hooks/useFilterState";
+import { preferences, readChoice, usePreferences } from "@/lib/preferences";
 
 /**
- * Live or Refresh every, as one choice kept in `localStorage`. Live is the store's `live` filter and
+ * Live or Refresh every, as one choice kept in the preferences store. Live is the store's `live` filter and
  * polls for newer rows (the Live button does that); Refresh every calls `refresh` on its interval.
  * Both pause while the tab is hidden. Returns whether Live is on, the stored choice, and `pick` to
  * change it.
@@ -15,11 +16,8 @@ export function useRefreshEvery(refresh: () => void) {
 	// A time range in the filters (from the address), which Live would clear.
 	const ranged = useFilterState<FilterState, boolean>((s) => Array.isArray(s.at) && s.at.length > 0);
 	const { setFilters } = useFilterActions<FilterState>();
-	const [choice, setChoice] = React.useState<RefreshChoice>(() => readChoice(localStorage.getItem(REFRESH_KEY)));
-	const keep = React.useCallback((c: RefreshChoice) => {
-		setChoice(c);
-		localStorage.setItem(REFRESH_KEY, c);
-	}, []);
+	const choice = usePreferences((s) => s.refresh);
+	const keep = React.useCallback((c: RefreshChoice) => preferences.getState().setRefresh(c), []);
 
 	// Live chosen last time: turn it on, unless the address sets `live` or a time range, which Live clears.
 	const started = React.useRef(false);

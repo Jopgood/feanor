@@ -51,7 +51,8 @@ export function ActivityTable({ repo, repos }: { repo: string | null; repos: rea
 		[live.since],
 	);
 
-	const tableId = `activity-${repo ?? "all"}`;
+	// Both Activity views share one layout, filter panel and search history (specs/console-state.md, behavior 22).
+	const tableId = "activity";
 	return (
 		<DataTableInfinite
 			className="h-full"
