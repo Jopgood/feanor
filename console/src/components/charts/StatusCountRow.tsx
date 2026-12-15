@@ -1,6 +1,6 @@
 import { STATUS } from "@/components/status";
 import { TASK_STATUS_COLOR } from "@/components/charts/colors";
-import type { Status } from "@/lib/api";
+import type { Status } from "@/data/tasks";
 import { cn } from "@/lib/utils";
 
 const ORDER: Status[] = ["waiting", "running", "failed", "done"];

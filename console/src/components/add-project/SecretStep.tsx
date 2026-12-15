@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { failed, putSecret, secretKey, type PermissionGaps, type SecretState, type Step } from "@/lib/api";
+import { failed, type PermissionGaps, type SecretState, type Step, secretKey, usePutSecret } from "@/data/projects";
 import { SECRET_NAMES, sealedSecret, type SecretName } from "@/lib/seal";
 import { CommandLine } from "./CommandLine";
 import { errorText } from "./status";
@@ -21,17 +21,18 @@ export function SecretStep({
 	perms,
 	marked,
 	onMark,
-	onSaved,
+	onRetry,
 }: {
 	repo: string;
 	secret: Step<SecretState>;
 	perms: Step<PermissionGaps>;
 	marked: boolean;
 	onMark: (on: boolean) => void;
-	onSaved: () => Promise<void>;
+	/** Reads the step again. */
+	onRetry: () => Promise<unknown>;
 }) {
 	const [name, setName] = useState<SecretName>("CLAUDE_CODE_OAUTH_TOKEN");
-	if (failed(secret)) return <StepError error={secret.error} onRetry={onSaved} />;
+	if (failed(secret)) return <StepError error={secret.error} onRetry={onRetry} />;
 
 	const command = `gh secret set ${name} --repo ${repo}`;
 
@@ -49,7 +50,7 @@ export function SecretStep({
 
 	return (
 		<>
-			<SecretForm repo={repo} name={name} onName={setName} onSaved={onSaved} />
+			<SecretForm repo={repo} name={name} onName={setName} />
 			<details className="text-sm">
 				<summary className="cursor-pointer text-muted-foreground">Prefer the command line?</summary>
 				<div className="mt-2">
@@ -60,8 +61,10 @@ export function SecretStep({
 	);
 }
 
-function SecretForm({ repo, name, onName, onSaved }: { repo: string; name: SecretName; onName: (n: SecretName) => void; onSaved: () => Promise<void> }) {
+function SecretForm({ repo, name, onName }: { repo: string; name: SecretName; onName: (n: SecretName) => void }) {
 	const [value, setValue] = useState("");
+	// Saving invalidates the repository's state, so the step reads done (specs/data-access-layer.md, behavior 12).
+	const putSecret = usePutSecret(repo);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const id = useId();
@@ -72,8 +75,7 @@ function SecretForm({ repo, name, onName, onSaved }: { repo: string; name: Secre
 		try {
 			const sealed = await sealedSecret(name, value, await secretKey(repo));
 			setValue(""); // cleared once the sealed value is on its way
-			await putSecret(repo, sealed);
-			await onSaved();
+			await putSecret.mutateAsync(sealed);
 		} catch (e) {
 			setError(errorText(e));
 		} finally {

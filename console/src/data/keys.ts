@@ -1,0 +1,40 @@
+// The console's query keys (specs/data-access-layer.md): every TanStack Query key comes from here,
+// so a mutation invalidates exactly what it changed. A repository is keyed in lower case, as
+// GitHub names match without regard to case, so the address's spelling and the API's share a key.
+
+const lower = (repo: string) => repo.toLowerCase();
+
+export const keys = {
+	/** `GET /api/me`. */
+	me: () => ["me"] as const,
+	/** `GET /api/repos`. */
+	repos: () => ["repos"] as const,
+	tasks: {
+		/** `GET /api/tasks?scope=all`. */
+		all: () => ["tasks", "all"] as const,
+	},
+	/** One repository's data, under `/api/repos/owner/name`. */
+	repo: (repo: string) => ({
+		all: () => ["repo", lower(repo)] as const,
+		tasks: () => ["repo", lower(repo), "tasks"] as const,
+		/** A task's detail (its steps). */
+		task: (issue: number) => ["repo", lower(repo), "task", issue] as const,
+		/** A task's pull request. */
+		pr: (issue: number) => ["repo", lower(repo), "task", issue, "pr"] as const,
+		runs: () => ["repo", lower(repo), "runs"] as const,
+		blueprint: () => ["repo", lower(repo), "blueprint"] as const,
+		automations: () => ["repo", lower(repo), "automations"] as const,
+	}),
+	projects: {
+		/** `GET /api/projects`. */
+		list: () => ["projects", "list"] as const,
+		/** `GET /api/projects/owner/name`: every Add a project step's state. */
+		project: (repo: string) => ["projects", "repo", lower(repo)] as const,
+	},
+	linear: {
+		/** `GET /api/linear/teams`. */
+		teams: () => ["linear", "teams"] as const,
+	},
+	/** The Activity table's pages for one repository, or every visible one (`null`). */
+	activity: (repo: string | null) => ["activity", repo === null ? "all" : lower(repo)] as const,
+};

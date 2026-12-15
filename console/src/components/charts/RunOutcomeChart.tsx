@@ -2,7 +2,7 @@ import { Bar, BarChart, Cell, XAxis, YAxis } from "recharts";
 import { FigureCaption } from "@feanor/figure-caption";
 import { EmptyState } from "@/components/blueprint/EmptyState";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
-import type { RunRow } from "@/lib/api";
+import type { RunRow } from "@/data/runs";
 import { duration, ago } from "@/lib/format";
 import { RUN_STATUS_COLOR, RUN_STATUS_LABEL } from "@/components/charts/colors";
 import type { RunPoint } from "@/lib/charts";

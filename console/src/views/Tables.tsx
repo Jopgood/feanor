@@ -9,7 +9,8 @@ import { StatusBadge } from "@feanor/status-badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { Automation, Blueprint, RunRow } from "@/lib/api";
+import type { Automation, Blueprint } from "@/data/blueprint";
+import type { RunRow } from "@/data/runs";
 import { outcomeSeries } from "@/lib/charts";
 import { ago, duration } from "@/lib/format";
 

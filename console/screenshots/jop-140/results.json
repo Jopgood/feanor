@@ -1,0 +1,31 @@
+{
+  "directLinkFirstRequests": [
+    "/api/repos/Jopgood/feanor/tasks",
+    "/api/repos/Jopgood/feanor/runs",
+    "/api/repos/Jopgood/feanor/blueprint",
+    "/api/repos/Jopgood/feanor/automations",
+    "/api/repos/Jopgood/feanor/tasks/9",
+    "/api/repos/Jopgood/feanor/tasks/9/pr",
+    "/api/repos",
+    "/api/me",
+    "/api/repos",
+    "/api/me",
+    "/api/repos/jopgood/feanor/tasks",
+    "/api/repos/jopgood/feanor/runs"
+  ],
+  "stale": [],
+  "visible21s": 16,
+  "hidden31s": [],
+  "onShowRefetch": [
+    "/api/repos/jopgood/feanor/tasks/9/pr",
+    "/api/me",
+    "/api/repos"
+  ],
+  "approveClicked": true,
+  "afterApprove": [
+    "POST /api/repos/jopgood/feanor/tasks/9/approve",
+    "GET /api/repos/jopgood/feanor/tasks/9",
+    "GET /api/repos/jopgood/feanor/tasks/9/pr",
+    "GET /api/repos/jopgood/feanor/tasks"
+  ]
+}

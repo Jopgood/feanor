@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { act, type ApiFailure, type StageStatus, type Task, type TaskAction } from "@/lib/api";
+import { type ApiFailure, failure } from "@/data/client";
+import { type StageStatus, type Task, type TaskAction, useTaskAction } from "@/data/tasks";
 import { statusCounts } from "@/lib/charts";
 import { ago, speaker } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -38,7 +39,6 @@ export function Tasks({
 	repo,
 	tasks,
 	query,
-	refresh,
 	selected,
 	onSelect,
 	onError,
@@ -46,7 +46,6 @@ export function Tasks({
 	repo: string;
 	tasks: Task[];
 	query: string;
-	refresh: () => void;
 	selected: number | null;
 	onSelect: (issue: number) => void;
 	onError: (e: ApiFailure | null) => void;
@@ -119,7 +118,6 @@ export function Tasks({
 						task={task}
 						draft={drafts[task.issue] ?? ""}
 						setDraft={(v) => setDrafts((d) => ({ ...d, [task.issue]: v }))}
-						refresh={refresh}
 						onError={onError}
 					/>
 				) : (
@@ -135,29 +133,25 @@ function Detail({
 	task,
 	draft,
 	setDraft,
-	refresh,
 	onError,
 }: {
 	repo: string;
 	task: Task;
 	draft: string;
 	setDraft: (v: string) => void;
-	refresh: () => void;
 	onError: (e: ApiFailure | null) => void;
 }) {
-	const [busy, setBusy] = useState(false);
+	// The action invalidates the task, its pull request and the task lists, so they refresh (behavior 12).
+	const action = useTaskAction(repo, task.issue);
+	const busy = action.isPending;
 
-	async function run(action: TaskAction, text?: string) {
-		setBusy(true);
+	async function run(kind: TaskAction, text?: string) {
 		onError(null);
 		try {
-			await act(repo, task.issue, action, text);
-			if (action === "reply") setDraft("");
-			refresh();
+			await action.mutateAsync({ action: kind, text });
+			if (kind === "reply") setDraft("");
 		} catch (e) {
-			onError(e as ApiFailure);
-		} finally {
-			setBusy(false);
+			onError(failure(e));
 		}
 	}
 
@@ -202,7 +196,7 @@ function Detail({
 				</div>
 			</div>
 
-			<PullRequestPanel repo={repo} issue={task.issue} onError={onError} refreshTask={refresh} />
+			<PullRequestPanel repo={repo} issue={task.issue} onError={onError} />
 			<StepsTable repo={repo} issue={task.issue} />
 
 			<Separator />

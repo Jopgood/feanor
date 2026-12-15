@@ -1,5 +1,6 @@
 import { StatusBadge as ToneBadge, type Tone } from "@feanor/status-badge";
-import type { RunRow, Status } from "@/lib/api";
+import type { RunRow } from "@/data/runs";
+import type { Status } from "@/data/tasks";
 
 export const STATUS: Record<Status, { label: string; tone: Tone }> = {
 	waiting: { label: "Waiting", tone: "amber" },

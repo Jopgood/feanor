@@ -1,13 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useLoad } from "@/hooks/use-load";
-import type { LinearTeams, ProjectState } from "@/lib/api";
+import { linearTeamsQuery, type ProjectState } from "@/data/projects";
 import { Link } from "@tanstack/react-router";
 import { repoParams } from "@/lib/routes";
 
 /** Step 5 (behavior 8): the ready state, and where to mention Feanor. */
 export function DoneStep({ repo, state, ready }: { repo: string; state: ProjectState; ready: boolean }) {
-	const teams = useLoad<LinearTeams>(ready && state.linear.org ? "/api/linear/teams" : null);
+	const teams = useQuery({ ...linearTeamsQuery(), enabled: ready && state.linear.org !== null });
 	if (!ready) return <p className="text-sm text-muted-foreground">Finish the steps above, and {repo} is ready.</p>;
 	const where = state.links.map((l) => {
 		const tm = teams.data?.teams.find((x) => x.id === l.team);
