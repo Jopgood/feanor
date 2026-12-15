@@ -13,7 +13,7 @@ import {
 	SidebarMenuItem,
 	SidebarRail,
 } from "@/components/ui/sidebar";
-import { ADD, ALL, formatHash, type AllView, type Page, type Route, type View } from "@/lib/route";
+import { ADD, ALL, formatPath, type AllView, type Page, type Route, type View } from "@/lib/route";
 import { NAV } from "./nav";
 import { RepoSwitcher } from "./RepoSwitcher";
 import { UserMenu } from "./UserMenu";
@@ -56,7 +56,7 @@ export function AppSidebar({
 						<SidebarMenu>
 							<SidebarMenuItem>
 								<SidebarMenuButton asChild isActive={page === "all" && allView === "tasks"} tooltip="All repositories">
-									<a href={formatHash(ALL)}>
+									<a href={formatPath(ALL)}>
 										<LayoutList />
 										<span>All repositories</span>
 									</a>
@@ -64,7 +64,7 @@ export function AppSidebar({
 							</SidebarMenuItem>
 							<SidebarMenuItem>
 								<SidebarMenuButton asChild isActive={page === "all" && allView === "activity"} tooltip="All activity">
-									<a href={formatHash({ kind: "all", view: "activity", query: "" })}>
+									<a href={formatPath({ kind: "all", view: "activity", query: "" })}>
 										<ActivityIcon />
 										<span>All activity</span>
 									</a>
@@ -72,7 +72,7 @@ export function AppSidebar({
 							</SidebarMenuItem>
 							<SidebarMenuItem>
 								<SidebarMenuButton asChild isActive={page === "add"} tooltip="Add a project">
-									<a href={formatHash(ADD)}>
+									<a href={formatPath(ADD)}>
 										<FolderPlus />
 										<span>Add a project</span>
 									</a>
@@ -89,7 +89,7 @@ export function AppSidebar({
 								{NAV.map(({ id, label, icon: Icon }) => (
 									<SidebarMenuItem key={id}>
 										<SidebarMenuButton asChild isActive={view === id} tooltip={label}>
-											<a href={formatHash({ kind: "repo", repo, view: id, issue: null, query: "" })}>
+											<a href={formatPath({ kind: "repo", repo, view: id, issue: null, query: "" })}>
 												<Icon />
 												<span>{label}</span>
 											</a>

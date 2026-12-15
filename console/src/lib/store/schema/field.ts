@@ -161,7 +161,7 @@ function array<T>(itemBuilder: FieldBuilder<T>): FieldBuilder<T[]> {
 }
 
 /** `{ id: "timing.dns", desc: true }` → `"timing.dns.desc"`. */
-function serializeSortValue(value: {
+export function serializeSortValue(value: {
   id: string;
   desc: boolean;
 }): string {
@@ -178,7 +178,7 @@ function serializeSortValue(value: {
  * key, ascending — which keeps a bare `?sort=date` working and does not cut a
  * dotted key in two.
  */
-function parseSortValue(
+export function parseSortValue(
   str: string,
 ): { id: string; desc: boolean } | null {
   if (!str) return null;

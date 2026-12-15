@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
 import { go } from "@/hooks/use-route";
-import { ADD, formatHash, switchTo, type Route } from "@/lib/route";
+import { ADD, formatPath, switchTo, type Route } from "@/lib/route";
 
 /** The sidebar's header: where you are, and a menu to switch repository or add a project. */
 export function RepoSwitcher({
@@ -60,7 +60,7 @@ export function RepoSwitcher({
 				)}
 				<DropdownMenuSeparator />
 				<DropdownMenuItem asChild>
-					<a href={formatHash(ADD)}>
+					<a href={formatPath(ADD)}>
 						<Plus className="size-4" /> Add a project
 					</a>
 				</DropdownMenuItem>

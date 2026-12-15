@@ -2,7 +2,7 @@ import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLoad } from "@/hooks/use-load";
 import type { LinearTeams, ProjectState } from "@/lib/api";
-import { formatHash } from "@/lib/route";
+import { formatPath } from "@/lib/route";
 
 /** Step 5 (behavior 8): the ready state, and where to mention Feanor. */
 export function DoneStep({ repo, state, ready }: { repo: string; state: ProjectState; ready: boolean }) {
@@ -26,7 +26,7 @@ export function DoneStep({ repo, state, ready }: { repo: string; state: ProjectS
 					</a>
 				</Button>
 				<Button asChild size="sm" variant="outline">
-					<a href={formatHash({ kind: "repo", repo, view: "tasks", issue: null, query: "" })}>Open {repo} in the console</a>
+					<a href={formatPath({ kind: "repo", repo, view: "tasks", issue: null, query: "" })}>Open {repo} in the console</a>
 				</Button>
 			</div>
 		</div>

@@ -90,3 +90,30 @@ export interface StoreAdapter<T extends Record<string, unknown>> {
   getDefaults(): T;
 }
 
+/**
+ * Options for creating an adapter
+ */
+export interface CreateAdapterOptions<T extends Record<string, unknown>> {
+  /**
+   * Unique ID for this table (required for multi-table support)
+   */
+  id: string;
+
+  /**
+   * Initial state to override defaults
+   */
+  initialState?: Partial<T>;
+}
+
+/**
+ * Internal adapter with additional methods for providers
+ * @internal
+ */
+export interface InternalStoreAdapter<T extends Record<string, unknown>>
+  extends StoreAdapter<T> {
+  /**
+   * Internal method to sync external state (used by nuqs adapter)
+   * @internal
+   */
+  _syncState?(state: T): void;
+}

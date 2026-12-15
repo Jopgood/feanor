@@ -19,6 +19,13 @@ test("start sends the user to GitHub with a state cookie and a safe return addre
 	assert.ok(cookie.includes(`feanor_console_state=${to.searchParams.get("state")}:%2F;`));
 });
 
+test("start keeps a console path and query as the return address", async () => {
+	for (const next of ["/all", "/add/o/n", "/r/o/n/activity?level=error&at=1-2"]) {
+		const r = await handleConsoleAuth(at(`/console/auth/start?next=${encodeURIComponent(next)}`), env);
+		assert.ok((r.headers.get("set-cookie") ?? "").includes(`:${encodeURIComponent(next)};`), next);
+	}
+});
+
 test("callback checks the state, then sets a console session for the GitHub login", async () => {
 	const calls: string[] = [];
 	const fetchImpl: FetchFn = async (url) => {
@@ -31,6 +38,9 @@ test("callback checks the state, then sets a console session for the GitHub logi
 	const r = await handleConsoleAuth(at("/console/auth/callback?code=c&state=s1", "feanor_console_state=s1:%2Fall"), env, fetchImpl);
 	assert.equal(r.status, 302);
 	assert.equal(r.headers.get("location"), "/all");
+	// A path with a query comes back as it was.
+	const back = await handleConsoleAuth(at("/console/auth/callback?code=c&state=s2", `feanor_console_state=s2:${encodeURIComponent("/r/o/n/activity?level=error")}`), env, fetchImpl);
+	assert.equal(back.headers.get("location"), "/r/o/n/activity?level=error");
 	const set = r.headers.getSetCookie().find((c) => c.startsWith("feanor_console=")) ?? "";
 	const s = readConsoleSession(env, at("/api/me", set.split(";")[0]));
 	assert.equal(s?.login, "james");
@@ -69,7 +79,7 @@ test("Connect Linear asks Linear for a read-only user authorization", async () =
 	assert.equal(to.searchParams.get("redirect_uri"), "https://relay.example/console/auth/linear/callback");
 	assert.match(r.headers.get("set-cookie") ?? "", new RegExp(`feanor_linear_state=${to.searchParams.get("state")};`));
 	// Signed out: sign in to GitHub first, then come back to Add a project.
-	assert.equal((await handleConsoleAuth(at("/console/auth/linear"), e)).headers.get("location"), "/console/auth/start?next=%2F%23%2Fadd");
+	assert.equal((await handleConsoleAuth(at("/console/auth/linear"), e)).headers.get("location"), "/console/auth/start?next=%2Fadd");
 });
 
 test("the Connect Linear callback stores the workspace in the console session when Feanor is added to it", async (t) => {
@@ -81,7 +91,7 @@ test("the Connect Linear callback stores the workspace in the console session wh
 	assert.equal((await handleConsoleAuth(at("/console/auth/linear/callback?code=c&state=bad", cookie), e)).status, 400);
 	const r = await handleConsoleAuth(at("/console/auth/linear/callback?code=c&state=s1", cookie), e);
 	assert.equal(r.status, 302);
-	assert.equal(r.headers.get("location"), "/#/add");
+	assert.equal(r.headers.get("location"), "/add");
 	const set = r.headers.getSetCookie().find((c) => c.startsWith("feanor_console=")) ?? "";
 	const s = readConsoleSession(e, at("/", set.split(";")[0]));
 	assert.equal(s?.org, "org1");

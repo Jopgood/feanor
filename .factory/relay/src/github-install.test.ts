@@ -32,7 +32,7 @@ test("the install callback, an update and the old sign-in callback all go to Add
 	]) {
 		const r = await get(e, path);
 		assert.equal(r.status, 302, path);
-		assert.equal(r.headers.get("location"), "/#/add", path);
+		assert.equal(r.headers.get("location"), "/add", path);
 		assert.ok(r.headers.getSetCookie().every((c) => c.startsWith("feanor_signin=;") && /Max-Age=0/.test(c)), path);
 	}
 });
@@ -47,10 +47,10 @@ test("/install/github with no parameters starts the install, and a pending reque
 // ---------- Sign in with GitHub ----------
 
 test("/signin/github is the console's sign-in, returning to Add a project or a same-origin path", async () => {
-	assert.equal((await get(env(), "/signin/github")).headers.get("location"), "/console/auth/start?next=%2F%23%2Fadd");
+	assert.equal((await get(env(), "/signin/github")).headers.get("location"), "/console/auth/start?next=%2Fadd");
 	assert.equal((await get(env(), "/signin/github?next=/runs")).headers.get("location"), "/console/auth/start?next=%2Fruns");
 	// An off-site return path falls back to Add a project.
-	assert.equal((await get(env(), "/signin/github?next=//evil.example")).headers.get("location"), "/console/auth/start?next=%2F%23%2Fadd");
+	assert.equal((await get(env(), "/signin/github?next=//evil.example")).headers.get("location"), "/console/auth/start?next=%2Fadd");
 });
 
 // ---------- what an installation granted ----------

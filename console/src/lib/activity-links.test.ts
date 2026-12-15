@@ -28,7 +28,7 @@ test("the links: run, tracking issue, pull request, the integration's task and t
 			["Tracking issue", "Owner/App#7", links.issue],
 			["Pull request", "#12 Add it", "https://github.com/Owner/App/pull/12"],
 			["Task in Linear", "JOP-126", null],
-			["Task in the console", "#7", "#/Owner/App/tasks/7"],
+			["Task in the console", "#7", "/r/Owner/App/tasks/7"],
 		],
 	);
 });

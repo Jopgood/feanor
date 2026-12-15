@@ -3,6 +3,7 @@
 // The columns are Time, Level, Source, Task, Kind, Message and Duration; the other filters (outcome,
 // repository, stage, integration and the IDs) are hidden columns, so they filter and show in the
 // sheet. Checkbox options come from the endpoint's facets, so the kinds aren't listed twice.
+import { addressFields } from "@/lib/activity-query";
 import { field } from "@/lib/store/schema";
 import { col, createTableSchema, generateFilterSchema, type InferTableType } from "@/lib/table-schema";
 
@@ -77,8 +78,8 @@ export type FilterState = typeof filterSchema._type;
 /** Keys that aren't column filters. */
 export const STATE_KEYS = new Set(["sort", "uuid", "live", "cursor", "direction"]);
 
-/** Kept in memory rather than the address: Live is the stored choice (activity-refresh.ts), not a filter. */
-export const LOCAL_KEYS = ["live", "cursor", "direction"] as const;
+/** The fields nuqs keeps in the address: every filter, sort, the open row and `live`, not the page cursor. */
+export const addressSchema = addressFields(filterSchema.definition);
 
 /** The rows a level's row is tinted with, as in the data-table-filters example. */
 export function levelRowClassName(level: string): string {

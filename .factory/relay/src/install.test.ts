@@ -38,13 +38,13 @@ test("the Linear install ends at Add a project and connects the console session"
 		headers: { cookie: `feanor_oauth=s1; ${session}` },
 	}), e);
 	assert.equal(r.status, 302);
-	assert.equal(r.headers.get("location"), "/#/add");
+	assert.equal(r.headers.get("location"), "/add");
 	const cookies = r.headers.getSetCookie();
 	const renewed = cookies.find((c) => c.startsWith("feanor_console="))?.split(";")[0] ?? "";
 	assert.equal(readConsoleSession(e, new Request("https://x", { headers: { cookie: renewed } }))?.org, "org1");
 	// Without a console session the install still ends at Add a project, and sets no cookie.
 	const bare = await relay.fetch(new Request("https://x/install/linear/callback?code=c&state=s1", { headers: { cookie: "feanor_oauth=s1" } }), e);
-	assert.equal(bare.headers.get("location"), "/#/add");
+	assert.equal(bare.headers.get("location"), "/add");
 	assert.deepEqual(bare.headers.getSetCookie(), []);
 });
 

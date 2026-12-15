@@ -222,7 +222,7 @@ test("an unlinked team gets an answer, and nothing is dispatched or created", as
 	assert.equal(await r.text(), "not linked");
 	assert.equal(dispatches(calls).length, 0);
 	assert.ok(!calls.some((c) => c.url.endsWith("/issues")));
-	assert.match(activities(calls).at(-1)?.body ?? "", /isn't linked to a repository.*https:\/\/relay\.test\/#\/add/);
+	assert.match(activities(calls).at(-1)?.body ?? "", /isn't linked to a repository.*https:\/\/relay\.test\/add\)/);
 	assert.equal(env.DB.raw.prepare("select count(*) n from sessions").get()?.n, 0);
 });
 

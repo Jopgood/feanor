@@ -1,5 +1,5 @@
 // The GitHub App install callback and the old "Sign in with GitHub" path. Both end in the console's
-// Add a project flow (`/#/add`), which signs in with its own session (console-auth.ts).
+// Add a project flow (`/add`), which signs in with its own session (console-auth.ts).
 //
 //   GET /install/github   → GitHub App install, or its callback (install, update or sign-in)
 //   GET /signin/github    → the console's sign-in, returning to Add a project
@@ -9,7 +9,7 @@
 import type { Env } from "./types/env.ts";
 
 /** Where every install and sign-in path ends: the console's Add a project flow. */
-export const ADD_PROJECT = "/#/add";
+export const ADD_PROJECT = "/add";
 
 const SIGNIN = "feanor_signin";
 

@@ -63,6 +63,16 @@ test("the console's static build is served only with a console session", async (
 	for (const path of ["/icons/../index.html", "/icons/a/b.png", "/icons/x.html", "/manifest.webmanifest.js", "/index.html"])
 		assert.equal((await relay.fetch(at(path), env)).status, 302, path);
 
+	// The console's paths (specs/console-state.md) fall through to the assets: signed out, sign-in
+	// comes back to the same path and query; signed in, the SPA fallback serves index.html.
+	for (const path of ["/all", "/all/activity?level=error", "/add", "/add/o/n", "/r/o/n/activity?level=error&at=1-2", "/r/o/n/tasks/9"]) {
+		const signedOut = await relay.fetch(at(path), env);
+		assert.equal(signedOut.status, 302, path);
+		assert.equal(signedOut.headers.get("location"), `/console/auth/start?next=${encodeURIComponent(path)}`, path);
+		assert.equal(await (await relay.fetch(at(path, cookie), env)).text(), "<html>console</html>", path);
+	}
+	assert.deepEqual(served.slice(4), ["/all", "/all/activity", "/add", "/add/o/n", "/r/o/n/activity", "/r/o/n/tasks/9"]);
+
 	// Without the binding (no console build), GET still answers.
 	assert.equal(await (await relay.fetch(at("/"), testEnv())).text(), "ok");
 });

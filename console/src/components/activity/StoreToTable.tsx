@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useDataTable } from "@/components/data-table/data-table-provider";
 import type { ActivityRow, FilterState } from "@/lib/activity-schema";
-import { sameFilter } from "@/lib/activity-store";
+import { sameFilter } from "@/lib/activity-query";
 import { isActive } from "@/lib/filters";
 import { useFilterState } from "@/lib/store/hooks/useFilterState";
 
