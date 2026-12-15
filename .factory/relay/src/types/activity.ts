@@ -5,6 +5,7 @@
 // The `data` schemas are strict rather than loose, unlike the schemas for outside data: they guard
 // what Feanor writes, so a field nobody declared (a request body, a prompt) is refused, not stored.
 import * as z from "zod";
+import type { RowLink } from "./integration.ts";
 
 export const LEVELS = ["debug", "info", "warn", "error"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -145,6 +146,19 @@ export interface ActivityMeta {
 	/** The bucket size the chart used, in ms. */
 	intervalMs: number;
 }
+
+/**
+ * Where a row links, worked out by the relay so the console never builds an integration's URL:
+ * the task in its integration (that integration's `describe`), the tracking issue and the Actions run.
+ */
+export interface ActivityLinks {
+	task: RowLink | null;
+	issue: string | null;
+	run: string | null;
+}
+
+/** A row as `/api/activity` sends it, with its links. */
+export type LinkedActivityView = ActivityView & { links: ActivityLinks };
 
 export interface ActivityList {
 	data: ActivityView[];

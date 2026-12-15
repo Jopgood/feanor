@@ -23,3 +23,10 @@ export function speaker(from: string, text: string): { name: string; text: strin
 	if (!m) return { name: "Requester", text };
 	return m.length === 4 ? { name: m[1], text: m[3] } : { name: m[1], text: m[2] };
 }
+
+/** 950 → "950", 1234 → "1.2k", 2_500_000 → "2.5M". The data-table blocks' facet counts read it. */
+export function formatCompactNumber(value: number): string {
+	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+	if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
+	return value.toString();
+}

@@ -62,7 +62,11 @@
 					"radius-md": "3px",
 					"radius-lg": "var(--radius)",
 					"radius-xl": "var(--radius)",
-					"radius-2xl": "var(--radius)"
+					"radius-2xl": "var(--radius)",
+					"color-success": "var(--success)",
+					"color-warning": "var(--warning)",
+					"color-error": "var(--error)",
+					"color-info": "var(--info)"
 				},
 				"light": {
 					"background": "#ffffff",
@@ -108,7 +112,11 @@
 					"status-red-wash": "var(--color-red-50)",
 					"status-red-line": "var(--color-red-200)",
 					"status-grey-foreground": "var(--muted-foreground)",
-					"status-grey-bg": "var(--accent)"
+					"status-grey-bg": "var(--accent)",
+					"success": "oklch(0.723 0.193 149.579)",
+					"warning": "oklch(0.705 0.187 47.602)",
+					"error": "oklch(0.637 0.208 25.326)",
+					"info": "oklch(0.685 0.148 237.321)"
 				}
 			},
 			"css": {

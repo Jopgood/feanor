@@ -3,10 +3,26 @@
 import { ACTIVITY_MANIFEST } from "./activity-manifest.ts";
 import { activityPage } from "./activity-query.ts";
 import { parseBody } from "./body.ts";
+import { integrations } from "./integrations/index.ts";
 import { ActivityQuery } from "./schemas/activity.ts";
+import type { ActivityLinks, ActivityView, LinkedActivityView } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
+import type { Integration } from "./types/integration.ts";
 
 const json = (data: unknown) => Response.json(data, { headers: { "Cache-Control": "no-store" } });
+
+/**
+ * A row's links: the task in its integration, through that integration's `describe` (none when the
+ * integration isn't set up on this relay), and the repository's tracking issue and Actions run.
+ */
+export function rowLinks(row: ActivityView, registry: ReadonlyMap<string, Integration>): ActivityLinks {
+	const integration = row.integration ? registry.get(row.integration) : undefined;
+	return {
+		task: integration?.describe(row) ?? null,
+		issue: row.repo && row.issue ? `https://github.com/${row.repo}/issues/${row.issue}` : null,
+		run: row.repo && row.run_id ? `https://github.com/${row.repo}/actions/runs/${encodeURIComponent(row.run_id)}` : null,
+	};
+}
 
 /** The response for `/api/activity[/schema]`, or null for any other path. `repos` is what the session sees. */
 export async function activityApi(env: Env, parts: string[], searchParams: URLSearchParams, repos: () => Promise<string[]>): Promise<Response | null> {
@@ -16,5 +32,8 @@ export async function activityApi(env: Env, parts: string[], searchParams: URLSe
 	// An empty parameter is an unset filter, as the table's serializer leaves it out.
 	const q = parseBody(ActivityQuery, Object.fromEntries([...searchParams].filter(([, v]) => v !== "")), "activity query");
 	// Limited to the repositories this session sees, before any filter (behavior 7).
-	return json(await activityPage(env.DB, q, await repos()));
+	const page = await activityPage(env.DB, q, await repos());
+	const registry = integrations(env);
+	const data: LinkedActivityView[] = page.data.map((row) => ({ ...row, links: rowLinks(row, registry) }));
+	return json({ ...page, data });
 }

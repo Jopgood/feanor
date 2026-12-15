@@ -8,7 +8,7 @@ import { clearVisibleCache, consoleCookie } from "./console-auth.ts";
 import { ACTIVITY_COLUMNS, activityRow, INSERT_ACTIVITY } from "./log.ts";
 import { d1, reply, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
-import type { ActivityEntry, ActivityList } from "./types/activity.ts";
+import type { ActivityEntry, ActivityList, LinkedActivityView } from "./types/activity.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { FetchFn } from "./types/fetch.ts";
 
@@ -79,6 +79,34 @@ test("GET /api/activity returns only the repositories the session sees, whatever
 	assert.deepEqual((await get("?repo=o/r&level=error")).data.map((r) => r.message), ["at 2"]);
 	// Unknown parameters (the table's view state) are ignored.
 	assert.equal((await get("?uuid=x&live=true&__dtf_unknown_param=1")).data.length, 2);
+});
+
+test("each row carries its links: the task through its integration's describe, the issue and the run", async () => {
+	const { env, fetchImpl } = world();
+	env.DB.raw.exec("DELETE FROM activity");
+	const insert = env.DB.raw.prepare(INSERT_ACTIVITY);
+	const at = 1_800_000_000_000;
+	const rows: [number, ActivityEntry][] = [
+		[3, { level: "info", source: "runner", kind: "run.started", outcome: "ok", message: "linear", repo: "o/r", issue: 9, run_id: "77", integration: "linear", external_ref: "JOP-9" }],
+		[2, { level: "info", source: "github", kind: "webhook.received", outcome: "ok", message: "github", repo: "o/r", issue: 9, integration: "github" }],
+		[1, { level: "warn", source: "linear", kind: "webhook.ignored", outcome: "skipped", message: "no task", account: "org1", data: { reason: "no team" } }],
+	];
+	for (const [min, e] of rows) {
+		const row = activityRow(e, e.data ?? {}, at + min * 60_000);
+		insert.run(...ACTIVITY_COLUMNS.map((c) => row[c]));
+	}
+	const get = async () => (await (await handleApi(req("/api/activity?scope=all"), env, fetchImpl, auth)).json<{ data: LinkedActivityView[] }>()).data;
+	const byMessage = (data: LinkedActivityView[]) => Object.fromEntries(data.map((r) => [r.message, r.links]));
+	// Linear isn't set up on this relay, so its rows have no task link; GitHub is.
+	env.GITHUB_APP_ID = "1";
+	env.GITHUB_APP_PRIVATE_KEY = "k";
+	assert.deepEqual(byMessage(await get()), {
+		linear: { task: null, issue: "https://github.com/o/r/issues/9", run: "https://github.com/o/r/actions/runs/77" },
+		github: { task: { label: "o/r#9", url: "https://github.com/o/r/issues/9" }, issue: "https://github.com/o/r/issues/9", run: null },
+		"no task": { task: null, issue: null, run: null },
+	});
+	env.LINEAR_CLIENT_ID = "c";
+	assert.deepEqual((await get())[0]?.links.task, { label: "JOP-9", url: null });
 });
 
 test("GET /api/activity answers a malformed filter with 400, and needs a session", async () => {

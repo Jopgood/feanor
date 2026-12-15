@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import type { AllTasks } from "@/lib/api";
 import { ago } from "@/lib/format";
-import { formatHash } from "@/lib/route";
+import { ALL, formatHash } from "@/lib/route";
 
 /** The empty repository list: there is nothing to switch to yet. */
 export function NoRepos() {
@@ -68,7 +68,7 @@ export function AllRepos({ data, repos, refresh }: { data: AllTasks; repos: stri
 				{data.tasks.map((t) => (
 					<a
 						key={`${t.repo}#${t.issue}`}
-						href={formatHash({ kind: "repo", repo: t.repo, view: "tasks", issue: t.issue })}
+						href={formatHash({ kind: "repo", repo: t.repo, view: "tasks", issue: t.issue, query: "" })}
 						className="block border-b px-4 py-3 last:border-b-0 hover:bg-accent/60"
 					>
 						<div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
@@ -106,7 +106,7 @@ export function NoAccess({ repo }: { repo: string | null }) {
 				</span>
 				<span>
 					Pick one in the switcher, or{" "}
-					<a className="text-link hover:underline" href={formatHash({ kind: "all" })}>
+					<a className="text-link hover:underline" href={formatHash(ALL)}>
 						see all repositories
 					</a>
 					.

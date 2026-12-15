@@ -26,7 +26,7 @@ export function DoneStep({ repo, state, ready }: { repo: string; state: ProjectS
 					</a>
 				</Button>
 				<Button asChild size="sm" variant="outline">
-					<a href={formatHash({ kind: "repo", repo, view: "tasks", issue: null })}>Open {repo} in the console</a>
+					<a href={formatHash({ kind: "repo", repo, view: "tasks", issue: null, query: "" })}>Open {repo} in the console</a>
 				</Button>
 			</div>
 		</div>

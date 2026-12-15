@@ -305,6 +305,8 @@ const env: Env = {
 	GITHUB_APP_SLUG: "feanor-fixtures",
 	GITHUB_APP_PRIVATE_KEY: appPrivateKey(),
 	TEMPLATE_TOKEN: "fixture",
+	// Linear is set up, so its rows get their labels through the integration's describe (/api/activity).
+	LINEAR_CLIENT_ID: "fixture",
 };
 const signedIn = (await consoleCookie(env, { login: process.env.FIXTURE_USER ?? "james", id: 1, token: "fixture-user" })).split(";")[0] ?? "";
 const session = readConsoleSession(env, new Request("http://fixtures/", { headers: { cookie: signedIn } }));
