@@ -8,16 +8,17 @@ import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import type { AllTasks } from "@/lib/api";
 import { ago } from "@/lib/format";
-import { ALL, formatPath } from "@/lib/route";
+import { Link } from "@tanstack/react-router";
+import { repoParams } from "@/lib/routes";
 
 /** The empty repository list: there is nothing to switch to yet. */
 export function NoRepos() {
 	return (
 		<EmptyState className="h-48 flex-col gap-2">
 			<span>No repositories you can write to are linked yet.</span>
-			<a className="text-link hover:underline" href={formatPath({ kind: "add", repo: null })}>
+			<Link className="text-link hover:underline" to="/add">
 				Add a project
-			</a>
+			</Link>
 		</EmptyState>
 	);
 }
@@ -66,9 +67,10 @@ export function AllRepos({ data, repos, refresh }: { data: AllTasks; repos: stri
 			<Card className="overflow-hidden">
 				{data.tasks.length === 0 && <EmptyState className="m-3">Nothing is waiting on you or running.</EmptyState>}
 				{data.tasks.map((t) => (
-					<a
+					<Link
 						key={`${t.repo}#${t.issue}`}
-						href={formatPath({ kind: "repo", repo: t.repo, view: "tasks", issue: t.issue, query: "" })}
+						to="/r/$owner/$name/tasks/$issue"
+						params={{ ...repoParams(t.repo), issue: t.issue }}
 						className="block border-b px-4 py-3 last:border-b-0 hover:bg-accent/60"
 					>
 						<div className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
@@ -82,7 +84,7 @@ export function AllRepos({ data, repos, refresh }: { data: AllTasks; repos: stri
 							{t.source} · {t.stage} stage
 							{t.status === "failed" && t.error && <> · {t.error.split("\n")[0]}</>}
 						</div>
-					</a>
+					</Link>
 				))}
 			</Card>
 		</div>
@@ -106,9 +108,9 @@ export function NoAccess({ repo }: { repo: string | null }) {
 				</span>
 				<span>
 					Pick one in the switcher, or{" "}
-					<a className="text-link hover:underline" href={formatPath(ALL)}>
+					<Link className="text-link hover:underline" to="/all">
 						see all repositories
-					</a>
+					</Link>
 					.
 				</span>
 			</EmptyState>

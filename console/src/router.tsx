@@ -1,0 +1,193 @@
+// The console's routes (specs/console-router.md), code-based: the addresses JOP-134 set
+// (specs/console-state.md, Routing), matched and built by TanStack Router. The logic the route
+// options call is in `src/lib/routes.ts`, where Node tests reach it.
+import { createRootRoute, createRoute, createRouter, redirect, useParams } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
+import { ActivityPage } from "@/components/app/ActivityPage";
+import { apiError, Banner } from "@/components/app/Banner";
+import { Loading } from "@/components/app/Loading";
+import { Shell } from "@/components/app/Shell";
+import { useLost, useRepos, useReport } from "@/hooks/use-repos";
+import type { AllTasks } from "@/lib/api";
+import { usePoll } from "@/lib/poll";
+import { fromHash, githubNames, issueNumber, parseSearch, repoKey, type Scope, stringifySearch, type View } from "@/lib/routes";
+import { ActivitySearch } from "@/lib/schemas/search";
+import { AllRepos, NoAccess, NoRepos } from "@/views/AllRepos";
+import { RepoActivity, RepoAutomations, RepoBlueprint, RepoLayout, RepoRuns, RepoTasks } from "@/views/Repo";
+
+// Add a project loads on its own, with libsodium, so the other views' bundle doesn't grow.
+const AddProject = lazy(() => import("@/views/AddProject"));
+
+declare module "@tanstack/react-router" {
+	interface Register {
+		router: typeof router;
+	}
+	/** Where a route is, for the sidebar, header and switcher (`useWhere`). */
+	interface StaticDataRouteOption {
+		scope?: Scope;
+		view?: View;
+	}
+}
+
+/** An address that matches no route: today's "Not found or no access", naming no repository. */
+function NotFoundPage() {
+	useLost();
+	return <NoAccess repo={null} />;
+}
+
+const rootRoute = createRootRoute({
+	component: Shell,
+	// Behavior 2: an address that matches no route, inside the sidebar shell.
+	notFoundComponent: NotFoundPage,
+	// Behavior 6: an old `#/…` link (from Linear, bookmarks) moves to its path before the first page.
+	beforeLoad: ({ location }) => {
+		if (location.pathname !== "/") return;
+		const moved = fromHash(location.hash);
+		if (moved) throw redirect({ href: moved, replace: true });
+	},
+});
+
+const indexRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/",
+	beforeLoad: () => {
+		throw redirect({ to: "/all", replace: true });
+	},
+});
+
+/** The empty repository list's page. */
+function NoReposPage() {
+	return (
+		<div className="p-6">
+			<NoRepos />
+		</div>
+	);
+}
+
+/** `/all`: tasks across every visible repository that are waiting, running or failed. */
+function AllTasksPage() {
+	const { repos, error } = useRepos();
+	const all = usePoll<AllTasks>("/api/tasks?scope=all");
+	useReport({ waiting: 0, offline: all.error?.kind === "offline", noAccess: false });
+	return (
+		<>
+			<Banner failure={apiError(all.error, error)} />
+			{repos?.length === 0 && !all.data ? (
+				<NoReposPage />
+			) : all.data && repos ? (
+				<AllRepos data={all.data} repos={repos} refresh={all.refresh} />
+			) : (
+				!all.error && <Loading />
+			)}
+		</>
+	);
+}
+
+/** `/all/activity`: every visible repository's activity. */
+function AllActivityPage() {
+	const { repos, error } = useRepos();
+	return (
+		<>
+			<Banner failure={apiError(error)} />
+			{repos?.length === 0 ? <NoReposPage /> : repos ? <ActivityPage repo={null} repos={repos} /> : !error && <Loading />}
+		</>
+	);
+}
+
+const allRoute = createRoute({ getParentRoute: () => rootRoute, path: "/all", staticData: { scope: "all", view: "tasks" }, component: AllTasksPage });
+
+const allActivityRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/all/activity",
+	staticData: { scope: "all", view: "activity" },
+	validateSearch: ActivitySearch,
+	component: AllActivityPage,
+});
+
+/** Add a project, for the repository in the address or the list. */
+function AddPage({ repo }: { repo: string | null }) {
+	const { refresh } = useRepos();
+	return (
+		<Suspense fallback={<Loading />}>
+			<AddProject repo={repo} onChanged={refresh} />
+		</Suspense>
+	);
+}
+
+const addRoute = createRoute({ getParentRoute: () => rootRoute, path: "/add", staticData: { scope: "add" }, component: () => <AddPage repo={null} /> });
+
+const addRepoRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/add/$owner/$name",
+	params: { parse: githubNames },
+	staticData: { scope: "add" },
+	component: function AddRepo() {
+		const params = useParams({ from: "/add/$owner/$name" });
+		return <AddPage repo={repoKey(params)} />;
+	},
+});
+
+const repoRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/r/$owner/$name",
+	params: { parse: githubNames },
+	staticData: { scope: "repo" },
+	component: RepoLayout,
+});
+
+const repoIndexRoute = createRoute({
+	getParentRoute: () => repoRoute,
+	path: "/",
+	beforeLoad: ({ params }) => {
+		throw redirect({ to: "/r/$owner/$name/tasks", params, replace: true });
+	},
+});
+
+// The task route is a child of Tasks, so opening a task keeps the list mounted.
+const tasksRoute = createRoute({ getParentRoute: () => repoRoute, path: "tasks", staticData: { scope: "repo", view: "tasks" }, component: RepoTasks });
+
+const taskRoute = createRoute({
+	getParentRoute: () => tasksRoute,
+	path: "$issue",
+	params: { parse: issueNumber, stringify: ({ issue }) => ({ issue: String(issue) }) },
+	staticData: { scope: "repo", view: "tasks" },
+});
+
+const blueprintRoute = createRoute({ getParentRoute: () => repoRoute, path: "blueprint", staticData: { scope: "repo", view: "blueprint" }, component: RepoBlueprint });
+
+const automationsRoute = createRoute({ getParentRoute: () => repoRoute, path: "automations", staticData: { scope: "repo", view: "automations" }, component: RepoAutomations });
+
+const runsRoute = createRoute({ getParentRoute: () => repoRoute, path: "runs", staticData: { scope: "repo", view: "runs" }, component: RepoRuns });
+
+const repoActivityRoute = createRoute({
+	getParentRoute: () => repoRoute,
+	path: "activity",
+	staticData: { scope: "repo", view: "activity" },
+	validateSearch: ActivitySearch,
+	component: RepoActivity,
+});
+
+const routeTree = rootRoute.addChildren([
+	indexRoute,
+	allRoute,
+	allActivityRoute,
+	addRoute,
+	addRepoRoute,
+	repoRoute.addChildren([
+		repoIndexRoute,
+		tasksRoute.addChildren([taskRoute]),
+		repoActivityRoute,
+		blueprintRoute,
+		automationsRoute,
+		runsRoute,
+	]),
+]);
+
+export const router = createRouter({
+	routeTree,
+	// Every unmatched address shows the root's page, inside the shell.
+	notFoundMode: "root",
+	// Plain strings, spelled as nuqs spells them: the router never re-encodes the Activity filters.
+	parseSearch,
+	stringifySearch,
+});

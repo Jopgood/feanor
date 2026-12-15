@@ -1,5 +1,5 @@
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { formatPath } from "@/lib/route";
+import { Link } from "@tanstack/react-router";
 
 /** The API answers 404 when the App isn't installed on the repository or the user lacks admin. */
 export function NotFound({ repo }: { repo: string }) {
@@ -13,9 +13,9 @@ export function NotFound({ repo }: { repo: string }) {
 					</EmptyDescription>
 				</EmptyHeader>
 				<EmptyContent>
-					<a className="text-link hover:underline" href={formatPath({ kind: "add", repo: null })}>
+					<Link className="text-link hover:underline" to="/add">
 						Pick another repository
-					</a>
+					</Link>
 				</EmptyContent>
 			</Empty>
 		</div>

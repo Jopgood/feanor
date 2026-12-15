@@ -1,7 +1,9 @@
+import { Link } from "@tanstack/react-router";
 import { ExternalLink, Filter } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePullRequest } from "@/hooks/use-pull-request";
 import { apiRepo, rowLinks } from "@/lib/activity-links";
+import { repoParams } from "@/lib/routes";
 import type { ActivityRow, FilterState } from "@/lib/activity-schema";
 import { useFilterActions } from "@/lib/store/hooks/useFilterActions";
 import { CLEARED } from "./constants";
@@ -25,10 +27,18 @@ export function RowLinks({ row, scoped, repos }: { row: ActivityRow; scoped: boo
 						<div key={i.label} className="flex items-center justify-between gap-4">
 							<dt className="shrink-0 text-muted-foreground">{i.label}</dt>
 							<dd className="min-w-0 truncate font-mono text-xs">
-								{i.href ? (
-									<a className="inline-flex items-center gap-1 text-link hover:underline" href={i.href} {...(i.href.startsWith("/") ? {} : { target: "_blank", rel: "noreferrer" })}>
+								{i.task ? (
+									<Link
+										className="inline-flex items-center gap-1 text-link hover:underline"
+										to="/r/$owner/$name/tasks/$issue"
+										params={{ ...repoParams(i.task.repo), issue: i.task.issue }}
+									>
 										<span className="truncate">{i.value}</span>
-										{!i.href.startsWith("/") && <ExternalLink className="size-3 shrink-0" />}
+									</Link>
+								) : i.href ? (
+									<a className="inline-flex items-center gap-1 text-link hover:underline" href={i.href} target="_blank" rel="noreferrer">
+										<span className="truncate">{i.value}</span>
+										<ExternalLink className="size-3 shrink-0" />
 									</a>
 								) : (
 									i.value

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { get, type PullRequestView } from "@/lib/api";
-import { repoApi } from "@/lib/route";
+import { repoApi } from "@/lib/api-paths";
 
 /** The pull request for a task, when there is one; `null` while loading, without a task, or when GitHub can't say. */
 export function usePullRequest(repo: string | null, issue: number | null) {

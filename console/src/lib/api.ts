@@ -1,4 +1,4 @@
-import { projectApi, repoApi } from "./route";
+import { projectApi, repoApi } from "./api-paths";
 import type { PublicKey, SealedSecret } from "./seal";
 import { signIn } from "./session";
 

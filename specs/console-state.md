@@ -62,6 +62,8 @@ The console keeps state in three places, and that split stays: server data in Ta
 ## Technical design
 
 ### Routing (`console/src/lib/route.ts`, `console/src/hooks/use-route.ts`)
+> Replaced by TanStack Router: `specs/console-router.md` describes how the console routes now. The addresses above are unchanged.
+
 - `parseHash` becomes `parsePath(pathname, search)`, returning `Route | null` (null for `/`, which becomes `/all`). `formatHash` becomes `formatPath(route)`. The `Route` type keeps its shape, including `query` for the activity view, so the views change only their import.
 - New pure `fromHash(hash: string): string | null`: the path for an old `#/…` address, or null when there is no hash. Tests cover each row of behavior 8.
 - `switchTo` returns a path.

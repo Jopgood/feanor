@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useLoad } from "@/hooks/use-load";
 import { failed, type ProjectState } from "@/lib/api";
-import { formatPath, projectApi } from "@/lib/route";
+import { Link } from "@tanstack/react-router";
+import { projectApi } from "@/lib/api-paths";
 import { readSecretMark, writeSecretMark } from "@/lib/secret-mark";
 
 /** The flow's page: the repository list at `/add`, the steps at `/add/owner/name`. */
@@ -56,9 +57,9 @@ function Steps({ repo, onChanged }: { repo: string; onChanged: () => void }) {
 	return (
 		<div className="max-w-4xl space-y-4 p-6">
 			<div className="flex flex-wrap items-center gap-3">
-				<a className="text-sm text-link hover:underline" href={formatPath({ kind: "add", repo: null })}>
+				<Link className="text-sm text-link hover:underline" to="/add">
 					← All repositories
-				</a>
+				</Link>
 				<h1 className="font-mono text-sm font-medium">{shown}</h1>
 				<div className="ml-auto flex gap-2">
 					<Button variant="outline" size="sm" onClick={() => void state.reload()} disabled={state.loading}>

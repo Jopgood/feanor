@@ -4,7 +4,7 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ApiFailure, TaskDetail } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
-import { repoApi } from "@/lib/route";
+import { repoApi } from "@/lib/api-paths";
 import { resultLabel, stepTime, stepTotals, usd } from "@/lib/steps";
 
 /** A task's traced steps: one row per run of a stage, with totals. */

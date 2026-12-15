@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { sendReview, type ApiFailure, type CheckState, type PullRequestView } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
-import { repoApi } from "@/lib/route";
+import { repoApi } from "@/lib/api-paths";
 
 const PR_STATE = {
 	draft: { label: "Draft", tone: "grey" },

@@ -28,9 +28,11 @@ test("the links: run, tracking issue, pull request, the integration's task and t
 			["Tracking issue", "Owner/App#7", links.issue],
 			["Pull request", "#12 Add it", "https://github.com/Owner/App/pull/12"],
 			["Task in Linear", "JOP-126", null],
-			["Task in the console", "#7", "/r/Owner/App/tasks/7"],
+			["Task in the console", "#7", null],
 		],
 	);
+	// The console's own page is the router's to link, by repository and issue.
+	assert.deepEqual(items.at(-1)?.task, { repo: "Owner/App", issue: 7 });
 });
 
 test("GitHub's task is its tracking issue, listed once; a row with no task has no links", () => {
