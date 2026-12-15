@@ -84,6 +84,7 @@ export const ChartRow = z.looseObject({ bucket: z.number(), level: z.string(), n
 
 /** A task's integration IDs from its earlier rows. */
 export const TaskRefRow = z.looseObject({ external_ref: z.string().nullable(), account: z.string().nullable() });
+export type TaskRefRow = z.infer<typeof TaskRefRow>;
 
 /** `SELECT at`. */
 export const AtRow = z.looseObject({ at: z.number() });

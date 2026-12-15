@@ -7,8 +7,10 @@
 // token or secret; what a row needs beyond its IDs goes in `data`, which its kind's schema bounds.
 import * as z from "zod";
 import { errorText } from "./errors.ts";
+import { systemAccess } from "./data/access.ts";
+import { insertActivity } from "./data/activity.ts";
 import { KIND_DATA, LEVELS, OUTCOMES, SOURCES } from "./types/activity.ts";
-import type { ActivityEntry, ActivityIds, Kind, LogScope, ScopedEntry, UncheckedEntry } from "./types/activity.ts";
+import type { ActivityEntry, ActivityIds, ActivityRecord, Kind, LogScope, ScopedEntry, UncheckedEntry } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
 export const MAX_MESSAGE = 300;
@@ -63,15 +65,7 @@ export function ulid(at: number = Date.now()): string {
 
 // ---------- rows ----------
 
-/** The columns in insert order; `activityRow` gives the values in the same order. */
-export const ACTIVITY_COLUMNS = [
-	"id", "at", "level", "source", "kind", "outcome", "integration", "account", "external_ref", "external_session",
-	"repo", "issue", "run_id", "stage", "delivery_id", "duration_ms", "cost_usd", "message", "data",
-] as const;
-export const INSERT_ACTIVITY = `INSERT INTO activity (${ACTIVITY_COLUMNS.join(", ")}) VALUES (${ACTIVITY_COLUMNS.map((_, i) => `?${i + 1}`).join(", ")})`;
-
-/** A checked row, as the JSON line prints it and the insert stores it. */
-export type ActivityRecord = { [C in (typeof ACTIVITY_COLUMNS)[number]]: string | number | null };
+export { ACTIVITY_COLUMNS } from "./types/activity.ts";
 
 /** Checks an entry: its fields, its kind (one of ours), and its `data` against that kind's schema. */
 export function checkEntry(entry: UncheckedEntry): { ok: true; data: unknown } | { ok: false; error: string } {
@@ -132,8 +126,9 @@ export function log(env: Env, ctx: ExecutionContext | undefined, entry: Activity
 	const row = activityRow(entry, checked.data, now);
 	print(row);
 	// Started at once: a failure before the first await (no DB binding) is caught like one after it.
+	// Logging records what happened, from any code path; it isn't a read, so it writes as the system.
 	const insert = (async () => {
-		await env.DB.prepare(INSERT_ACTIVITY).bind(...ACTIVITY_COLUMNS.map((c) => row[c])).run();
+		await insertActivity(systemAccess("log"), env.DB, row);
 	})().catch((e: unknown) => printProblem("Couldn't store an activity row", errorText(e)));
 	ctx?.waitUntil(insert);
 	return true;

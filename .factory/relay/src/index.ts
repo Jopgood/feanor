@@ -17,11 +17,17 @@
 //
 // Bodies are parsed with zod after authentication (body.ts): a webhook body that doesn't
 // match its schema gets 400 with the error text. An unauthenticated request still gets 401.
+//
+// Data access (src/data/): `/api` builds a user's access from the session (api.ts), and `/runner`
+// a run's from its OIDC token (runner.ts). The webhooks, the GitHub App install events and the cron
+// see every row: this file is the only place outside src/data/ and logging that makes that
+// `system` access.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { SchemaError } from "../../runner/schemas/parse.ts";
 import { runConclusion } from "./actions-run.ts";
 import { handleApi } from "./api.ts";
 import { handleConsoleAuth, readConsoleSession } from "./console-auth.ts";
+import { systemAccess } from "./data/access.ts";
 import { sendDispatch } from "./dispatch.ts";
 import { handleGithub } from "./github-app.ts";
 import { handleAgent, handleInstall } from "./linear-agent.ts";
@@ -73,7 +79,7 @@ export function verifyLinear(secret: string | undefined, signature: string | nul
 }
 
 async function dispatch(env: Env, ctx: ExecutionContext | undefined, event_type: string, client_payload: unknown = {}): Promise<Response> {
-	const r = await sendDispatch(env, event_type, client_payload, undefined, { ctx, source: "relay" });
+	const r = await sendDispatch(env, systemAccess("error monitor"), event_type, client_payload, undefined, { ctx, source: "relay" });
 	return new Response(r.ok ? "dispatched" : "dispatch failed", {
 		status: r.ok ? 202 : 502,
 	});
@@ -140,7 +146,7 @@ export default {
 	},
 	// The cron trigger in wrangler.jsonc: the watchdog and pruning.
 	scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
-		ctx.waitUntil(runWatchdog(env, ctx, { now: controller.scheduledTime, runConclusion }));
+		ctx.waitUntil(runWatchdog(env, systemAccess("watchdog"), ctx, { now: controller.scheduledTime, runConclusion }));
 	},
 } satisfies ExportedHandler<Env>;
 
@@ -158,13 +164,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 	const body = await request.text();
 
 	if (pathname === "/linear-agent")
-		return handleAgent(request, env, body, ctx);
+		return handleAgent(request, env, systemAccess("linear webhook"), body, ctx);
 
 	if (pathname.startsWith("/runner/"))
 		return handleRunner(request, env, body, ctx);
 
 	if (pathname === "/github")
-		return handleGithub(request, env, body, ctx);
+		return handleGithub(request, env, systemAccess("github webhook"), body, ctx);
 
 	if (pathname === "/error-monitor" && env.MONITOR_WEBHOOK_SECRET) {
 		const h = (n: string) => request.headers.get(n);

@@ -11,7 +11,7 @@ pnpm --dir .factory/runner typecheck
 node --test .factory/runner/*.test.ts
 pnpm install --dir .factory/relay --frozen-lockfile
 pnpm --dir .factory/relay typecheck
-node --test .factory/relay/src/*.test.ts
+node --test .factory/relay/src/*.test.ts .factory/relay/src/data/*.test.ts
 pnpm install --dir console --frozen-lockfile
 pnpm --dir console build   # typecheck the console and the fixtures server, then build
 pnpm --dir console test
@@ -41,6 +41,7 @@ The relay's typecheck runs `wrangler types --include-env=false` first. That writ
 - **No `any`:** no explicit `any` in source or tests. CI greps `.factory/` and `console/` (`fixtures/`, `src/` and `testing/`, the copied data-table blocks and shadcn components included) for `: any`, `as any` and `<any>` (the first line of Checks), comments included, so reword a comment that trips it. Outside data is `unknown` until a schema parses it. A cast (`as`) needs a one-line comment saying why it is safe.
 - **Check every boundary with zod:** the event file, `gh api` and relay responses, `claude`'s result line and result block, parsed `factory.yaml` and frontmatter, and the stored task state. In the relay: webhook, runner and `/api` request bodies (after authentication), GitHub, Linear and OAuth responses, cookie payloads, OIDC token claims and the JWKS, and D1 rows (`first`/`all` in `src/db.ts`). Use `parse(schema, data, source)` from `schemas/parse.ts`: it throws a `SchemaError` naming the source and each failing path. Schemas use `z.looseObject`, declare only the fields the code reads, and keep a field optional when the code treats it as optional.
 - **Relay errors:** parse a request body with `parseBody` from `src/body.ts`. Its `BodyError` becomes `400` with the error text (`index.ts` for webhooks, `api.ts` for `/api`). Every other `SchemaError` is a bad upstream response: log it and keep the route's existing error response. A cookie or token that doesn't parse reads as signed out, with no detail.
+- **Relay data access:** every SQL statement is in `.factory/relay/src/data/`, one module per table group (`activity`, `tasks`, `sessions`, `installations`, `linear`, `deliveries`), on top of `db.ts`. Each function over a table with a `repo` column takes an `Access` (`src/types/access.ts`) as its first argument and filters with `accessWhere`/`repoWhere` or checks `canSee`/`mustSee` (`data/access.ts`). Access is decided once per request at the entry point: `userAccess` in `api.ts` (`data/user-access.ts`: installed repositories the user can push to, and their Connect Linear workspace), `runAccess` in `runner.ts` (the OIDC token's repository), and `systemAccess` only in `index.ts` (webhooks, the cron), `log.ts` and `data/`. Deciding access reads no integration table. `data/layout.test.ts` enforces this.
 - **Types live in their own files:** schemas for outside data in `schemas/` (`.factory/relay/src/schemas/` for the relay), one file per source, each exporting the schema and `export type X = z.infer<typeof X>`. Internal types (definitions, the relay's `Env`, option bags, the fixtures server's seeded data in `console/fixtures/types/`) go in `types/`. Logic files import them with `import type`, and declare at most small local helper types. The relay's shared test fakes are in `src/testing.ts`.
 
 ## Console

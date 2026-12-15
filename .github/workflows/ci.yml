@@ -32,7 +32,7 @@ jobs:
       - run: node --test .factory/runner/*.test.ts
       - run: pnpm install --dir .factory/relay --frozen-lockfile --silent
       - run: pnpm --dir .factory/relay typecheck
-      - run: node --test .factory/relay/src/*.test.ts
+      - run: node --test .factory/relay/src/*.test.ts .factory/relay/src/data/*.test.ts
       - run: pnpm install --dir console --frozen-lockfile
       - run: pnpm --dir console build
       - run: pnpm --dir console test

@@ -1,4 +1,5 @@
 // What config.ts hands the routes.
+import type { Access } from "./access.ts";
 import type { Env } from "./env.ts";
 
 /** A Linear workspace's agent config: its app token and who the app is. */
@@ -16,5 +17,5 @@ export interface GitHubAuth {
 	token: string;
 }
 
-/** `githubAuth`, injectable for tests. */
-export type AuthFn = (env: Env, repo: string) => Promise<GitHubAuth>;
+/** `githubAuth`, injectable for tests: a token for `repo`, when `access` can see it. */
+export type AuthFn = (env: Env, access: Access, repo: string) => Promise<GitHubAuth>;

@@ -1,9 +1,10 @@
 // Console API: read task state and runs from GitHub, and send the factory's
 // console-* repository_dispatch events. The GitHub token stays in the Worker.
 //
-// Every request needs a console session (console-auth.ts). Repositories live under
-// `/api/repos/:owner/:repo/...`; each request first asks `visibleRepos`, and a repository the
-// user can't see is a 404, for reads and actions alike. `/api/tasks?scope=all` fans out.
+// Every request needs a console session (console-auth.ts), from which `handleApi` builds the
+// request's one `user` access (data/user-access.ts) before any route runs. Repositories live under
+// `/api/repos/:owner/:repo/...`; a repository not in `access.repos` is a 404, for reads and actions
+// alike. `/api/tasks?scope=all` fans out over them.
 // `/api/activity` is the activity log in the data-table-filters list shape, and `/api/activity/schema`
 // its table manifest (activity-api.ts); both see only the session's repositories.
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "../../runner/blueprint.ts";
@@ -14,12 +15,13 @@ import { readState, runEntries } from "../../runner/state.ts";
 import { parse as parseYaml } from "../../runner/yaml.ts";
 import { activityApi } from "./activity-api.ts";
 import { BodyError, parseBody } from "./body.ts";
-import { readConsoleSession, visibleRepos } from "./console-auth.ts";
+import { readConsoleSession } from "./console-auth.ts";
 import { appJwt, githubAuth } from "./config.ts";
+import { userAccess } from "./data/user-access.ts";
+import { stepsFor } from "./data/tasks.ts";
 import { errorText, StatusError } from "./errors.ts";
 import { errorData, log, logIn } from "./log.ts";
 import { handleProjects } from "./projects.ts";
-import { stepsFor } from "./steps.ts";
 import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import {
 	CheckRuns,
@@ -46,6 +48,7 @@ import type {
 	TaskStatus,
 	TaskView,
 } from "./types/api.ts";
+import type { Access, UserAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
@@ -198,8 +201,8 @@ function client(token: string, fetchImpl: FetchFn, defaults: FactoryDefaults | n
  * A client for `repo` with Feanor's own `.factory/` behind the repository's: TEMPLATE_REPO at
  * TEMPLATE_REF, which the setup pull request's files come from. Feanor's own repository has none.
  */
-async function repoClient(env: Env, repo: string, auth: AuthFn, fetchImpl: FetchFn, ctx?: ExecutionContext): Promise<GitHubClient> {
-	const token = await tokenOrError(env, repo, auth, ctx);
+async function repoClient(env: Env, access: Access, repo: string, auth: AuthFn, fetchImpl: FetchFn, ctx?: ExecutionContext): Promise<GitHubClient> {
+	const token = await tokenOrError(env, access, repo, auth, ctx);
 	const report = (where: string, e: unknown) =>
 		log(env, ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't read ${where} for ${repo}`, data: errorData(where, e) });
 	const tpl = env.TEMPLATE_REPO || "Jopgood/feanor";
@@ -208,7 +211,7 @@ async function repoClient(env: Env, repo: string, auth: AuthFn, fetchImpl: Fetch
 	// repository, else this repository's, which can read a public one.
 	let made: Promise<GitHubClient> | null = null;
 	const make = async () => {
-		const t = env.TEMPLATE_TOKEN || (await tokenFor(env, tpl, auth).catch(() => null)) || token;
+		const t = env.TEMPLATE_TOKEN || (await tokenFor(env, access, tpl, auth).catch(() => null)) || token;
 		return client(t, fetchImpl);
 	};
 	return client(token, fetchImpl, { repo: tpl, ref: env.TEMPLATE_REF || "main", client: () => (made ??= make()) }, report);
@@ -274,10 +277,10 @@ export const clearCache = (): void => {
 
 const tokens = new Map<string, { at: number; token: string }>();
 /** A token for `repo`, reused for a while so the console doesn't mint one per request. */
-async function tokenFor(env: Env, repo: string, auth: AuthFn): Promise<string> {
+async function tokenFor(env: Env, access: Access, repo: string, auth: AuthFn): Promise<string> {
 	const hit = tokens.get(repo);
 	if (hit && Date.now() - hit.at < TOKEN_TTL_MS) return hit.token;
-	const { token } = await auth(env, repo);
+	const { token } = await auth(env, access, repo);
 	if (!token) throw new ApiError(500, "No GitHub credentials for the Worker (the GitHub App).");
 	tokens.set(repo, { at: Date.now(), token });
 	return token;
@@ -659,8 +662,7 @@ const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> => {
  */
 async function tasksForAll(
 	env: Env,
-	repos: string[],
-	login: string,
+	access: UserAccess,
 	fetchImpl: FetchFn,
 	auth: AuthFn,
 	ctx: ExecutionContext | undefined,
@@ -669,13 +671,13 @@ async function tasksForAll(
 	const tasks: (TaskView & { repo: string })[] = [];
 	const errors: { repo: string; message: string }[] = [];
 	await Promise.all(
-		repos.map(async (repo) => {
+		access.repos.map(async (repo) => {
 			try {
-				const gh = await repoClient(env, repo, auth, fetchImpl, ctx);
+				const gh = await repoClient(env, access, repo, auth, fetchImpl, ctx);
 				for (const t of await withTimeout(tasksOf(gh, repo), timeoutMs)) {
 					if (!["waiting", "running", "failed"].includes(t.status)) continue;
 					const known = t.source === "GitHub" ? t.requester : null;
-					if (known && known.toLowerCase() !== login.toLowerCase()) continue;
+					if (known && known.toLowerCase() !== access.login.toLowerCase()) continue;
 					tasks.push({ ...t, repo });
 				}
 			} catch (e) {
@@ -688,9 +690,9 @@ async function tasksForAll(
 	return { tasks, errors };
 }
 
-async function tokenOrError(env: Env, repo: string, auth: AuthFn, ctx?: ExecutionContext): Promise<string> {
+async function tokenOrError(env: Env, access: Access, repo: string, auth: AuthFn, ctx?: ExecutionContext): Promise<string> {
 	try {
-		return await tokenFor(env, repo, auth);
+		return await tokenFor(env, access, repo, auth);
 	} catch (e) {
 		if (e instanceof ApiError) throw e;
 		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", repo, message: `No GitHub App token for ${repo}`, data: errorData("installation token", e) });
@@ -713,25 +715,26 @@ export async function handleApi(
 		const login = session.login;
 		const get = request.method === "GET";
 
+		// The one access for this request: every route below reads and writes only what it sees.
+		const access = await userAccess(env, session, fetchImpl, Date.now(), ctx);
 		if (get && parts[0] === "me" && parts.length === 1) return json({ user: login });
-		const repos = async () => visibleRepos(env, session, fetchImpl, Date.now(), ctx);
-		if (get && parts[0] === "repos" && parts.length === 1) return json({ repos: await repos() });
+		if (get && parts[0] === "repos" && parts.length === 1) return json({ repos: access.repos });
 		if (get && parts[0] === "tasks" && parts.length === 1 && searchParams.get("scope") === "all")
-			return json(await tasksForAll(env, await repos(), login, fetchImpl, auth, ctx));
-		// The activity log (activity-api.ts), limited to the repositories this session sees.
-		const activity = get ? await activityApi(env, parts, searchParams, repos) : null;
+			return json(await tasksForAll(env, access, fetchImpl, auth, ctx));
+		// The activity log (activity-api.ts), limited to the rows this session sees.
+		const activity = get ? await activityApi(env, access, parts, searchParams) : null;
 		if (activity) return activity;
 
 		if (parts[0] === "projects" || (parts[0] === "linear" && parts[1] === "teams" && parts.length === 2))
 			// A wrapper, not fetchImpl itself: projects.ts calls deps.fetch(…), and Workers' fetch called
 			// as a method of another object throws "Illegal invocation".
-			return await handleProjects(request, env, session, parts, { fetch: (url, init) => fetchImpl(url, init), auth, jwt: appJwt, ctx });
+			return await handleProjects(request, env, session, access, parts, { fetch: (url, init) => fetchImpl(url, init), auth, jwt: appJwt, ctx });
 
 		if (parts[0] !== "repos" || parts.length < 4) throw new ApiError(404, "Not found.");
-		const want = `${parts[1]}/${parts[2]}`.toLowerCase();
-		const repo = (await repos()).find((r) => r.toLowerCase() === want);
+		const want = `${parts[1]}/${parts[2]}`;
+		const repo = access.repos.find((r) => r.toLowerCase() === want.toLowerCase());
 		if (!repo) throw new ApiError(404, "Not found.");
-		const gh = await repoClient(env, repo, auth, fetchImpl, ctx);
+		const gh = await repoClient(env, access, repo, auth, fetchImpl, ctx);
 		const rest = parts.slice(3);
 
 		if (get) {
@@ -745,7 +748,7 @@ export async function handleApi(
 				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
 				// Only the detail reads the task's step traces from D1; the list stays GitHub-only.
-				const detail: TaskDetail = { ...t, steps: await stepsFor(env, repo, t.issue) };
+				const detail: TaskDetail = { ...t, steps: await stepsFor(access, env.DB, repo, t.issue) };
 				return json(detail);
 			}
 			if (rest[0] === "runs" && rest.length === 1) return json({ runs: await listRunViews(gh, repo) });

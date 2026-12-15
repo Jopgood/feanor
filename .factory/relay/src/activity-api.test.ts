@@ -4,8 +4,10 @@ import { beforeEach, test } from "node:test";
 import { writeState } from "../../runner/state.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { clearCache, handleApi } from "./api.ts";
-import { clearVisibleCache, consoleCookie } from "./console-auth.ts";
-import { ACTIVITY_COLUMNS, activityRow, INSERT_ACTIVITY } from "./log.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { clearVisibleCache } from "./data/user-access.ts";
+import { INSERT_ACTIVITY } from "./data/activity.ts";
+import { ACTIVITY_COLUMNS, activityRow } from "./log.ts";
 import { d1, reply, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 import type { ActivityEntry, ActivityList, LinkedActivityView } from "./types/activity.ts";
@@ -13,7 +15,7 @@ import type { AuthFn } from "./types/config.ts";
 import type { FetchFn } from "./types/fetch.ts";
 
 const KEY = "test-key";
-const auth: AuthFn = async (_env, repo) => ({ repo, token: "app-token" });
+const auth: AuthFn = async (_env, _access, repo) => ({ repo, token: "app-token" });
 
 beforeEach(() => {
 	clearCache();
@@ -61,8 +63,12 @@ function world() {
 }
 
 const cookie = (await consoleCookie({ DB: d1(), TOKEN_ENCRYPTION_KEY: KEY }, { login: "james", id: 1, token: "user-token" })).split(";")[0] ?? "";
-const req = (path: string, method = "GET", body?: unknown) =>
-	new Request(`https://console.example.com${path}`, { method, headers: { cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
+const req = (path: string, method = "GET", body?: unknown, as = cookie) =>
+	new Request(`https://console.example.com${path}`, { method, headers: { cookie: as }, body: body === undefined ? undefined : JSON.stringify(body) });
+/** The same user after Connect Linear with workspace org1. */
+const session = readConsoleSession({ DB: d1(), TOKEN_ENCRYPTION_KEY: KEY }, new Request("https://console.example.com", { headers: { cookie } }));
+if (!session) throw new Error("the test session didn't verify");
+const linearCookie = consoleCookieWithOrg({ DB: d1(), TOKEN_ENCRYPTION_KEY: KEY }, session, "org1").split(";")[0] ?? "";
 
 test("GET /api/activity returns only the repositories the session sees, whatever the filters", async () => {
 	const { env, fetchImpl } = world();
@@ -95,7 +101,7 @@ test("each row carries its links: the task through its integration's describe, t
 		const row = activityRow(e, e.data ?? {}, at + min * 60_000);
 		insert.run(...ACTIVITY_COLUMNS.map((c) => row[c]));
 	}
-	const get = async () => (await (await handleApi(req("/api/activity?scope=all"), env, fetchImpl, auth)).json<{ data: LinkedActivityView[] }>()).data;
+	const get = async (as = linearCookie) => (await (await handleApi(req("/api/activity?scope=all", "GET", undefined, as), env, fetchImpl, auth)).json<{ data: LinkedActivityView[] }>()).data;
 	const byMessage = (data: LinkedActivityView[]) => Object.fromEntries(data.map((r) => [r.message, r.links]));
 	// Linear isn't set up on this relay, so its rows have no task link; GitHub is.
 	env.GITHUB_APP_ID = "1";
@@ -107,6 +113,9 @@ test("each row carries its links: the task through its integration's describe, t
 	});
 	env.LINEAR_CLIENT_ID = "c";
 	assert.deepEqual((await get())[0]?.links.task, { label: "JOP-9", url: null });
+	// Without Connect Linear, the row with no repository isn't the session's (behavior 3).
+	clearVisibleCache();
+	assert.deepEqual((await get(cookie)).map((r) => r.message), ["linear", "github"]);
 });
 
 test("GET /api/activity answers a malformed filter with 400, and needs a session", async () => {

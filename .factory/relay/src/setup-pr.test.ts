@@ -5,6 +5,10 @@ import { StatusError } from "./errors.ts";
 import { mergeBlockers, mergeMethod, mergeSetupPr, openTemplatePr, pointAt, setupPrState, withRelayUrl } from "./setup-pr.ts";
 import { d1, fakeAuth, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
+import { systemAccess } from "./data/access.ts";
+
+/** The tests call the handlers as the entry points do, with a system access. */
+const SYSTEM = systemAccess("test");
 
 const auth = fakeAuth();
 const env = (): TestEnv => ({ DB: d1(), TEMPLATE_TOKEN: "tpl" });
@@ -81,7 +85,7 @@ const posted = (calls: Call[], suffix: string) => calls.find((c) => c.method ===
 
 test("the setup pull request adds both files when neither exists, with the relay URL in the caller", async (t) => {
 	const calls = fakeGitHub(t);
-	const pr = await openTemplatePr(env(), "o/r", "https://feanor.example.workers.dev", auth);
+	const pr = await openTemplatePr(env(), SYSTEM, "o/r", "https://feanor.example.workers.dev", auth);
 	assert.deepEqual(pr, { url: "https://github.com/o/r/pull/7", number: 7 });
 	const tree = posted(calls, "/git/trees")?.tree ?? [];
 	assert.deepEqual(tree.map((e) => e.path), [".github/workflows/factory.yml", ".factory/factory.yaml"]);
@@ -94,13 +98,13 @@ test("the setup pull request adds both files when neither exists, with the relay
 
 test("the setup pull request adds only the missing file and never overwrites", async (t) => {
 	const calls = fakeGitHub(t, { files: { ".factory/factory.yaml": "mine" } });
-	await openTemplatePr(env(), "o/r", "https://feanor.example", auth);
+	await openTemplatePr(env(), SYSTEM, "o/r", "https://feanor.example", auth);
 	assert.deepEqual(posted(calls, "/git/trees")?.tree?.map((e) => e.path), [".github/workflows/factory.yml"]);
 });
 
 test("no pull request is opened when both files exist", async (t) => {
 	const calls = fakeGitHub(t, { files: { ".factory/factory.yaml": "a", ".github/workflows/factory.yml": "b" } });
-	assert.equal(await openTemplatePr(env(), "o/r", "https://feanor.example", auth), null);
+	assert.equal(await openTemplatePr(env(), SYSTEM, "o/r", "https://feanor.example", auth), null);
 	assert.equal(calls.filter((c) => c.method === "POST").length, 0);
 });
 
@@ -124,7 +128,7 @@ const openPr = (extra: Record<string, unknown> = {}) => ({ ...SETUP_PR, state: "
 
 test("existing files are returned read-only beside the template's version", async (t) => {
 	fakeGitHub(t, { files: { ".factory/factory.yaml": "name: Mine\n" } });
-	const s = await setupPrState(env(), "o/r", "https://feanor.example", auth);
+	const s = await setupPrState(env(), SYSTEM, "o/r", "https://feanor.example", auth);
 	assert.equal(s.done, false);
 	const yaml = s.files.find((f) => f.path === ".factory/factory.yaml");
 	assert.deepEqual(yaml, { path: ".factory/factory.yaml", exists: true, content: "name: Mine\n", template: "name: F\nrepositories:\n  - owner: o\n    name: r\n" });
@@ -134,7 +138,7 @@ test("existing files are returned read-only beside the template's version", asyn
 
 test("the step is done when the default branch has both files", async (t) => {
 	fakeGitHub(t, { files: { ".factory/factory.yaml": "a", ".github/workflows/factory.yml": "b" } });
-	const s = await setupPrState(env(), "o/r", undefined, auth);
+	const s = await setupPrState(env(), SYSTEM, "o/r", undefined, auth);
 	assert.equal(s.done, true);
 	assert.equal(s.pr, null);
 });
@@ -145,7 +149,7 @@ test("the newest open setup pull request is shown with its files and blockers", 
 		pr: openPr({ mergeable_state: "blocked" }),
 		rules: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "test" }] } }],
 	});
-	const s = await setupPrState(env(), "o/r", undefined, auth);
+	const s = await setupPrState(env(), SYSTEM, "o/r", undefined, auth);
 	assert.equal(s.pr?.number, 7);
 	assert.equal(s.pr?.mergeableState, "blocked");
 	assert.deepEqual(s.pr?.files, [{ path: ".github/workflows/factory.yml", status: "added", content: ".github/workflows/factory.yml on head" }]);
@@ -179,7 +183,7 @@ test("the merge method prefers squash, then merge, then rebase", () => {
 
 test("merging a clean setup pull request squashes it at the head it was checked at", async (t) => {
 	const calls = fakeGitHub(t, { pr: openPr({ mergeable_state: "clean" }) });
-	assert.deepEqual(await mergeSetupPr(env(), "o/r", 7, auth), { merged: true, sha: "merged" });
+	assert.deepEqual(await mergeSetupPr(env(), SYSTEM, "o/r", 7, auth), { merged: true, sha: "merged" });
 	const put = calls.find((c) => c.method === "PUT");
 	assert.deepEqual(put?.body, { merge_method: "squash", sha: "head" });
 });
@@ -189,7 +193,7 @@ test("a 405 merge response becomes a step error with GitHub's message", async (t
 		pr: openPr({ mergeable_state: "clean" }),
 		merge: Response.json({ message: "Required status check \"test\" is expected." }, { status: 405 }),
 	});
-	await assert.rejects(mergeSetupPr(env(), "o/r", 7, auth), (e: unknown) => {
+	await assert.rejects(mergeSetupPr(env(), SYSTEM, "o/r", 7, auth), (e: unknown) => {
 		assert.ok(e instanceof StatusError);
 		assert.equal(e.status, 409);
 		assert.match(e.message, /GitHub 405: Required status check "test" is expected\./);
@@ -199,9 +203,9 @@ test("a 405 merge response becomes a step error with GitHub's message", async (t
 
 test("a blocked pull request isn't merged, and nor is one that isn't a setup pull request", async (t) => {
 	const calls = fakeGitHub(t, { pr: openPr({ mergeable_state: "blocked" }), rules: [{ type: "pull_request", parameters: { required_approving_review_count: 1 } }] });
-	await assert.rejects(mergeSetupPr(env(), "o/r", 7, auth), (e: unknown) => e instanceof StatusError && e.status === 409 && /1 approving review\./.test(e.message));
+	await assert.rejects(mergeSetupPr(env(), SYSTEM, "o/r", 7, auth), (e: unknown) => e instanceof StatusError && e.status === 409 && /1 approving review\./.test(e.message));
 	assert.equal(calls.filter((c) => c.method === "PUT").length, 0);
 	t.mock.restoreAll();
 	fakeGitHub(t, { pr: openPr({ mergeable_state: "clean", head: { ref: "feature", sha: "x" } }) });
-	await assert.rejects(mergeSetupPr(env(), "o/r", 7, auth), (e: unknown) => e instanceof StatusError && e.status === 400);
+	await assert.rejects(mergeSetupPr(env(), SYSTEM, "o/r", 7, auth), (e: unknown) => e instanceof StatusError && e.status === 400);
 });

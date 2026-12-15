@@ -6,12 +6,13 @@
 // sub-issue of one.
 import { parse } from "../../runner/schemas/parse.ts";
 import type { LinearIssue } from "../../runner/schemas/relay.ts";
-import { agentConfig, linkedOrg } from "./config.ts";
-import { first } from "./db.ts";
+import { agentConfig } from "./config.ts";
+import { linkedOrg } from "./data/linear.ts";
+import { ownsLinearIssue } from "./data/sessions.ts";
 import { errorData, logIn } from "./log.ts";
 import { gql } from "./linear-agent.ts";
-import { AnyRow } from "./schemas/d1.ts";
 import { CurrentIssue } from "./schemas/linear.ts";
+import type { RunAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
@@ -24,10 +25,10 @@ const QUERY = `query($id:String!){issue(id:$id){
 	comments(last:${MAX_COMMENTS}){nodes{body createdAt user{name} botActor{name}}}
 }}`;
 
-export async function handleIssue(request: Request, env: Env, scope: LogScope, repo: string): Promise<Response> {
+export async function handleIssue(request: Request, env: Env, scope: LogScope, access: RunAccess): Promise<Response> {
 	const id = new URL(request.url).searchParams.get("id")?.trim() ?? "";
 	if (!id || id.length > 100) return text("bad request", 400);
-	const link = await linkedOrg(env, repo);
+	const link = await linkedOrg(access, env.DB, access.repo);
 	const cfg = link && (await agentConfig(env, link.linear_org_id));
 	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 403);
 
@@ -40,15 +41,8 @@ export async function handleIssue(request: Request, env: Env, scope: LogScope, r
 	}
 	if (!found) return text("issue not found in the linked workspace", 404);
 	// Only this repository's task issues, their parents and their sub-issues.
-	const related = [found.id, found.parent?.id, ...found.children.nodes.map((c) => c.id)].filter(Boolean);
-	const own = await first(
-		AnyRow,
-		env.DB.prepare("SELECT 1 FROM sessions WHERE repo = ? AND linear_issue_id IN (SELECT value FROM json_each(?)) LIMIT 1").bind(
-			repo,
-			JSON.stringify(related),
-		),
-		"sessions",
-	);
+	const related = [found.id, found.parent?.id, ...found.children.nodes.map((c) => c.id)].filter((id): id is string => Boolean(id));
+	const own = await ownsLinearIssue(access, env.DB, access.repo, related);
 	if (!own) return text("not a task issue of this repository", 403);
 
 	const out: LinearIssue = {

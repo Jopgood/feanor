@@ -1,6 +1,7 @@
 // Add a project (specs/add-a-project.md): the `/api/projects/*` routes, called from api.ts after
-// the console session check. Every route on one repository first asks `canManage`, and a repository
-// the user can't manage is a 404, so whether it exists doesn't leak.
+// the console session check, with the request's `user` access. Every route on one repository needs
+// it in the access's repositories and then asks `canManage`, and a repository the user can't see or
+// manage is a 404, so whether it exists doesn't leak.
 //
 //   GET    /api/projects                              the user's installations and their repositories
 //   GET    /api/projects/:owner/:repo                 the state of every step
@@ -15,16 +16,17 @@
 // The secret's body is never logged and nothing about it is stored.
 import { parse } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
-import { forgetVisible, signInAgain } from "./console-auth.ts";
 import { decrypt } from "./crypto.ts";
-import { all, first } from "./db.ts";
-import { errorText, StatusError } from "./errors.ts";
+import { canSee } from "./data/access.ts";
+import { withInstalledRepo } from "./data/user-access.ts";
+import { installationId } from "./data/installations.ts";
+import { deleteLinks, linkAt, linkedRepos, linksOf, otherOrgLinkCount, saveLink } from "./data/linear.ts";
+import { errorText, signInAgain, StatusError } from "./errors.ts";
 import { errorData, log } from "./log.ts";
 import { installationInfo, installationSettingsUrl, permissionGaps } from "./github-app.ts";
 import { teamsOf } from "./linear-teams.ts";
 import { LinkBody, MergeBody, SECRET_NAMES, SecretBody } from "./schemas/api.ts";
 import type { ConsoleSession } from "./schemas/cookies.ts";
-import { CountRow, InstallationIdRow, LinkRow, RepoRow } from "./schemas/d1.ts";
 import {
 	ErrorBody,
 	RepoPermissions,
@@ -34,6 +36,7 @@ import {
 	UserInstallationRepos,
 } from "./schemas/github.ts";
 import { mergeSetupPr, openTemplatePr, setupPrState } from "./setup-pr.ts";
+import type { UserAccess } from "./types/access.ts";
 import type { Env } from "./types/env.ts";
 import type { PermissionGaps } from "./types/permissions.ts";
 import type { ProjectDeps, ProjectInstallation, ProjectRepo, ProjectState, Step } from "./types/projects.ts";
@@ -84,6 +87,7 @@ const userToken = (env: Env, user: Pick<ConsoleSession, "tok">) => decrypt(env.T
  */
 export async function canManage(
 	env: Env,
+	access: UserAccess,
 	user: Pick<ConsoleSession, "id" | "tok">,
 	repo: string,
 	deps: ProjectDeps,
@@ -95,20 +99,17 @@ export async function canManage(
 	const hit = manage.get(key);
 	let installationId = hit && now - hit.at < MANAGE_TTL_MS ? hit.installationId : undefined;
 	if (installationId === undefined) {
-		installationId = await checkManage(env, user, want, deps);
+		installationId = await checkManage(env, access, user, want, deps);
 		manage.set(key, { at: now, installationId });
 	}
 	if (installationId === null) throw notFound();
 	return { repo: want, installationId };
 }
 
-async function checkManage(env: Env, user: Pick<ConsoleSession, "tok">, repo: string, deps: ProjectDeps): Promise<number | null> {
-	const row = await first(
-		InstallationIdRow,
-		env.DB.prepare("SELECT github_installation_id AS id FROM installations WHERE repo = ?").bind(repo),
-		"installations",
-	);
-	if (!row) return null;
+async function checkManage(env: Env, access: UserAccess, user: Pick<ConsoleSession, "tok">, repo: string, deps: ProjectDeps): Promise<number | null> {
+	const id = await installationId(access, env.DB, repo);
+	if (id === null) return null;
+	const row = { id };
 	const token = await userToken(env, user);
 	try {
 		const mine = await ghGet(deps, token, "/user/installations?per_page=100", UserInstallationList, true);
@@ -124,12 +125,10 @@ async function checkManage(env: Env, user: Pick<ConsoleSession, "tok">, repo: st
 
 // ---------- the repository list (behavior 3) ----------
 
-async function listProjects(env: Env, session: ConsoleSession, deps: ProjectDeps) {
+async function listProjects(env: Env, session: ConsoleSession, access: UserAccess, deps: ProjectDeps) {
 	const token = await userToken(env, session);
 	const mine = await ghGet(deps, token, "/user/installations?per_page=100", UserInstallationList, true);
-	const linked = new Set(
-		(await all(RepoRow, env.DB.prepare("SELECT DISTINCT lower(repo) AS repo FROM links"), "linked repositories")).map((r) => r.repo),
-	);
+	const linked = new Set(await linkedRepos(access, env.DB));
 	const installations: ProjectInstallation[] = mine.installations.map((i) => ({
 		id: i.id,
 		account: i.account?.login ?? null,
@@ -171,34 +170,17 @@ async function step<T>(name: string, load: () => Promise<T>, report: (name: stri
 }
 const failed = <T,>(s: Step<T>): s is { error: string } => typeof s === "object" && s !== null && "error" in s;
 
-const linksOf = (env: Env, org: string, repo: string) =>
-	all(
-		LinkRow,
-		env.DB.prepare("SELECT * FROM links WHERE linear_org_id = ? AND lower(repo) = ? ORDER BY linear_team_id, linear_project_id").bind(org, repo),
-		"links",
-	);
-
-/** Links to `repo` in Linear workspaces other than `org` (all of them without one). */
-async function otherOrgLinks(env: Env, org: string | undefined, repo: string): Promise<number> {
-	const row = await first(
-		CountRow,
-		env.DB.prepare("SELECT count(*) AS n FROM links WHERE lower(repo) = ? AND linear_org_id != ?").bind(repo, org ?? ""),
-		"links count",
-	);
-	return row?.n ?? 0;
-}
-
-async function projectState(env: Env, session: ConsoleSession, repo: string, installationId: number, origin: string, deps: ProjectDeps): Promise<ProjectState> {
+async function projectState(env: Env, session: ConsoleSession, access: UserAccess, repo: string, installationId: number, origin: string, deps: ProjectDeps): Promise<ProjectState> {
 	const report = (name: string, e: unknown) =>
 		log(env, deps.ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't load ${name} for ${repo}`, data: errorData("project state", e) });
 	const permissions = await step("the permissions", async () =>
 		permissionGaps(await installationInfo(env, installationId, deps.fetch, deps.jwt)),
 	report);
 	const [setup, secret, links, others] = await Promise.all([
-		step("the setup pull request", () => setupPrState(env, repo, origin, deps.auth), report),
-		step("the secret", () => secretState(env, repo, permissions, deps), report),
-		session.org ? linksOf(env, session.org, repo) : Promise.resolve([]),
-		otherOrgLinks(env, session.org, repo),
+		step("the setup pull request", () => setupPrState(env, access, repo, origin, deps.auth), report),
+		step("the secret", () => secretState(env, access, repo, permissions, deps), report),
+		session.org ? linksOf(access, env.DB, session.org, repo) : Promise.resolve([]),
+		otherOrgLinkCount(access, env.DB, session.org, repo),
 	]);
 	return {
 		repo,
@@ -213,19 +195,19 @@ async function projectState(env: Env, session: ConsoleSession, repo: string, ins
 }
 
 /** Whether either Claude secret exists. Without Secrets read the Worker can't tell. */
-async function secretState(env: Env, repo: string, permissions: Step<PermissionGaps>, deps: ProjectDeps) {
-	const access = failed(permissions) ? { read: false, write: false } : permissions.secrets;
-	if (!access.read) return { readable: false, writable: false, present: [], done: false };
-	const { token } = await deps.auth(env, repo);
+async function secretState(env: Env, access: UserAccess, repo: string, permissions: Step<PermissionGaps>, deps: ProjectDeps) {
+	const secrets = failed(permissions) ? { read: false, write: false } : permissions.secrets;
+	if (!secrets.read) return { readable: false, writable: false, present: [], done: false };
+	const { token } = await deps.auth(env, access, repo);
 	const list = await ghGet(deps, token, `/repos/${repo}/actions/secrets?per_page=100`, SecretsList);
 	const names: readonly string[] = SECRET_NAMES;
 	const present = list.secrets.map((s) => s.name).filter((n) => names.includes(n));
-	return { readable: true, writable: access.write, present, done: present.length > 0 };
+	return { readable: true, writable: secrets.write, present, done: present.length > 0 };
 }
 
 // ---------- link and unlink (behaviors 5 and 11) ----------
 
-async function link(env: Env, session: ConsoleSession, repo: string, body: unknown): Promise<Response> {
+async function link(env: Env, session: ConsoleSession, access: UserAccess, repo: string, body: unknown): Promise<Response> {
 	const b = parseBody(LinkBody, body, "request body");
 	const org = session.org;
 	if (!org) throw new StatusError(409, "Connect Linear first.");
@@ -234,43 +216,34 @@ async function link(env: Env, session: ConsoleSession, repo: string, body: unkno
 	const project = b.project ?? "";
 	const team = teams.find((t) => t.id === b.team);
 	if (!team || (project && !team.projects.nodes.some((p) => p.id === project))) throw new StatusError(400, "Unknown team or project.");
-	const current = await first(
-		RepoRow,
-		env.DB.prepare("SELECT repo FROM links WHERE linear_org_id = ? AND linear_team_id = ? AND linear_project_id = ?").bind(org, b.team, project),
-		"links",
-	);
+	const current = await linkAt(access, env.DB, org, b.team, project);
 	// One repository per team or project: moving a link needs the user's say-so.
 	if (current && current.repo.toLowerCase() !== repo && b.confirm !== true)
 		return json({ error: `This is linked to ${current.repo}. Move the link from ${current.repo} to ${repo}?`, linkedTo: current.repo }, 409);
-	await env.DB.prepare(
-		`INSERT INTO links (linear_org_id, linear_team_id, linear_project_id, repo) VALUES (?1,?2,?3,?4)
-		 ON CONFLICT(linear_org_id, linear_team_id, linear_project_id) DO UPDATE SET repo = ?4`,
-	).bind(org, b.team, project, repo).run();
-	forgetVisible(session.id);
-	const links = await linksOf(env, org, repo);
+	await saveLink(access, env.DB, org, b.team, project, repo);
+	const links = await linksOf(access, env.DB, org, repo);
 	return json({ links: links.map((l) => ({ team: l.linear_team_id, project: l.linear_project_id })), moved: current && current.repo.toLowerCase() !== repo ? current.repo : null });
 }
 
-async function unlink(env: Env, session: ConsoleSession, repo: string): Promise<Response> {
+async function unlink(env: Env, session: ConsoleSession, access: UserAccess, repo: string): Promise<Response> {
 	const org = session.org;
 	if (!org) throw new StatusError(409, "Connect Linear first.");
-	const r = await env.DB.prepare("DELETE FROM links WHERE linear_org_id = ? AND lower(repo) = ?").bind(org, repo).run();
-	forgetVisible(session.id);
-	return json({ deleted: r.meta.changes ?? 0, otherOrgLinks: await otherOrgLinks(env, org, repo) });
+	const deleted = await deleteLinks(access, env.DB, org, repo);
+	return json({ deleted, otherOrgLinks: await otherOrgLinkCount(access, env.DB, org, repo) });
 }
 
 // ---------- the Claude secret (behavior 7) ----------
 
-async function secretKey(env: Env, repo: string, deps: ProjectDeps): Promise<Response> {
-	const { token } = await deps.auth(env, repo);
+async function secretKey(env: Env, access: UserAccess, repo: string, deps: ProjectDeps): Promise<Response> {
+	const { token } = await deps.auth(env, access, repo);
 	const k = await ghGet(deps, token, `/repos/${repo}/actions/secrets/public-key`, SecretsPublicKey);
 	return json({ key: k.key, key_id: k.key_id });
 }
 
 /** Forwards the sealed value to GitHub as it came. Nothing here logs the body or writes it anywhere. */
-async function setSecret(env: Env, repo: string, body: unknown, deps: ProjectDeps): Promise<Response> {
+async function setSecret(env: Env, access: UserAccess, repo: string, body: unknown, deps: ProjectDeps): Promise<Response> {
 	const b = parseBody(SecretBody, body, "request body");
-	const { token } = await deps.auth(env, repo);
+	const { token } = await deps.auth(env, access, repo);
 	const r = await deps.fetch(`https://api.github.com/repos/${repo}/actions/secrets/${b.name}`, {
 		method: "PUT",
 		headers: { ...GH, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -309,7 +282,7 @@ const PROJECT_ACTIONS: Record<string, string> = {
 	"PUT secret": "project secret",
 };
 
-export async function handleProjects(request: Request, env: Env, session: ConsoleSession, parts: string[], deps: ProjectDeps): Promise<Response> {
+export async function handleProjects(request: Request, env: Env, session: ConsoleSession, access: UserAccess, parts: string[], deps: ProjectDeps): Promise<Response> {
 	const url = new URL(request.url);
 	const method = request.method;
 	if (method !== "GET" && method !== "HEAD") {
@@ -322,21 +295,26 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 		throw notFound();
 	}
 	if (parts.length === 1) {
-		if (method === "GET") return json(await listProjects(env, session, deps));
+		if (method === "GET") return json(await listProjects(env, session, access, deps));
 		throw notFound();
 	}
 	if (parts.length < 3) throw notFound();
-	const { repo, installationId } = await canManage(env, session, `${parts[1]}/${parts[2]}`, deps);
+	const named = `${parts[1]}/${parts[2]}`;
+	if (!REPO.test(named)) throw notFound();
+	// A repository the App was just installed on isn't in the cached list yet: check it once more.
+	const seen = await withInstalledRepo(env, session, access, named, deps.fetch, Date.now(), deps.ctx);
+	if (!canSee(seen, named)) throw notFound();
+	const { repo, installationId } = await canManage(env, seen, session, named, deps);
 	const rest = parts.slice(3).join("/");
 
-	if (method === "GET" && rest === "") return json(await projectState(env, session, repo, installationId, url.origin, deps));
-	if (method === "GET" && rest === "secret-key") return secretKey(env, repo, deps);
+	if (method === "GET" && rest === "") return json(await projectState(env, session, seen, repo, installationId, url.origin, deps));
+	if (method === "GET" && rest === "secret-key") return secretKey(env, seen, repo, deps);
 	if (method === "GET") throw notFound();
 	// A change to the project: each is a console action, with its outcome. The secret's value is never logged.
 	const action = PROJECT_ACTIONS[`${method} ${rest}`];
 	if (!action) throw notFound();
 	try {
-		const r = await changeProject(request, env, session, repo, rest, deps);
+		const r = await changeProject(request, env, session, seen, repo, rest, deps);
 		log(env, deps.ctx, { level: "info", source: "console", kind: "console.action", outcome: "ok", repo, message: `Console ${action} on ${repo}`, data: { action, status: r.status } });
 		return r;
 	} catch (e) {
@@ -351,14 +329,14 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 	}
 }
 
-async function changeProject(request: Request, env: Env, session: ConsoleSession, repo: string, rest: string, deps: ProjectDeps): Promise<Response> {
+async function changeProject(request: Request, env: Env, session: ConsoleSession, access: UserAccess, repo: string, rest: string, deps: ProjectDeps): Promise<Response> {
 	const url = new URL(request.url);
 	const method = request.method;
-	if (method === "PUT" && rest === "link") return link(env, session, repo, await bodyOf(request));
-	if (method === "DELETE" && rest === "link") return unlink(env, session, repo);
+	if (method === "PUT" && rest === "link") return link(env, session, access, repo, await bodyOf(request));
+	if (method === "DELETE" && rest === "link") return unlink(env, session, access, repo);
 	if (method === "POST" && rest === "setup-pr") {
 		try {
-			return json({ pr: await openTemplatePr(env, repo, url.origin, deps.auth) });
+			return json({ pr: await openTemplatePr(env, access, repo, url.origin, deps.auth) });
 		} catch (e) {
 			log(env, deps.ctx, { level: "error", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't open the setup pull request on ${repo}`, data: errorData("setup pr", e) });
 			throw new StatusError(502, `Couldn't open the setup pull request: ${errorText(e)}`);
@@ -367,7 +345,7 @@ async function changeProject(request: Request, env: Env, session: ConsoleSession
 	if (method === "POST" && rest === "setup-pr/merge") {
 		const b = parseBody(MergeBody, await bodyOf(request), "request body");
 		try {
-			return json(await mergeSetupPr(env, repo, b.number, deps.auth));
+			return json(await mergeSetupPr(env, access, repo, b.number, deps.auth));
 		} catch (e) {
 			// 400 and 409 are the step's own errors (not a setup PR, blocked, or refused by GitHub).
 			if (e instanceof StatusError && (e.status === 400 || e.status === 409)) throw e;
@@ -375,6 +353,6 @@ async function changeProject(request: Request, env: Env, session: ConsoleSession
 			throw new StatusError(502, e instanceof StatusError ? e.message : "Couldn't merge the pull request.");
 		}
 	}
-	if (method === "PUT" && rest === "secret") return setSecret(env, repo, await bodyOf(request), deps);
+	if (method === "PUT" && rest === "secret") return setSecret(env, access, repo, await bodyOf(request), deps);
 	throw notFound();
 }

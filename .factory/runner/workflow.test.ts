@@ -122,7 +122,7 @@ test("the runner knows every dispatch type the code sends", () => {
 		for (const f of readdirSync(join(root, dir))) {
 			if (!/\.(m?js|ts)$/.test(f) || f.includes(".test.")) continue;
 			const src = readFileSync(join(root, dir, f), "utf8");
-			for (const m of src.matchAll(/(?:[dD]ispatch\(env, |event_type: )"([a-z-]+)"/g)) if (m[1]) types.add(m[1]);
+			for (const m of src.matchAll(/(?:[dD]ispatch\(env, (?:access, )?|event_type: )"([a-z-]+)"/g)) if (m[1]) types.add(m[1]);
 		}
 	assert.ok(types.has("linear-agent"));
 });

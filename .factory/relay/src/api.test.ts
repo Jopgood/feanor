@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { clearVisibleCache, consoleCookie, readConsoleSession, visibleRepos } from "./console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { clearVisibleCache, visibleRepos } from "./data/user-access.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { writeState } from "../../runner/state.ts";
 import {
@@ -121,7 +122,7 @@ function fakeGitHub({ runs = [], states = {}, files = {} }: FakeOptions = {}): F
 	return { fetchImpl, calls };
 }
 
-const devAuth: AuthFn = async (_env, repo) => ({ repo, token: "tok-secret" });
+const devAuth: AuthFn = async (_env, _access, repo) => ({ repo, token: "tok-secret" });
 // A fake D1: `links` joined with `installations` is one list of repositories.
 const fakeDb = (links: string[]) => rowsDb(links.map((repo) => ({ repo })));
 const KEY = "test-key";
@@ -381,11 +382,15 @@ const sessionOf = async (login: string, id: number) => {
 	return s;
 };
 
-test("visibleRepos: linked and allowed is visible; linked without access and not linked are hidden", async () => {
-	const gh = accessGitHub(["o/r"]);
-	const e = { ...env, DB: fakeDb(["o/r", "o/secret"]) }; // o/unlinked is never in the list
-	assert.deepEqual(await visibleRepos(e, await sessionOf("james", 1), gh.fetchImpl), ["o/r"]);
-	assert.deepEqual(gh.checks.sort(), ["o/r", "o/secret"]);
+test("visibleRepos: installed and writable is visible, with or without a Linear link; installed without access and not installed are hidden", async () => {
+	const gh = accessGitHub(["o/r", "o/unlinked", "o/notinstalled"]);
+	const DB = d1();
+	DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r'), (1, 'o/secret'), (1, 'o/unlinked')");
+	DB.raw.exec("INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES ('org1', 'x')");
+	DB.raw.exec("INSERT INTO links VALUES ('org1', 't1', '', 'o/r'), ('org1', 't2', '', 'o/notinstalled')");
+	const e = { ...env, DB };
+	assert.deepEqual(await visibleRepos(e, await sessionOf("james", 1), gh.fetchImpl), ["o/r", "o/unlinked"]);
+	assert.deepEqual(gh.checks.sort(), ["o/r", "o/secret", "o/unlinked"]);
 });
 
 test("visibleRepos: a repository the user can only read (any public one) is hidden", async () => {
@@ -491,7 +496,7 @@ test("revoked access makes a repository 404 within the cache window", async () =
 test("scoped routes use the repository's own installation token", async () => {
 	const gh = accessGitHub(["o/r", "o/second"], { states });
 	const minted: string[] = [];
-	const auth: AuthFn = async (_e, repo) => (minted.push(repo), { repo, token: `inst-${repo}` });
+	const auth: AuthFn = async (_e, _access, repo) => (minted.push(repo), { repo, token: `inst-${repo}` });
 	const e = { ...env, DB: fakeDb(["o/r", "o/second"]) };
 	const seen: { url: string; auth: string | undefined }[] = [];
 	const fetchImpl: FetchFn = async (url, init) => (seen.push({ url, auth: header(init, "Authorization") }), gh.fetchImpl(url, init));
@@ -571,7 +576,7 @@ test("scope=all: one failing repository gives partial results and an error row",
 
 test("scope=all: a repository that can't mint a token is an error row, the rest still load", async () => {
 	const good = accessGitHub(["o/r", "o/nokey"], { states: { 1: mine(1, "@james") } });
-	const auth: AuthFn = async (_e, repo) => {
+	const auth: AuthFn = async (_e, _access, repo) => {
 		if (repo === "o/nokey") throw new Error("not installed");
 		return { repo, token: "t" };
 	};
@@ -733,7 +738,7 @@ test("the PR panel reads the task's repository in its route, with its installati
 	const gh = fakePr({ repo: "o/second", taskStates: second });
 	const seen: { url: string; auth: string | undefined }[] = [];
 	const fetchImpl: FetchFn = async (url, init) => (header(init, "Authorization") !== "Bearer user-token" && seen.push({ url, auth: header(init, "Authorization") }), gh.fetchImpl(url, init));
-	const auth: AuthFn = async (_e, repo) => ({ repo, token: `inst-${repo}` });
+	const auth: AuthFn = async (_e, _access, repo) => ({ repo, token: `inst-${repo}` });
 	const hosted = { ...env, DB: fakeDb(["o/r", "o/second"]) };
 	const ok = await handleApi(req("/api/repos/o/second/tasks/9/pr"), hosted, fetchImpl, auth);
 	assert.equal((await ok.json<PullRequestPanel>()).pr?.number, 12);
@@ -748,7 +753,7 @@ test("the PR panel reads the task's repository in its route, with its installati
 
 test("POST /api/tasks/:issue/review dispatches github-review to the task's repository", async () => {
 	const gh = fakePr({ taskStates: { ...prStates, 9: { ...prStates[9], outputs: { implement: { pr: "https://github.com/o/second/pull/12" } } } }, repo: "o/second" });
-	const auth: AuthFn = async (_e, repo) => ({ repo, token: "t" });
+	const auth: AuthFn = async (_e, _access, repo) => ({ repo, token: "t" });
 	const hosted = { ...env, DB: fakeDb(["o/r", "o/second"]) };
 	const r = await handleApi(req("/api/repos/o/second/tasks/9/review", "POST", {}), hosted, gh.fetchImpl, auth);
 	assert.equal(r.status, 200);
@@ -778,4 +783,97 @@ test("sending a review is refused with no PR, no review, a closed or fork PR, or
 		assert.equal((await post(gh)).status, status);
 		assert.equal(dispatches(gh), 0);
 	}
+});
+
+// ---------- isolation (specs/data-access-layer.md, Validation: Relay, /api isolation) ----------
+
+test("a user who can push only to A sees no B data through any /api route", async () => {
+	const DB = d1();
+	DB.raw.exec("INSERT INTO installations VALUES (1, 'o/a'), (2, 'o/b')");
+	DB.raw.exec("INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES ('org-a', 'x'), ('org-b', 'x')");
+	DB.raw.exec("INSERT INTO links VALUES ('org-a', 'ta', '', 'o/a'), ('org-b', 'tb', '', 'o/b')");
+	for (const repo of ["o/a", "o/b"]) {
+		DB.raw.exec(`INSERT INTO steps (repo, issue, stage, run_url, preset, worker, model, cost_usd, started_at, duration_ms, result) VALUES ('${repo}', 9, 'triage', 'u', 'p', 'w', 'm', 1, '2026-11-28T10:00:00Z', 1, 'end')`);
+		DB.raw.exec(`INSERT INTO budgets VALUES ('${repo}', 9, 20, '2026-11-28T10:00:00Z')`);
+	}
+	const insert = DB.raw.prepare("INSERT INTO activity (id, at, level, source, kind, outcome, account, repo, issue, stage, message) VALUES (?, ?, 'error', 'runner', 'error', 'failed', ?, ?, ?, 'triage', ?)");
+	insert.run("1", 1, "org-a", "o/a", 9, "row of A");
+	insert.run("2", 2, "org-b", "o/b", 9, "row of B");
+	insert.run("3", 3, "org-b", null, null, "row of B's workspace");
+	insert.run("4", 4, "org-a", null, null, "row of A's workspace");
+	const e: Env = testEnv({ TOKEN_ENCRYPTION_KEY: KEY, DB });
+	const before = ["links", "steps", "budgets", "sessions"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all()));
+
+	// GitHub: the user can push to A only; B's push check is the one call that may name B.
+	const touchedB: string[] = [];
+	const minted: string[] = [];
+	const issues = Object.entries(states).map(([n, state]) => ({ number: Number(n), title: `Task ${n}`, url: `https://github.com/o/a/issues/${n}`, updatedAt: "2026-11-28T10:00:00Z", comments: { nodes: [{ databaseId: 1, body: writeState(state) }] } }));
+	const fetchImpl: FetchFn = async (url, init = {}) => {
+		const path = url.replace("https://api.github.com", "");
+		const body = typeof init.body === "string" ? init.body : "";
+		if (path === "/repos/o/a") return reply({ permissions: { push: true, admin: true } });
+		if (path === "/repos/o/b") return reply({ permissions: { pull: true, push: false } });
+		if (path.includes("o/b") || body.includes('"o"') && body.includes('"b"')) touchedB.push(`${init.method ?? "GET"} ${path}`);
+		if (path === "/graphql") return reply({ data: { repository: { issues: { nodes: issues } } } });
+		if (path.startsWith("/user/installations?")) return reply({ installations: [{ id: 1, account: { login: "o" } }, { id: 2, account: { login: "o" } }] });
+		if (path.startsWith("/user/installations/1/")) return reply({ repositories: [{ full_name: "o/a", permissions: { admin: true } }] });
+		if (path.startsWith("/user/installations/2/")) return reply({ repositories: [{ full_name: "o/b", permissions: { admin: false } }] });
+		if (path.includes("/actions/runs")) return reply({ workflow_runs: [] });
+		return reply({ message: "Not Found" }, false, 404);
+	};
+	const auth: AuthFn = async (_e, _access, repo) => {
+		if (repo.toLowerCase() === "o/b") minted.push(repo);
+		return { repo, token: `inst-${repo}` };
+	};
+	// Connected to A's Linear workspace.
+	const plain = await sessionOf("james", 1);
+	const c = consoleCookieWithOrg(e, plain, "org-a").split(";")[0] ?? "";
+	const call = async (path: string, method = "GET", body?: unknown) => {
+		const r = await handleApi(req(path, method, body, c), e, fetchImpl, auth);
+		return { status: r.status, text: await r.text() };
+	};
+
+	assert.deepEqual(JSON.parse((await call("/api/repos")).text), { repos: ["o/a"] });
+	const all = await call("/api/tasks?scope=all");
+	assert.equal(all.status, 200);
+	assert.ok(!all.text.includes("o/b"), all.text);
+
+	// Every route under B: 404, reads and actions alike, whatever the case.
+	for (const repo of ["o/b", "O/B"]) {
+		for (const path of ["tasks", "tasks/9", "tasks/9/pr", "runs", "blueprint", "automations"])
+			assert.deepEqual(await call(`/api/repos/${repo}/${path}`), { status: 404, text: JSON.stringify({ error: "Not found." }) }, `GET ${repo}/${path}`);
+		for (const action of ["reply", "approve", "retry", "stop", "review"])
+			assert.equal((await call(`/api/repos/${repo}/tasks/9/${action}`, "POST", { text: "x" })).status, 404, `POST ${repo} ${action}`);
+		for (const [method, path, body] of [
+			["GET", ""], ["GET", "/secret-key"], ["PUT", "/link", { team: "tb" }], ["DELETE", "/link"],
+			["POST", "/setup-pr"], ["POST", "/setup-pr/merge", { number: 1 }], ["PUT", "/secret", { name: "ANTHROPIC_API_KEY", encrypted_value: "x", key_id: "k" }],
+		] as [string, string, unknown?][])
+			assert.equal((await call(`/api/projects/${repo}${path}`, method, body)).status, 404, `${method} projects ${repo}${path}`);
+	}
+	// A's own detail has only A's steps.
+	const detail = JSON.parse((await call("/api/repos/o/a/tasks/9")).text) as TaskDetail; // the route's own JSON
+	assert.equal(detail.steps.length, 1);
+
+	// The project list: B is the user's on GitHub, but its link in D1 isn't theirs to see.
+	const projects = JSON.parse((await call("/api/projects")).text) as { repos: { repo: string; linked: boolean }[] }; // the route's own JSON
+	assert.deepEqual(projects.repos.map((r) => [r.repo, r.linked]), [["o/a", true], ["o/b", false]]);
+
+	// The activity log, unfiltered or asking for B, with every filter: A's rows and A's workspace's only.
+	for (const q of ["", "?repo=o/b", "?repo=O/B,o/a", "?issue=9", "?level=error", "?stage=triage", "?_meta=true&size=200", "?direction=prev&cursor=0"]) {
+		const r = await call(`/api/activity${q}`);
+		assert.equal(r.status, 200, q);
+		assert.ok(!r.text.includes("o/b") && !r.text.includes("org-b") && !r.text.includes("row of B"), `${q}: ${r.text}`);
+	}
+	const rows = JSON.parse((await call("/api/activity")).text) as { data: { message: string }[] }; // the route's own JSON
+	// The routes above log rows of their own (o/a's); the seeded ones are these.
+	const seeded = (data: { message: string }[]) => data.map((r) => r.message).filter((m) => m.startsWith("row of"));
+	assert.deepEqual(seeded(rows.data), ["row of A's workspace", "row of A"]);
+	// Without Connect Linear, no row with no repository at all.
+	clearVisibleCache();
+	const unconnected = await handleApi(req("/api/activity", "GET", undefined, await cookieFor("james", 1)), e, fetchImpl, auth);
+	assert.deepEqual(seeded(((await unconnected.json()) as { data: { message: string }[] }).data), ["row of A"]); // the route's own JSON
+
+	assert.deepEqual(touchedB, [], "nothing but the push check asked GitHub about B");
+	assert.deepEqual(minted, [], "no token was minted for B");
+	assert.deepEqual(["links", "steps", "budgets", "sessions"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all())), before, "no B row was written or removed");
 });

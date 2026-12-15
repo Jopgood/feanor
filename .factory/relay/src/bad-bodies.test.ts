@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { clearCache, handleApi } from "./api.ts";
-import { clearVisibleCache, consoleCookie, readConsoleSession } from "./console-auth.ts";
+import { consoleCookie, readConsoleSession } from "./console-auth.ts";
+import { clearVisibleCache } from "./data/user-access.ts";
 import relay from "./index.ts";
 import { d1, reply, rowsDb, testEnv } from "./testing.ts";
 import type { FakeFetch } from "./testing.ts";
@@ -96,7 +97,7 @@ test("/error-monitor: a signed alert that isn't an object is 400; unsigned is 40
 
 const KEY = "test-key";
 const env = testEnv({ TOKEN_ENCRYPTION_KEY: KEY, DB: rowsDb([{ repo: "o/r" }]) });
-const auth = async (_env: unknown, repo: string) => ({ repo, token: "tok" });
+const auth = async (_env: unknown, _access: unknown, repo: string) => ({ repo, token: "tok" });
 const api = async (path: string, init: RequestInit, fetchImpl: FakeFetch, signedIn = true) => {
 	clearCache();
 	clearVisibleCache();

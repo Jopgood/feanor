@@ -5,7 +5,8 @@
 //
 //   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
 //
-// FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 links no repositories,
+// FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 links no repositories to
+// Linear (they still show: a repository is the user's once the App is installed and they can push),
 // FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURES_NO_LINEAR=1 leaves the
 // session without a Linear workspace (Connect Linear), FIXTURE_USER names the fake user.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -257,7 +258,7 @@ const KEY = "fixtures";
 const DB = d1();
 await seedProjects(DB.raw, KEY, !process.env.FIXTURES_NO_REPOS);
 if (!process.env.FIXTURES_EMPTY) seedSteps(DB.raw);
-// The activity log: `/api/activity` runs the relay's SQL (activity-query.ts) over these rows.
+// The activity log: `/api/activity` runs the relay's SQL (data/activity.ts) over these rows.
 if (!process.env.FIXTURES_EMPTY) {
 	const tasks = Object.entries(DATA).flatMap(([repo, { issues }]) =>
 		issues.map((i) => ({
@@ -321,7 +322,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
 	if (url.startsWith("https://api.linear.app/")) return linear();
 	return realFetch(input, init);
 };
-const auth: AuthFn = async (_env, repo) => ({ repo, token: "fixture" });
+const auth: AuthFn = async (_env, _access, repo) => ({ repo, token: "fixture" });
 const port = Number(process.env.PORT ?? 8787);
 createServer(async (req, res) => {
 	const chunks: Buffer[] = [];

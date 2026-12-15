@@ -22,18 +22,20 @@
 import { selectOptions } from "../../runner/activity.ts";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
-import { agentConfig, installationToken, linkedOrg, workspaceFor } from "./config.ts";
-import { first } from "./db.ts";
+import { agentConfig, installationToken, workspaceFor } from "./config.ts";
+import { AccessError, runAccess } from "./data/access.ts";
+import { linkedOrg } from "./data/linear.ts";
+import { agentSessionOf } from "./data/sessions.ts";
 import { handleIssue } from "./issue.ts";
 import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
 import { errorData, logIn, withIds } from "./log.ts";
 import { gql, postActivity } from "./linear-agent.ts";
-import { AgentSessionRow } from "./schemas/d1.ts";
 import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
 import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
 import { handleBudget, handleSteps, handleTrace } from "./steps.ts";
 import { handleSubIssues } from "./sub-issues.ts";
+import type { RunAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
@@ -91,7 +93,7 @@ export async function verifyOidc(
 const UPLOADS = "https://uploads.linear.app/";
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-async function handleAttachment(request: Request, env: Env, scope: LogScope, repo: string): Promise<Response> {
+async function handleAttachment(request: Request, env: Env, scope: LogScope, access: RunAccess): Promise<Response> {
 	const url = new URL(request.url).searchParams.get("url") ?? "";
 	let u: URL;
 	try {
@@ -101,7 +103,7 @@ async function handleAttachment(request: Request, env: Env, scope: LogScope, rep
 	}
 	if (!url.startsWith(UPLOADS) || u.origin !== "https://uploads.linear.app" || u.username || u.password)
 		return text("only Linear upload URLs are fetched", 400);
-	const link = await linkedOrg(env, repo);
+	const link = await linkedOrg(access, env.DB, access.repo);
 	const cfg = link && (await agentConfig(env, link.linear_org_id));
 	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 403);
 	let r: Response;
@@ -142,16 +144,11 @@ export function isFactoryWorkflow(claims: OidcClaims, env: Env): boolean {
 }
 
 /**
- * The repository of a request's verified OIDC token, lowercased; else the response refusing it:
- * 401 without a valid token, 403 for a valid token from any workflow but Feanor's.
+ * The `run` access of a request's verified OIDC token: its repository, lowercased, and its Actions
+ * run. Else the response refusing it: 401 without a valid token, 403 for a valid token from any
+ * workflow but Feanor's.
  */
-async function callerRepo(request: Request, env: Env, scope: LogScope): Promise<string | Response> {
-	const caller = await callerRun(request, env, scope);
-	return caller instanceof Response ? caller : caller.repo;
-}
-
-/** `callerRepo`, with the token's Actions run ID too. */
-async function callerRun(request: Request, env: Env, scope: LogScope): Promise<{ repo: string; runId: string | null } | Response> {
+async function callerAccess(request: Request, env: Env, scope: LogScope): Promise<RunAccess | Response> {
 	const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
 	const claims =
 		bearer &&
@@ -168,77 +165,52 @@ async function callerRun(request: Request, env: Env, scope: LogScope): Promise<{
 		});
 		return text("only the Feanor factory workflow may call the relay", 403);
 	}
-	return { repo: claims.repository.toLowerCase(), runId: claims.run_id === undefined ? null : String(claims.run_id) };
+	return runAccess({ repo: claims.repository, runId: claims.run_id === undefined ? null : String(claims.run_id) });
 }
 
+/** The method each read or write route takes; `message`, `activity` and `state` are posts too, and `activity` is also a read. */
+const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", steps: "GET", trace: "POST", budget: "POST", "sub-issues": "POST", token: "POST" };
+
+/**
+ * Every `/runner` route. The token's `run` access is built once, here, and each route reads and
+ * writes only its repository's rows: a row another repository owns is not found.
+ */
 export async function handleRunner(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
+	try {
+		return await runnerRoute(request, env, body, ctx);
+	} catch (e) {
+		if (e instanceof AccessError) return text("not found", 404);
+		throw e;
+	}
+}
+
+async function runnerRoute(request: Request, env: Env, body: string, ctx?: ExecutionContext): Promise<Response> {
 	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
 	let scope: LogScope = { ctx, source: "runner" };
-	if (route === "attachment") {
-		if (request.method !== "GET") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		scope = withIds(scope, { repo });
-		return handleAttachment(request, env, scope, repo);
-	}
-	if (route === "issue") {
-		if (request.method !== "GET") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		scope = withIds(scope, { repo });
-		return handleIssue(request, env, scope, repo);
-	}
-	if (route === "steps") {
-		if (request.method !== "GET") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		scope = withIds(scope, { repo });
-		return handleSteps(request, env, repo);
-	}
-	if (route === "trace") {
-		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		scope = withIds(scope, { repo });
-		return handleTrace(env, repo, body);
-	}
-	if (route === "budget") {
-		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		scope = withIds(scope, { repo });
-		return handleBudget(env, repo, body);
-	}
-	if (route === "sub-issues") {
-		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		scope = withIds(scope, { repo });
-		return handleSubIssues(env, scope, repo, body);
-	}
+	const method = METHODS[route];
+	const read = route === "activity" && request.method === "GET";
+	if (method === undefined && !read && !["message", "activity", "state"].includes(route)) return text("not found", 404);
+	if (method !== undefined && request.method !== method) return text("method not allowed", 405);
+	const access = await callerAccess(request, env, scope);
+	if (access instanceof Response) return access;
+	const repo = access.repo;
+	if (read) return handleRunnerActivity(request, env, access);
+	scope = withIds(scope, { repo });
+	if (route === "attachment") return handleAttachment(request, env, scope, access);
+	if (route === "issue") return handleIssue(request, env, scope, access);
+	if (route === "steps") return handleSteps(request, env, access);
+	if (route === "trace") return handleTrace(env, access, body);
+	if (route === "budget") return handleBudget(env, access, body);
+	if (route === "sub-issues") return handleSubIssues(env, scope, access, body);
 	if (route === "token") {
-		if (request.method !== "POST") return text("method not allowed", 405);
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		scope = withIds(scope, { repo });
 		try {
 			// Scoped to the token's own repository; never logged.
-			return Response.json({ token: await installationToken(env, repo) }, { headers: { "cache-control": "no-store" } });
+			return Response.json({ token: await installationToken(env, access, repo) }, { headers: { "cache-control": "no-store" } });
 		} catch (e) {
 			logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: `No installation token for ${repo}`, data: errorData("runner token", e) });
 			return text("no installation token for this repository", 404);
 		}
 	}
-	if (route === "activity" && request.method === "GET") {
-		const repo = await callerRepo(request, env, scope);
-		if (repo instanceof Response) return repo;
-		return handleRunnerActivity(request, env, repo);
-	}
-	if (!["message", "activity", "state"].includes(route)) return text("not found", 404);
-	const caller = await callerRun(request, env, scope);
-	if (caller instanceof Response) return caller;
-	const { repo } = caller;
-	scope = withIds(scope, { repo });
 
 	let json: unknown;
 	try {
@@ -247,19 +219,13 @@ export async function handleRunner(request: Request, env: Env, body: string, ctx
 		return text("bad request", 400);
 	}
 	// A log row has a `kind`; a Linear agent activity on the same route has a `type`.
-	if (route === "activity" && typeof json === "object" && json !== null && "kind" in json) return handleRunnerLog(env, ctx, repo, caller.runId, json);
+	if (route === "activity" && typeof json === "object" && json !== null && "kind" in json) return handleRunnerLog(env, ctx, access, json);
 	const issue = Number(parseBody(RunnerBody, json, `runner ${route}`).issue);
 	// The token's repository decides the session: a task in another repo is not found.
-	const session = issue
-		? await first(
-				AgentSessionRow,
-				env.DB.prepare("SELECT linear_issue_id, agent_session_id FROM sessions WHERE repo = ? AND tracking_issue = ?").bind(repo, issue),
-				"sessions",
-			)
-		: null;
+	const session = issue ? await agentSessionOf(access, env.DB, repo, issue) : null;
 	if (!session) return text("no session for this repository and issue", 404);
 	scope = withIds(scope, { issue, integration: "linear", external_session: session.agent_session_id ?? null });
-	const cfg = await agentConfig(env, await workspaceFor(env, repo));
+	const cfg = await agentConfig(env, await workspaceFor(env, access, repo));
 	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 404);
 
 	try {

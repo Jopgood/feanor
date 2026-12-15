@@ -71,7 +71,7 @@ export function reply(data: unknown, ok = true, status = 200): Response {
 /** An `AuthFn` that hands out installation token `token` for any repository. */
 export const fakeAuth =
 	(token = "ghs"): AuthFn =>
-	async (_env, repo) => ({ repo, token });
+	async (_env, _access, repo) => ({ repo, token });
 
 /** An ExecutionContext that keeps what `waitUntil` was given; `settled()` awaits it all. */
 export type FakeCtx = ExecutionContext & { settled(): Promise<unknown[]> };
