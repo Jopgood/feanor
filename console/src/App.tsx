@@ -12,7 +12,7 @@ import { go, useRoute } from "@/hooks/use-route";
 import type { AllTasks, ApiFailure, Automation, Blueprint, RunRow, Task } from "@/lib/api";
 import { usePoll } from "@/lib/poll";
 import { queryClient } from "@/lib/query-client";
-import { formatHash, pageFor, repoApi, visibleRepo } from "@/lib/route";
+import { formatPath, pageFor, repoApi, visibleRepo } from "@/lib/route";
 import { AllRepos, NoAccess, NoRepos } from "@/views/AllRepos";
 import { Tasks } from "@/views/Tasks";
 import { Automations, BlueprintView, Runs } from "@/views/Tables";
@@ -60,7 +60,7 @@ export default function App() {
 	const where = page === "all" ? "All repositories" : page === "add" ? "Add a project" : (repo ?? (route.kind === "repo" ? route.repo : "Not found"));
 	const crumb = page === "repo" ? NAV.find((n) => n.id === view)?.label : page === "all" && allView === "activity" ? "Activity" : null;
 	const loading = page !== "add" && (page === "loading" || (!active.data && !active.error));
-	const openTask = (r: string, n: number) => go(formatHash({ kind: "repo", repo: r, view: "tasks", issue: n, query: "" }));
+	const openTask = (r: string, n: number) => go(formatPath({ kind: "repo", repo: r, view: "tasks", issue: n, query: "" }));
 
 	return (
 		<QueryClientProvider client={queryClient}>

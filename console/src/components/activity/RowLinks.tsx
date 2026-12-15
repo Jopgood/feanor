@@ -26,9 +26,9 @@ export function RowLinks({ row, scoped, repos }: { row: ActivityRow; scoped: boo
 							<dt className="shrink-0 text-muted-foreground">{i.label}</dt>
 							<dd className="min-w-0 truncate font-mono text-xs">
 								{i.href ? (
-									<a className="inline-flex items-center gap-1 text-link hover:underline" href={i.href} {...(i.href.startsWith("#") ? {} : { target: "_blank", rel: "noreferrer" })}>
+									<a className="inline-flex items-center gap-1 text-link hover:underline" href={i.href} {...(i.href.startsWith("/") ? {} : { target: "_blank", rel: "noreferrer" })}>
 										<span className="truncate">{i.value}</span>
-										{!i.href.startsWith("#") && <ExternalLink className="size-3 shrink-0" />}
+										{!i.href.startsWith("/") && <ExternalLink className="size-3 shrink-0" />}
 									</a>
 								) : (
 									i.value

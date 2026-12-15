@@ -22,10 +22,10 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useLoad } from "@/hooks/use-load";
 import { failed, type ProjectState } from "@/lib/api";
-import { formatHash, projectApi } from "@/lib/route";
+import { formatPath, projectApi } from "@/lib/route";
 import { readSecretMark, writeSecretMark } from "@/lib/secret-mark";
 
-/** The flow's page: the repository list at `#/add`, the steps at `#/add/owner/name`. */
+/** The flow's page: the repository list at `/add`, the steps at `/add/owner/name`. */
 export default function AddProject({ repo, onChanged }: { repo: string | null; onChanged: () => void }) {
 	return repo ? <Steps key={repo} repo={repo} onChanged={onChanged} /> : <RepoList />;
 }
@@ -56,7 +56,7 @@ function Steps({ repo, onChanged }: { repo: string; onChanged: () => void }) {
 	return (
 		<div className="max-w-4xl space-y-4 p-6">
 			<div className="flex flex-wrap items-center gap-3">
-				<a className="text-sm text-link hover:underline" href={formatHash({ kind: "add", repo: null })}>
+				<a className="text-sm text-link hover:underline" href={formatPath({ kind: "add", repo: null })}>
 					← All repositories
 				</a>
 				<h1 className="font-mono text-sm font-medium">{shown}</h1>

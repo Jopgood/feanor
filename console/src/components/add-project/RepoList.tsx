@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useLoad } from "@/hooks/use-load";
 import type { ProjectList, ProjectRepo } from "@/lib/api";
-import { formatHash } from "@/lib/route";
+import { formatPath } from "@/lib/route";
 import { cn } from "@/lib/utils";
 import { Loading } from "./Loading";
 import { StepError } from "./StepError";
@@ -67,7 +67,7 @@ function RepoRow({ repo: r }: { repo: ProjectRepo }) {
 	);
 	const cls = "flex items-center gap-3 border-b px-4 py-3 last:border-b-0";
 	return r.admin ? (
-		<a href={formatHash({ kind: "add", repo: r.repo })} className={cn(cls, "hover:bg-accent/60")}>
+		<a href={formatPath({ kind: "add", repo: r.repo })} className={cn(cls, "hover:bg-accent/60")}>
 			{row}
 		</a>
 	) : (

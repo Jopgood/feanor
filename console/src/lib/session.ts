@@ -3,7 +3,7 @@
 
 export const SIGN_OUT = "/console/auth/signout";
 
-/** Where to send the browser to sign in, returning to the same page, view and hash afterwards. */
+/** Where to send the browser to sign in, returning to the same path and query (and any hash) afterwards. */
 export function signInUrl(loc: { pathname: string; search: string; hash: string }) {
 	return `/console/auth/start?next=${encodeURIComponent(loc.pathname + loc.search + loc.hash)}`;
 }

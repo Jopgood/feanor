@@ -421,7 +421,7 @@ async function handleEvent(
 			ignore("team not linked", "warn");
 			await postActivity(cfg.appToken, s.id, {
 				type: "response",
-				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${origin}/#/add), then mention Feanor again.`,
+				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${origin}/add), then mention Feanor again.`,
 			}).catch(() => {});
 			return text("not linked");
 		}

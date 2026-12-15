@@ -4,11 +4,6 @@ import type { FilterState } from "@/lib/activity-schema";
 import { useFilterActions } from "@/lib/store/hooks/useFilterActions";
 import { useFilterState } from "@/lib/store/hooks/useFilterState";
 
-/** Whether the address has a time range, read before the store's first render settles. */
-function addressHasRange(): boolean {
-	return /(?:\?|&)at=/.test(window.location.hash);
-}
-
 /**
  * Live or Refresh every, as one choice kept in `localStorage`. Live is the store's `live` filter and
  * polls for newer rows (the Live button does that); Refresh every calls `refresh` on its interval.
@@ -17,6 +12,8 @@ function addressHasRange(): boolean {
  */
 export function useRefreshEvery(refresh: () => void) {
 	const live = useFilterState<FilterState, boolean>((s) => s.live === true);
+	// A time range in the filters (from the address), which Live would clear.
+	const ranged = useFilterState<FilterState, boolean>((s) => Array.isArray(s.at) && s.at.length > 0);
 	const { setFilters } = useFilterActions<FilterState>();
 	const [choice, setChoice] = React.useState<RefreshChoice>(() => readChoice(localStorage.getItem(REFRESH_KEY)));
 	const keep = React.useCallback((c: RefreshChoice) => {
@@ -24,13 +21,13 @@ export function useRefreshEvery(refresh: () => void) {
 		localStorage.setItem(REFRESH_KEY, c);
 	}, []);
 
-	// Live chosen last time: turn it on, unless the address asks for a time range, which Live clears.
+	// Live chosen last time: turn it on, unless the address sets `live` or a time range, which Live clears.
 	const started = React.useRef(false);
 	React.useEffect(() => {
 		if (started.current) return;
 		started.current = true;
-		if (choice === "live" && !live && !addressHasRange()) setFilters({ live: true });
-	}, [choice, live, setFilters]);
+		if (choice === "live" && !live && !ranged) setFilters({ live: true });
+	}, [choice, live, ranged, setFilters]);
 
 	// The Live button, or a time range or sort that turns Live off, moves the choice with it.
 	const wasLive = React.useRef(live);

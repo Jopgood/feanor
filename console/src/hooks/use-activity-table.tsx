@@ -2,7 +2,7 @@ import * as React from "react";
 import { TaskCell } from "@/components/activity/TaskCell";
 import { TimeSheet } from "@/components/activity/TimeSheet";
 import { type ActivityRow, filterSchema, tableSchema } from "@/lib/activity-schema";
-import { formatQuery } from "@/lib/activity-store";
+import { formatQuery } from "@/lib/activity-query";
 import { autoParser, createDataTableQueryOptions, timestampCursorPagination } from "@/lib/data-table";
 import { applyRenderers, generateColumns, generateFilterFields, generateSheetFields, getDefaultColumnVisibility } from "@/lib/table-schema";
 

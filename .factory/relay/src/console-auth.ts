@@ -212,7 +212,7 @@ export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: F
 
 // ---------- Connect Linear (specs/add-a-project.md, behavior 5) ----------
 
-const ADD = "/#/add";
+const ADD = "/add";
 const page = (body: string, status = 200) =>
 	new Response(
 		`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Connect Linear · Feanor</title>

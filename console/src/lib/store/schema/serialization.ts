@@ -1,4 +1,4 @@
-import type { InferSchemaType, SchemaDefinition } from "./types";
+import type { FieldBuilder, InferSchemaType, SchemaDefinition } from "./types";
 
 /**
  * Get default values from a schema definition
@@ -13,6 +13,39 @@ export function getSchemaDefaults<T extends SchemaDefinition>(
   }
 
   return defaults as InferSchemaType<T>;
+}
+
+/**
+ * Validate and coerce state, returning defaults for invalid values
+ */
+export function validateState<T extends SchemaDefinition>(
+  schema: T,
+  state: unknown,
+): InferSchemaType<T> {
+  const defaults = getSchemaDefaults(schema);
+
+  if (!state || typeof state !== "object") {
+    return defaults;
+  }
+
+  const result: Record<string, unknown> = { ...defaults };
+
+  for (const [key, fieldBuilder] of Object.entries(schema)) {
+    const value = (state as Record<string, unknown>)[key];
+    if (value === undefined) continue;
+
+    // Serialize and re-parse to validate
+    const config = (fieldBuilder as FieldBuilder<unknown>)._config;
+    const serialized = config.serialize(value);
+    const parsed = config.parse(serialized);
+
+    if (parsed !== null) {
+      result[key] = parsed;
+    }
+    // If invalid, default is already in result
+  }
+
+  return result as InferSchemaType<T>;
 }
 
 /**

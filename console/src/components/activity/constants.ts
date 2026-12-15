@@ -1,6 +1,6 @@
 import type { TimelineChartSeries } from "@/components/data-table/data-table-chart/timeline-chart";
-import { type FilterState, filterSchema, LEVELS, LOCAL_KEYS } from "@/lib/activity-schema";
-import { schemaDefaults } from "@/lib/activity-store";
+import { addressSchema, type FilterState, LEVELS } from "@/lib/activity-schema";
+import { schemaDefaults } from "@/lib/activity-query";
 
 /** The timeline chart's series, one per level. */
 export const SERIES: TimelineChartSeries[] = [
@@ -12,7 +12,5 @@ export const SERIES: TimelineChartSeries[] = [
 // The chart stacks the levels in the order the schema lists them.
 if (SERIES.length !== LEVELS.length) throw new Error("every level needs a chart series");
 
-/** The filter state with every filter cleared; the local keys (Live) are left alone. */
-export const CLEARED: Partial<FilterState> = Object.fromEntries(
-	Object.entries(schemaDefaults(filterSchema.definition)).filter(([k]) => !(LOCAL_KEYS as readonly string[]).includes(k)),
-);
+/** The filter state with every filter cleared; Live is left alone. */
+export const CLEARED: Partial<FilterState> = Object.fromEntries(Object.entries(schemaDefaults(addressSchema)).filter(([k]) => k !== "live"));
