@@ -1,5 +1,7 @@
 # Console-first Feanor
 
+> **Partly replaced.** Delivery steps 2 to 4 (connectors, console intake and the GitHub Issues connector) are replaced by [`integrations.md`](integrations.md), which also keeps the GitHub tracking issue for every task. Where the two disagree, `integrations.md` wins. Steps 1 (tasks in D1), 5 (settings in D1) and 6 (`v2`) still stand. Step 1 now runs inside the integrations delivery, after its step 1 and before its step 2.
+
 ## Summary
 Make the console Feanor's home: where tasks are started, followed, approved and tuned. Task state, the conversation and tuned settings move out of the GitHub tracking issue and repository files and into the relay's D1. Linear and GitHub Issues become optional connectors. When one is connected, the tracker holds the issue (what to do), and Feanor mirrors activity, status and pull request links to it. Devin, Factory, Codex and Codegen all work this way (see Decisions). Feanor stays distinct from Linear's own agents because it runs on the user's GitHub Actions and keys, follows the repository's own rules, and keeps its data in the user's relay.
 
