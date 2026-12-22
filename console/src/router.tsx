@@ -1,15 +1,19 @@
 // The console's routes (specs/console-router.md), code-based: the addresses JOP-134 set
 // (specs/console-state.md, Routing), matched and built by TanStack Router. The logic the route
 // options call is in `src/lib/routes.ts`, where Node tests reach it.
-import { createRootRoute, createRoute, createRouter, redirect, useParams } from "@tanstack/react-router";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { createRootRouteWithContext, createRoute, createRouter, redirect, useParams } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { ActivityPage } from "@/components/app/ActivityPage";
 import { apiError, Banner } from "@/components/app/Banner";
 import { Loading } from "@/components/app/Loading";
 import { Shell } from "@/components/app/Shell";
-import { useLost, useRepos, useReport } from "@/hooks/use-repos";
-import type { AllTasks } from "@/lib/api";
-import { usePoll } from "@/lib/poll";
+import { failure } from "@/data/client";
+import { useRepos } from "@/data/repos";
+import { allTasksQuery } from "@/data/tasks";
+import { useLost, useReport } from "@/hooks/use-repos";
+import { prefetchRepo, prefetchTask } from "@/data/prefetch";
+import { queryClient } from "@/lib/query-client";
 import { fromHash, githubNames, issueNumber, parseSearch, repoKey, type Scope, stringifySearch, type View } from "@/lib/routes";
 import { ActivitySearch } from "@/lib/schemas/search";
 import { AllRepos, NoAccess, NoRepos } from "@/views/AllRepos";
@@ -35,7 +39,12 @@ function NotFoundPage() {
 	return <NoAccess repo={null} />;
 }
 
-const rootRoute = createRootRoute({
+/** What every route's options get: the app's query client, for the loaders' prefetches. */
+interface RouterContext {
+	queryClient: QueryClient;
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
 	component: Shell,
 	// Behavior 2: an address that matches no route, inside the sidebar shell.
 	notFoundComponent: NotFoundPage,
@@ -67,15 +76,16 @@ function NoReposPage() {
 /** `/all`: tasks across every visible repository that are waiting, running or failed. */
 function AllTasksPage() {
 	const { repos, error } = useRepos();
-	const all = usePoll<AllTasks>("/api/tasks?scope=all");
-	useReport({ waiting: 0, offline: all.error?.kind === "offline", noAccess: false });
+	const all = useQuery(allTasksQuery());
+	const allError = failure(all.error);
+	useReport({ waiting: 0, offline: allError?.kind === "offline", noAccess: false });
 	return (
 		<>
-			<Banner failure={apiError(all.error, error)} />
+			<Banner failure={apiError(allError, error)} />
 			{repos?.length === 0 && !all.data ? (
 				<NoReposPage />
 			) : all.data && repos ? (
-				<AllRepos data={all.data} repos={repos} refresh={all.refresh} />
+				<AllRepos data={all.data} repos={repos} refresh={all.refetch} />
 			) : (
 				!all.error && <Loading />
 			)}
@@ -106,10 +116,9 @@ const allActivityRoute = createRoute({
 
 /** Add a project, for the repository in the address or the list. */
 function AddPage({ repo }: { repo: string | null }) {
-	const { refresh } = useRepos();
 	return (
 		<Suspense fallback={<Loading />}>
-			<AddProject repo={repo} onChanged={refresh} />
+			<AddProject repo={repo} />
 		</Suspense>
 	);
 }
@@ -132,6 +141,8 @@ const repoRoute = createRoute({
 	path: "/r/$owner/$name",
 	params: { parse: githubNames },
 	staticData: { scope: "repo" },
+	// Behavior 13: start the repository's requests before its views mount, without waiting for them.
+	loader: ({ context, params }) => prefetchRepo(context.queryClient, repoKey(params)),
 	component: RepoLayout,
 });
 
@@ -151,6 +162,7 @@ const taskRoute = createRoute({
 	path: "$issue",
 	params: { parse: issueNumber, stringify: ({ issue }) => ({ issue: String(issue) }) },
 	staticData: { scope: "repo", view: "tasks" },
+	loader: ({ context, params }) => prefetchTask(context.queryClient, repoKey(params), params.issue),
 });
 
 const blueprintRoute = createRoute({ getParentRoute: () => repoRoute, path: "blueprint", staticData: { scope: "repo", view: "blueprint" }, component: RepoBlueprint });
@@ -185,6 +197,9 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
 	routeTree,
+	context: { queryClient },
+	// The loaders only start queries; TanStack Query decides what is fresh, so the router keeps no data of its own.
+	defaultPreloadStaleTime: 0,
 	// Every unmatched address shows the root's page, inside the shell.
 	notFoundMode: "root",
 	// Plain strings, spelled as nuqs spells them: the router never re-encodes the Activity filters.

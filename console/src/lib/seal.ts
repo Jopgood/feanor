@@ -1,6 +1,6 @@
 // Seals the Claude secret in the browser (specs/add-a-project.md, behavior 7): GitHub's public key
 // for the repository, libsodium's sealed box (`crypto_box_seal`), base64 out. The plain value
-// enters this file and nothing else: api.ts only ever sends the body `sealedSecret` returns.
+// enters this file and nothing else: `src/data/projects.ts` only ever sends the body `sealedSecret` returns.
 // libsodium is loaded on first use, so only the Add a project page downloads it.
 
 export const SECRET_NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;

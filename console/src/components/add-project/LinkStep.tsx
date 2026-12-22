@@ -1,11 +1,12 @@
+import { useQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { useLoad } from "@/hooks/use-load";
-import { saveLink, type LinearTeams, type ProjectState } from "@/lib/api";
+import { failure } from "@/data/client";
+import { linearTeamsQuery, type ProjectState, useSaveLink } from "@/data/projects";
 import { Loading } from "./Loading";
 import { errorText } from "./status";
 import { StepError } from "./StepError";
@@ -14,12 +15,15 @@ import { StepError } from "./StepError";
 const WHOLE_TEAM = "whole-team";
 
 /** Step 2 (behavior 5): connect Linear, then link a team or one of its projects. Moving a link asks first. */
-export function LinkStep({ repo, state, onSaved }: { repo: string; state: ProjectState; onSaved: () => Promise<void> }) {
+export function LinkStep({ repo, state }: { repo: string; state: ProjectState }) {
 	const org = state.linear.org;
-	const teams = useLoad<LinearTeams>(org ? "/api/linear/teams" : null);
+	const teams = useQuery({ ...linearTeamsQuery(), enabled: org !== null });
+	const teamsError = failure(teams.error);
+	// Saving invalidates the repository's state, so the new link shows (specs/data-access-layer.md, behavior 12).
+	const saveLink = useSaveLink(repo);
+	const busy = saveLink.isPending;
 	const [team, setTeam] = useState("");
 	const [project, setProject] = useState("");
-	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [move, setMove] = useState<string | null>(null);
 	const id = useId();
@@ -33,7 +37,7 @@ export function LinkStep({ repo, state, onSaved }: { repo: string; state: Projec
 				</Button>
 			</>
 		);
-	if (teams.error) return <StepError error={teams.error.message} onRetry={teams.reload} />;
+	if (teamsError) return <StepError error={teamsError.message} onRetry={() => teams.refetch()} />;
 	const t = teams.data;
 	if (!t) return <Loading />;
 	if (!t.installed)
@@ -54,22 +58,18 @@ export function LinkStep({ repo, state, onSaved }: { repo: string; state: Projec
 	const chosen = t.teams.find((x) => x.id === team);
 
 	async function save(confirm: boolean) {
-		setBusy(true);
 		setError(null);
 		try {
-			const r = await saveLink(repo, { team, project: project || undefined, confirm: confirm || undefined });
-			if ("linkedTo" in r) {
+			const r = await saveLink.mutateAsync({ team, project: project || undefined, confirm: confirm || undefined });
+			if (r.linkedTo !== null) {
 				setMove(r.linkedTo);
 				return;
 			}
 			setMove(null);
 			setTeam("");
 			setProject("");
-			await onSaved();
 		} catch (e) {
 			setError(errorText(e));
-		} finally {
-			setBusy(false);
 		}
 	}
 

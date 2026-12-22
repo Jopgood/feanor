@@ -1,6 +1,6 @@
 // The root route's component: the providers, the sidebar and header, and the matched route below
 // them (or the not-found page). It polls the session and the repository list for every route.
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Outlet, useParams } from "@tanstack/react-router";
 import { NuqsAdapter } from "nuqs/adapters/tanstack-router";
 import { useCallback, useMemo, useState } from "react";
@@ -9,19 +9,29 @@ import { AppSidebar } from "@/components/app/AppSidebar";
 import { NAV } from "@/components/app/nav";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { NO_STATUS, ReposContext, type Shell as ShellValue, ShellContext, type ShellStatus } from "@/hooks/use-repos";
+import { meQuery } from "@/data/me";
+import { useRepos } from "@/data/repos";
+import { NO_STATUS, type Shell as ShellValue, ShellContext, type ShellStatus } from "@/hooks/use-repos";
 import { useWhere } from "@/hooks/use-where";
-import { usePoll } from "@/lib/poll";
 import { queryClient } from "@/lib/query-client";
 import { findRepo } from "@/lib/routes";
 
 // shadcn's SidebarProvider writes its open state to the sidebar_state cookie; read it back on load.
 const initialOpen = () => !/(?:^|; )sidebar_state=false/.test(document.cookie);
 
+/** The root route's component: the query client's provider around the shell. */
 export function Shell() {
-	const me = usePoll<{ user: string | null }>("/api/me");
-	const list = usePoll<{ repos: string[] }>("/api/repos");
-	const repos = list.data?.repos ?? null;
+	return (
+		<QueryClientProvider client={queryClient}>
+			<ShellBody />
+		</QueryClientProvider>
+	);
+}
+
+function ShellBody() {
+	const me = useQuery(meQuery());
+	const list = useRepos();
+	const repos = list.repos;
 	const [status, setStatus] = useState<ShellStatus>(NO_STATUS);
 	const [query, setQuery] = useState("");
 	const report = useCallback((s: ShellStatus) => setStatus(s), []);
@@ -38,26 +48,21 @@ export function Shell() {
 	const crumb = repo ? NAV.find((n) => n.id === view)?.label : scope === "all" && view === "activity" ? "Activity" : null;
 	const offline = status.offline || list.error?.kind === "offline";
 
-	const reposValue = useMemo(() => ({ repos, error: list.error, refresh: list.refresh }), [repos, list.error, list.refresh]);
 	const shell = useMemo<ShellValue>(() => ({ report, setLost, query, setQuery }), [report, query]);
 
 	return (
-		<QueryClientProvider client={queryClient}>
-			<TooltipProvider>
-				<NuqsAdapter>
-					<ReposContext.Provider value={reposValue}>
-						<ShellContext.Provider value={shell}>
-							<SidebarProvider defaultOpen={initialOpen()} className="h-full min-h-0">
-								<AppSidebar where={{ scope, view }} label={where} repo={repo} repos={repos} waiting={status.waiting} user={me.data?.user} />
-								<SidebarInset className="min-w-0 overflow-auto">
-									<AppHeader where={where} crumb={crumb} offline={offline} search={repo && view === "tasks" ? { query, setQuery } : null} />
-									<Outlet />
-								</SidebarInset>
-							</SidebarProvider>
-						</ShellContext.Provider>
-					</ReposContext.Provider>
-				</NuqsAdapter>
-			</TooltipProvider>
-		</QueryClientProvider>
+		<TooltipProvider>
+			<NuqsAdapter>
+				<ShellContext.Provider value={shell}>
+					<SidebarProvider defaultOpen={initialOpen()} className="h-full min-h-0">
+						<AppSidebar where={{ scope, view }} label={where} repo={repo} repos={repos} waiting={status.waiting} user={me.data?.user} />
+						<SidebarInset className="min-w-0 overflow-auto">
+							<AppHeader where={where} crumb={crumb} offline={offline} search={repo && view === "tasks" ? { query, setQuery } : null} />
+							<Outlet />
+						</SidebarInset>
+					</SidebarProvider>
+				</ShellContext.Provider>
+			</NuqsAdapter>
+		</TooltipProvider>
 	);
 }

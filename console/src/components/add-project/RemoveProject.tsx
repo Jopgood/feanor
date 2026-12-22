@@ -3,13 +3,15 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { removeLinks } from "@/lib/api";
+import { useRemoveLinks } from "@/data/projects";
 import { errorText } from "./status";
 
 /** Behavior 11: delete the repository's links in this Linear workspace, behind a confirmation. */
 export function RemoveProject({ repo, links, onRemoved }: { repo: string; links: number; onRemoved: (r: { otherOrgLinks: number }) => void }) {
 	const [open, setOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
+	// Removing invalidates the repository's state and the lists (specs/data-access-layer.md, behavior 12).
+	const removeLinks = useRemoveLinks(repo);
+	const busy = removeLinks.isPending;
 	const [error, setError] = useState<string | null>(null);
 	return (
 		<Dialog open={open} onOpenChange={setOpen}>
@@ -33,16 +35,13 @@ export function RemoveProject({ repo, links, onRemoved }: { repo: string; links:
 						variant="destructive"
 						disabled={busy}
 						onClick={async () => {
-							setBusy(true);
 							setError(null);
 							try {
-								const r = await removeLinks(repo);
+								const r = await removeLinks.mutateAsync();
 								setOpen(false);
 								onRemoved(r);
 							} catch (e) {
 								setError(errorText(e));
-							} finally {
-								setBusy(false);
 							}
 						}}
 					>

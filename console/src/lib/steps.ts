@@ -1,4 +1,4 @@
-import type { TaskStep } from "./api.ts";
+import type { TaskStep } from "../data/steps.ts";
 import { duration } from "./format.ts";
 
 /** A task's totals: cost, time and questions, summed over its steps. */

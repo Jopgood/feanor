@@ -4,7 +4,7 @@ import { StatusBadge } from "@feanor/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { failed, mergeSetupPr, openSetupPr, type SetupFile, type SetupPullRequest, type SetupState, type Step } from "@/lib/api";
+import { failed, type SetupFile, type SetupPullRequest, type SetupState, type Step, useMergeSetupPr, useOpenSetupPr } from "@/data/projects";
 import { FileView } from "./FileView";
 import { errorText } from "./status";
 import { StepError } from "./StepError";
@@ -12,10 +12,13 @@ import { StepError } from "./StepError";
 type Action = "open" | "merge" | "check";
 
 /** Step 3 (behavior 6): open the setup pull request, see its files and blockers, then merge it here. */
-export function SetupStep({ repo, setup, onChanged }: { repo: string; setup: Step<SetupState>; onChanged: () => Promise<void> }) {
+export function SetupStep({ repo, setup, onCheck }: { repo: string; setup: Step<SetupState>; onCheck: () => Promise<unknown> }) {
 	const [busy, setBusy] = useState<Action | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	if (failed(setup)) return <StepError error={setup.error} onRetry={onChanged} />;
+	// Opening and merging invalidate the repository's state and the lists (specs/data-access-layer.md, behavior 12).
+	const openSetupPr = useOpenSetupPr(repo);
+	const mergeSetupPr = useMergeSetupPr(repo);
+	if (failed(setup)) return <StepError error={setup.error} onRetry={onCheck} />;
 
 	const kept = setup.files.filter((f) => f.exists);
 	const missing = setup.files.filter((f) => !f.exists);
@@ -26,7 +29,6 @@ export function SetupStep({ repo, setup, onChanged }: { repo: string; setup: Ste
 		setError(null);
 		try {
 			await run();
-			await onChanged();
 		} catch (e) {
 			setError(errorText(e));
 		} finally {
@@ -41,14 +43,14 @@ export function SetupStep({ repo, setup, onChanged }: { repo: string; setup: Ste
 					<span className="font-mono">{setup.defaultBranch}</span> has {setup.files.map((f) => f.path).join(" and ")}.
 				</p>
 			) : pr ? (
-				<PullRequest pr={pr} busy={busy} onMerge={() => act("merge", () => mergeSetupPr(repo, pr.number))} onCheck={() => act("check", async () => {})} />
+				<PullRequest pr={pr} busy={busy} onMerge={() => act("merge", () => mergeSetupPr.mutateAsync(pr.number))} onCheck={() => act("check", onCheck)} />
 			) : (
 				<div className="space-y-2">
 					<p className="text-sm text-muted-foreground">
 						A pull request adds {missing.map((f) => f.path).join(" and ")} to <span className="font-mono">{setup.defaultBranch}</span>. It never overwrites a file, and you merge it here
 						when it is ready.
 					</p>
-					<Button size="sm" disabled={busy !== null} onClick={() => act("open", () => openSetupPr(repo))}>
+					<Button size="sm" disabled={busy !== null} onClick={() => act("open", () => openSetupPr.mutateAsync())}>
 						{busy === "open" && <Spinner />} Open the setup pull request
 					</Button>
 				</div>

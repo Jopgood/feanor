@@ -1,6 +1,6 @@
 import { CircleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { failed, type PermissionGaps, type Step } from "@/lib/api";
+import { failed, type PermissionGaps, type Step } from "@/data/projects";
 import { StepError } from "./StepError";
 
 /** Behavior 4: what the installation lacks, with a link to accept it. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RunRow } from "./api.ts";
+import type { RunRow } from "../data/runs.ts";
 import { outcomeSeries, statusCounts } from "./charts.ts";
 
 const run = (id: number, status: RunRow["status"], min: number): RunRow => ({

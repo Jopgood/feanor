@@ -1,21 +1,21 @@
+import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { StatusBadge as ToneBadge } from "@feanor/status-badge";
 import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { ApiFailure, TaskDetail } from "@/lib/api";
-import { usePoll } from "@/lib/poll";
-import { repoApi } from "@/lib/api-paths";
+import { type ApiFailure, failure } from "@/data/client";
+import { type TaskDetail, taskQuery } from "@/data/steps";
 import { resultLabel, stepTime, stepTotals, usd } from "@/lib/steps";
 
 /** A task's traced steps: one row per run of a stage, with totals. */
 export function StepsTable({ repo, issue }: { repo: string; issue: number }) {
-	const { data, error } = usePoll<TaskDetail>(repoApi(repo, "tasks", issue));
+	const { data, error } = useQuery(taskQuery(repo, issue));
 	return (
 		<>
 			<Separator />
 			<section className="p-5" aria-label="Steps">
 				<h3 className="mb-2 text-sm font-semibold">Steps</h3>
-				<StepsBody data={data} error={error} />
+				<StepsBody data={data ?? null} error={failure(error)} />
 			</section>
 		</>
 	);

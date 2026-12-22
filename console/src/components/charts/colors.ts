@@ -1,4 +1,5 @@
-import type { RunRow, Status } from "@/lib/api";
+import type { RunRow } from "@/data/runs";
+import type { Status } from "@/data/tasks";
 
 // Chart colours come from the status tokens in index.css, so charts and badges agree.
 export const RUN_STATUS_COLOR: Record<RunRow["status"], string> = {

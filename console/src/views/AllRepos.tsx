@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import type { AllTasks } from "@/lib/api";
+import type { AllTasks } from "@/data/tasks";
 import { ago } from "@/lib/format";
 import { Link } from "@tanstack/react-router";
 import { repoParams } from "@/lib/routes";
@@ -27,7 +27,7 @@ export function NoRepos() {
  * Tasks across every visible repository that are waiting on you, running or failed, each row
  * labelled by its repository. A repository that failed to load gets its own note with a retry.
  */
-export function AllRepos({ data, repos, refresh }: { data: AllTasks; repos: string[]; refresh: () => Promise<void> }) {
+export function AllRepos({ data, repos, refresh }: { data: AllTasks; repos: string[]; refresh: () => Promise<unknown> }) {
 	const [retrying, setRetrying] = useState<string | null>(null);
 	if (repos.length === 0) return <div className="p-6"><NoRepos /></div>;
 
