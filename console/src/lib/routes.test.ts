@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findRepo, fromHash, githubNames, issueNumber, parseSearch, repoParams, stringifySearch, switchTarget } from "./routes.ts";
+import { findRepo, fromHash, githubNames, issueNumber, openTask, parseSearch, repoParams, stringifySearch, switchTarget } from "./routes.ts";
 
 test("old #/ links move to their path, with /r in front of a repository and the query kept", () => {
 	assert.equal(fromHash(""), null);
@@ -83,4 +83,12 @@ test("the query keeps plain strings, and comes back spelled as nuqs wrote it", (
 	}
 	assert.equal(stringifySearch({}), "");
 	assert.equal(stringifySearch({ a: undefined, b: "x" }), "?b=x");
+});
+
+test("the open task is the one the address names, never another in its place", () => {
+	const tasks = [{ issue: 3 }, { issue: 4 }];
+	assert.equal(openTask(tasks, [{ issue: 4 }], 3)?.issue, 3); // hidden by the list's filter, still open
+	assert.equal(openTask(tasks, tasks, 25), null);
+	assert.equal(openTask(tasks, [{ issue: 4 }], null)?.issue, 4);
+	assert.equal(openTask([], [], null), null);
 });

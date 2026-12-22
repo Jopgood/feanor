@@ -17,6 +17,10 @@ export type Source = (typeof SOURCES)[number];
 export const OUTCOMES = ["ok", "skipped", "blocked", "failed", "stopped"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
+/** A watchdog flag's state: open until a later row shows progress on its task, then cleared. */
+export const FLAGS = ["open", "cleared"] as const;
+export type Flag = (typeof FLAGS)[number];
+
 /** Feanor's own short words: an event or action name, a reason from a template. */
 const Word = z.string().max(80);
 const Reason = z.string().max(200);
@@ -125,6 +129,8 @@ export interface ActivityView {
 	cost_usd: number | null;
 	message: string;
 	data: unknown;
+	/** The watchdog flag's state, in the list only; null for a row of any other kind. */
+	flag?: Flag | null;
 }
 
 /** Grouped counts for a checkbox, or bounds for a slider. */

@@ -1,7 +1,7 @@
 // The `/r/$owner/$name` layout route and its views (specs/console-router.md): the access check,
 // the case rewrite, the repository's polls and banner, and the view below them.
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
-import { getRouteApi, Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { getRouteApi, Outlet, useMatch, useNavigate, useParams } from "@tanstack/react-router";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { ActivityPage } from "@/components/app/ActivityPage";
 import { apiError, Banner } from "@/components/app/Banner";
@@ -104,10 +104,11 @@ function Polled<T>({ poll, children }: { poll: UseQueryResult<T>; children: (dat
 	return poll.error ? null : <Loading />;
 }
 
-/** Tasks, with the task in the address (`/tasks/9`) open. */
+/** Tasks, with the task in the address (`/tasks/9`) open, on its Activity tab at `/tasks/9/activity`. */
 export function RepoTasks() {
 	const { repo, tasks, setActionError } = useRepo();
 	const { issue } = useParams({ strict: false });
+	const activity = useMatch({ from: "/r/$owner/$name/tasks/$issue/activity", shouldThrow: false }) !== undefined;
 	const { query } = useShell();
 	const navigate = useNavigate();
 	return (
@@ -119,7 +120,11 @@ export function RepoTasks() {
 					tasks={d.tasks}
 					query={query}
 					selected={issue ?? null}
-					onSelect={(n) => void navigate({ to: "/r/$owner/$name/tasks/$issue", params: { ...repoParams(repo), issue: n } })}
+					tab={activity ? "activity" : "overview"}
+					// Another task opens on the same tab, without this one's filters.
+					onSelect={(n) =>
+						void navigate({ to: activity ? "/r/$owner/$name/tasks/$issue/activity" : "/r/$owner/$name/tasks/$issue", params: { ...repoParams(repo), issue: n } })
+					}
 					onError={setActionError}
 				/>
 			)}

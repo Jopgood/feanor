@@ -23,8 +23,13 @@ const Range = z
 const Int = (digits: number) => z.string().regex(new RegExp(`^\\d{1,${digits}}$`), "must be a whole number").transform(Number);
 
 export const ActivityQuery = z.looseObject({
-	/** `all` for every repository the session sees; it is also what no `repo` means. */
+	/**
+	 * `all` for every repository the session sees; it is also what no `repo` means. `task`, with
+	 * `repo` and `issue`, counts `totalRowCount` over that task's rows only.
+	 */
 	scope: z.string().optional(),
+	/** A watchdog flag's state: `open`, or `cleared` by later progress. Rows of other kinds have none. */
+	flag: List.optional(),
 	level: List.optional(),
 	source: List.optional(),
 	kind: List.optional(),
@@ -44,7 +49,8 @@ export const ActivityQuery = z.looseObject({
 	cursor: Int(16).optional(),
 	direction: z.enum(["next", "prev"]).optional(),
 	size: Int(6).pipe(z.number().int().min(1)).transform((n) => Math.min(n, MAX_SIZE)).optional(),
-	sort: z.literal("at.desc", { error: "only at.desc is supported" }).optional(),
+	/** Newest first (the default), or oldest first for a task's timeline. */
+	sort: z.enum(["at.desc", "at.asc"], { error: "only at.desc and at.asc are supported" }).optional(),
 	_meta: z.enum(["true", "false"]).optional(),
 });
 export type ActivityQuery = z.infer<typeof ActivityQuery>;
@@ -72,6 +78,9 @@ export const ActivityRow = z.looseObject({
 	data: z.string().nullable(),
 });
 export type ActivityRow = z.infer<typeof ActivityRow>;
+
+/** A row of the `GET /api/activity` list: as stored, with its watchdog flag's state. */
+export const ListedRow = z.looseObject({ ...ActivityRow.shape, flag: z.enum(["open", "cleared"]).nullable() });
 
 /** `SELECT <column> AS value, count(*) AS total … GROUP BY <column>`. */
 export const FacetRow = z.looseObject({ value: z.union([z.string(), z.number()]), total: z.number() });

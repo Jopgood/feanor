@@ -57,7 +57,7 @@ It follows the rule in `AGENTS.md`: activity changes on its own schedule, so it 
      Live and Refresh every can't both be on. Both pause while the tab is hidden, and the choice is kept for the next visit.
    - **Timeline chart**, above the table. It shows rows per time bucket, stacked by level. Dragging across it narrows the time range.
    - **Table**, with these columns: Time, Level, Source, Task (`repo#issue`, with the integration's ID when there is one, such as JOP-121), Kind, Message and Duration. It is sorted newest first, loads more rows as you scroll, and renders only the rows on screen.
-   - **Row sheet.** Clicking a row opens a side sheet with every field. It links to the Actions run, the tracking issue, the pull request and the task in its integration (the Linear issue, for example). It also has "Show this task", which filters the view to that task.
+   - **Row sheet.** Clicking a row opens a side sheet with every field. It links to the Actions run, the tracking issue, the pull request and the task in its integration (the Linear issue, for example). "Open task", at its top, opens the task's timeline in the console (behavior 9), when the row has a task. "Filter to this task" filters the view to that task. A task's own timeline has neither.
    - **Empty state.** When nothing matches, the view says so, with one-click ways to widen the time range or clear the filters (like Vercel's "No Runtime Logs in the Last 30 Minutes").
    - **Address.** The filters are kept in the address, so a filtered view can be shared or bookmarked, for example `#/all/activity?level=error&range=24h`.
 9. **Task timeline.** The task detail page gets an Activity tab with the same rows for that task, oldest first: webhook, dispatch, run, stages, gates and errors. Watchdog flags are highlighted. It is live while the task is running.
@@ -132,12 +132,12 @@ Moving the rest of the Linear code behind this interface (webhooks, sign-in, lin
 ### Reading: `GET /api/activity`
 This route implements the data-table-filters list contract (`docs/data-layer`), as plain JSON with ISO timestamps. The console reads it with `autoParser(schema)`.
 - **Query parameters.** A zod schema parses them, and unknown parameters are ignored, as the contract requires.
-  - `scope=all` or `repo=`, as in `/api/tasks`.
-  - Checkbox filters: `level`, `source`, `kind`, `outcome`, `repo` and `stage` (comma lists).
+  - `scope=all` or `repo=`, as in `/api/tasks`. `scope=task`, with `repo` and `issue`, counts `totalRowCount` over that task only.
+  - Checkbox filters: `level`, `source`, `kind`, `outcome`, `repo` and `stage` (comma lists), and `flag` (`open` or `cleared`), a watchdog flag's state, which the relay works out for each listed row.
   - Input filters: `issue`, `external_ref` and `run`.
   - `duration`, a slider written as `min-max`.
   - `at`, a time range written as `from-to` in epoch ms.
-  - `cursor`, `direction` (`next` or `prev`), `size` (default 50, at most 200), `sort` (`at.desc` only for now), and `_meta=false`.
+  - `cursor`, `direction` (`next` or `prev`), `size` (default 50, at most 200), `sort` (`at.desc`, or `at.asc` for a task's timeline), and `_meta=false`.
 - **Response.**
   - `data`.
   - `meta.totalRowCount` and `meta.filterRowCount`.
@@ -167,7 +167,7 @@ This route implements the data-table-filters list contract (`docs/data-layer`), 
   - **Live** uses the `data-table-live` button and `fetchPreviousPage`.
   - **Refresh every** uses `refreshDataTableQuery` on an interval. It is a small `RefreshMenu` (shadcn `dropdown-menu`) next to the `DataTableRefreshButton`.
   - The choice is saved in `localStorage`.
-- **Task timeline and health badge** use the same query options, with `issue` set and with `kind=watchdog.flagged`.
+- **Task timeline** uses the same query options, with `repo`, `issue` and `sort=at.asc` set. **The health badge** counts the rows of `flag=open`, and links to that filter. `kind=watchdog.flagged` would also count flags that were cleared.
 - **Later in the same project:** move `usePoll` and `useLoad` onto TanStack Query (`refetchInterval`, pause while hidden), so the console has one way of fetching. This is its own pull request, as it touches every view.
 - **Fixtures.** The fixtures server seeds a few hundred rows across both fixture repositories: every kind, some errors, and an open watchdog flag. It serves `/api/activity` by running the relay's `activity-query.ts` SQL against `node:sqlite` (built into Node 22) with the migrations applied. `pnpm fixtures` then shows a realistic view, and the SQL is tested on a real SQLite.
 

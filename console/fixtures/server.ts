@@ -266,6 +266,7 @@ if (!process.env.FIXTURES_EMPTY) {
 			issue: i.number,
 			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state.request ?? "")?.[1] ?? (i.state.linear ? `JOP-${i.number}` : null),
 			org: ORG,
+			running: !i.state.waiting && !i.state.failed && !i.state.done,
 		})),
 	);
 	console.log(`Seeded ${seedActivity(DB.raw, tasks, ORG)} activity rows`);

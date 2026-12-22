@@ -12,11 +12,13 @@ const ControlsContext = createContext<ControlsContextType | null>(null);
 export function ControlsProvider({
   children,
   tableId = "default",
+  defaultOpen = true,
 }: {
   children: React.ReactNode;
   tableId?: string;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useLocalStorage(getControlsKey(tableId), true);
+  const [open, setOpen] = useLocalStorage(getControlsKey(tableId), defaultOpen);
 
   return (
     <ControlsContext.Provider value={{ open, setOpen }}>

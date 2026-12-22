@@ -1,6 +1,6 @@
 // Seeded activity for the fixtures server: a few hundred rows over the last week across both
 // fixture repositories, as the relay and the runner would write them. Every kind appears, with
-// some failures and an open watchdog flag. `/api/activity` then runs the relay's own SQL
+// some failures, an open watchdog flag, and two that were cleared. `/api/activity` then runs the relay's own SQL
 // (data/activity.ts) on node:sqlite over these rows, so the view and its filters are realistic.
 // Each entry passes the relay's `checkEntry`, so a seed can't drift from the kinds' schemas.
 import type { DatabaseSync } from "node:sqlite";
@@ -44,7 +44,17 @@ function story(task: SeedTask, start: number, now: number, rand: () => number): 
 	out.push([at(0), { ...ids, level: "info", source, kind: "webhook.received", outcome: "ok", delivery_id: delivery, message: `Received a ${linear ? "Linear AgentSessionEvent (created)" : "GitHub issues (opened)"}`, data: { event: linear ? "AgentSessionEvent" : "issues", action: linear ? "created" : "opened" } }]);
 	const event = linear ? "linear-agent" : "github-issues";
 	out.push([at(800 + rand() * 1500), { ...ids, level: "info", source, kind: "dispatch.sent", outcome: "ok", delivery_id: delivery, message: `Dispatched ${event} to ${task.repo} #${task.issue}`, data: { event_type: event, status: 204 } }]);
+	// A running task's run started late, so the watchdog flagged it; the start cleared the flag.
+	if (task.running)
+		out.push([at(10 * MIN), { ...ids, level: "error", source: "watchdog", kind: "watchdog.flagged", outcome: "failed", message: `No run started for ${task.repo} #${task.issue} within 10 minutes of its dispatch`, data: { cause: "run_not_started" } }]);
 	out.push([at(15_000 + rand() * 30_000), { ...ids, run_id: runId, level: "info", source: "runner", kind: "run.started", outcome: "ok", message: `Run ${runId} started for ${task.repo} #${task.issue}`, data: { event } }]);
+	if (task.running) {
+		// Still going: its first stage is done and the next has started.
+		out.push([at(3_000), { ...ids, run_id: runId, stage: "triage", level: "info", source: "runner", kind: "stage.started", outcome: "ok", message: "Stage triage started", data: { model: "sonnet" } }]);
+		out.push([at(48_000), { ...ids, run_id: runId, stage: "triage", level: "info", source: "runner", kind: "stage.finished", outcome: "ok", duration_ms: 48_000, cost_usd: 0.31, message: "Stage triage finished", data: { result: "ok", model: "sonnet" } }]);
+		out.push([at(3_000), { ...ids, run_id: runId, stage: "implement", level: "info", source: "runner", kind: "stage.started", outcome: "ok", message: "Stage implement started", data: { model: "opus" } }]);
+		return out;
+	}
 	const stages = STAGES.slice(0, 1 + Math.floor(rand() * STAGES.length));
 	let failed = false;
 	let stopped = false;
@@ -91,7 +101,7 @@ export function seedActivity(db: DatabaseSync, tasks: SeedTask[], org: string, n
 		const base = tasks[n % tasks.length];
 		if (!base) continue;
 		const ago = Math.round((60 + rand() * 7 * 24 * 60) * MIN);
-		rows.push(...story({ ...base, issue: 20 + n, ref: base.ref ? `JOP-${200 + n}` : null }, ago, now, rand));
+		rows.push(...story({ ...base, running: false, issue: 20 + n, ref: base.ref ? `JOP-${200 + n}` : null }, ago, now, rand));
 	}
 	// Webhooks before any repository: an unlinked team, a duplicate, and a bad signature.
 	for (let n = 0; n < 6; n++) {

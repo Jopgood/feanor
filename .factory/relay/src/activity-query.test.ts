@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bucketMs, filterWhere } from "./activity-query.ts";
 import { accessWhere } from "./data/access.ts";
-import { activityPage, INSERT_ACTIVITY } from "./data/activity.ts";
+import { activityPage, INSERT_ACTIVITY, OPEN_FLAGS, openFlags } from "./data/activity.ts";
 import { ACTIVITY_COLUMNS, activityRow } from "./log.ts";
 import { parse } from "../../runner/schemas/parse.ts";
 import { ActivityQuery } from "./schemas/activity.ts";
@@ -116,7 +116,7 @@ test("three-pass facets: the duration slider's bounds don't move with its own va
 	// Checkbox facets follow the slider too (pass 3).
 	assert.deepEqual(facet(open, "level"), { info: 3, warn: 2, error: 1 });
 	assert.deepEqual(facet(dragged, "level"), { warn: 1 });
-	assert.deepEqual(Object.keys(metaOf(open).facets).sort(), ["duration_ms", "integration", "kind", "level", "outcome", "repo", "source", "stage"]);
+	assert.deepEqual(Object.keys(metaOf(open).facets).sort(), ["duration_ms", "flag", "integration", "kind", "level", "outcome", "repo", "source", "stage"]);
 });
 
 test("chart buckets follow the range: a minute up to an hour, 15 minutes up to a day, then an hour", async () => {
@@ -178,6 +178,83 @@ test("cursors page back with next and forward with prev, never splitting rows th
 	assert.equal(nothing.prevCursor, T0 + 9 * MIN);
 });
 
+test("sort=at.asc pages oldest first, forward with next and back with prev, never splitting ties", async () => {
+	const mins = [1, 2, 3, 4, 5, 5, 5, 5, 6, 7, 8, 9];
+	const DB = db(mins.map((min) => ({ min, repo: "o/r" })));
+	const seen: string[] = [];
+	let cursor: number | null = null;
+	let pages = 0;
+	do {
+		const params: Record<string, string> = { size: "3", sort: "at.asc" };
+		if (cursor !== null) params.cursor = String(cursor);
+		const l = await page(DB, params);
+		seen.push(...l.data.map((r) => r.id));
+		assert.ok(l.data.length <= 3 || new Set(l.data.map((r) => r.at)).size === 1, "a page over size is one tied group");
+		cursor = l.nextCursor;
+		pages++;
+	} while (cursor !== null && pages < 20);
+	assert.equal(seen.length, 12);
+	assert.deepEqual(seen, [...seen].sort(), "oldest first, ties by ID");
+
+	// prev: the rows before the cursor, still oldest first.
+	const back = await page(DB, { sort: "at.asc", cursor: String(T0 + 6 * MIN), direction: "prev", size: "4" });
+	assert.deepEqual(back.data.map((r) => Date.parse(r.at)), [5, 5, 5, 5].map((m) => T0 + m * MIN));
+	assert.equal(back.nextCursor, null);
+	// The last page has no next.
+	assert.equal((await page(DB, { sort: "at.asc" })).nextCursor, null);
+});
+
+const FLAG_ROW = { kind: "watchdog.flagged", source: "watchdog", level: "error", outcome: "failed", data: { cause: "run_not_started" } } as const;
+
+test("flag=open is the flags with no later ok row on their task or conversation, within the access", async () => {
+	const DB = db([
+		{ min: 1, repo: "o/r", issue: 1, message: "cleared", ...FLAG_ROW },
+		{ min: 2, repo: "o/r", issue: 1, message: "progress", outcome: "ok" },
+		{ min: 3, repo: "o/r", issue: 1, message: "flagged again", ...FLAG_ROW },
+		{ min: 4, repo: "o/r", issue: 2, message: "open", ...FLAG_ROW },
+		// Neither a failure on its task, nor progress on another task, clears it.
+		{ min: 5, repo: "o/r", issue: 2, message: "failure", outcome: "failed" },
+		{ min: 6, repo: "o/r", issue: 3, message: "other task", outcome: "ok" },
+		{ min: 7, repo: "o/secret", issue: 1, message: "secret", ...FLAG_ROW },
+		// No task yet: its conversation clears it.
+		{ min: 8, account: "org1", external_session: "s1", message: "answered", ...FLAG_ROW },
+		{ min: 9, account: "org1", external_session: "s1", message: "reply", outcome: "ok" },
+		{ min: 10, account: "org1", external_session: "s2", message: "unanswered", ...FLAG_ROW },
+	]);
+	const messages = async (params: Record<string, string>, access?: Access) => (await page(DB, params, access)).data.map((r) => r.message);
+	assert.deepEqual(await messages({ flag: "open" }), ["unanswered", "open", "flagged again"]);
+	assert.deepEqual(await messages({ flag: "open", _meta: "false", repo: "o/r" }), ["open", "flagged again"]);
+	assert.deepEqual(await messages({ flag: "cleared" }), ["answered", "cleared"]);
+	assert.deepEqual(await messages({ flag: "open", repo: "o/secret" }), []);
+	assert.deepEqual(await messages({ flag: "open" }, user(["o/secret"])), ["secret"]);
+	assert.equal(metaOf(await page(DB, { flag: "open" })).filterRowCount, 3);
+	// The same rule as the watchdog's own list.
+	assert.deepEqual((await openFlags(user(["o/r"], ["org1"]), DB)).map((r) => r.message), ["unanswered", "open", "flagged again"]);
+	// Every listed row says its state, and the facet counts them.
+	const all = await page(DB);
+	assert.deepEqual(Object.fromEntries(all.data.map((r) => [r.message, r.flag])), {
+		unanswered: "open", reply: null, answered: "cleared", "other task": null, failure: null, open: "open", "flagged again": "open", progress: null, cleared: "cleared",
+	});
+	assert.deepEqual(facet(all, "flag"), { open: 3, cleared: 2 });
+});
+
+test("scope=task counts the total over the task's rows, and only those the access sees", async () => {
+	const DB = db(world);
+	const total = async (params: Record<string, string>) => metaOf(await page(DB, params)).totalRowCount;
+	assert.equal(await total({ scope: "task", repo: "o/r", issue: "1", level: "warn" }), 3);
+	assert.equal(await total({ scope: "task", repo: "o/secret", issue: "1" }), 0);
+	assert.equal(await total({ repo: "o/r", issue: "1" }), 6);
+	assert.equal(await total({ scope: "task" }), 6); // no task named
+});
+
+test("the open flags are found through the (kind, at) index, not by reading the log", () => {
+	const DB = db([]);
+	const seen = accessWhere(user(["o/r"], ["org1"]));
+	const plan = DB.raw.prepare(`EXPLAIN QUERY PLAN SELECT * FROM (${OPEN_FLAGS}) WHERE ${seen.sql}`).all(...seen.params).map((r) => String(r.detail));
+	assert.ok(plan.some((d) => /SEARCH f USING INDEX activity_open/.test(d)), plan.join("\n"));
+	assert.ok(plan.some((d) => /SEARCH a USING INDEX activity_task/.test(d)), plan.join("\n"));
+});
+
 test("_meta=false skips the meta block but still pages", async () => {
 	const DB = db(world);
 	const l = await page(DB, { _meta: "false", size: "2" });
@@ -199,7 +276,7 @@ test("the query parameters: lists, ranges, size and sort", () => {
 	assert.deepEqual(q({ at: "1-2" }).at, { from: 1, to: 2 });
 	assert.equal(q({ size: "1000" }).size, 200);
 	assert.equal(q({ uuid: "x", live: "true" }).size, undefined); // unknown parameters are ignored
-	const bads: Record<string, string>[] = [{ size: "0" }, { issue: "x" }, { duration: "5" }, { sort: "level.asc" }, { direction: "up" }, { cursor: "soon" }];
+	const bads: Record<string, string>[] = [{ size: "0" }, { issue: "x" }, { duration: "5" }, { sort: "level.asc" }, { sort: "at" }, { direction: "up" }, { cursor: "soon" }];
 	for (const bad of bads)
 		assert.throws(() => q(bad), JSON.stringify(bad));
 });

@@ -103,4 +103,6 @@ export interface SeedTask {
 	issue: number;
 	ref: string | null;
 	org: string;
+	/** Its run is still going: its story ends mid-stage. */
+	running: boolean;
 }

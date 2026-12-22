@@ -35,6 +35,14 @@ export function repoParams(repo: string): { owner: string; name: string } {
 	return { owner, name };
 }
 
+/**
+ * The open task: the one the address names, or null when the list doesn't have it, never another
+ * task in its place. With no task in the address, the first one shown.
+ */
+export function openTask<T extends { issue: number }>(tasks: readonly T[], shown: readonly T[], selected: number | null): T | null {
+	return (selected === null ? shown[0] : tasks.find((t) => t.issue === selected)) ?? null;
+}
+
 /** The repository the address names, spelled as the API spells it, or null for "no access". Owner and name match without case, as on GitHub. */
 export function findRepo(repos: readonly string[], owner: string, name: string): string | null {
 	const want = `${owner}/${name}`.toLowerCase();

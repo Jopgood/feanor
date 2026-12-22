@@ -7,9 +7,9 @@
 // pass 3 adds the slider and gives the rows, the counts, the checkbox facets and the chart. Lists
 // are bound as one JSON array and read with `json_each`, so a long list stays one parameter (D1
 // allows 100 per query). The fixtures server runs this same SQL on node:sqlite.
-import { activityView, and, bucketMs, chartPoints, CHECKBOX_COLUMNS, DEFAULT_SIZE, filterWhere, SLIDER_COLUMN } from "../activity-query.ts";
+import { activityView, and, bucketMs, chartPoints, CHECKBOX_COLUMNS, DEFAULT_SIZE, filterWhere, FLAG_COLUMN, inList, SLIDER_COLUMN } from "../activity-query.ts";
 import { all, first } from "../db.ts";
-import { ActivityRow, AtRow, BoundsRow, ChartRow, FacetRow, TaskRefRow } from "../schemas/activity.ts";
+import { ActivityRow, AtRow, BoundsRow, ChartRow, FacetRow, ListedRow, TaskRefRow } from "../schemas/activity.ts";
 import type { ActivityQuery } from "../schemas/activity.ts";
 import { AnyRow, CountRow } from "../schemas/d1.ts";
 import type { Access } from "../types/access.ts";
@@ -29,20 +29,40 @@ export async function insertActivity(access: Access, db: D1Database, row: Activi
 	await db.prepare(INSERT_ACTIVITY).bind(...ACTIVITY_COLUMNS.map((c) => row[c])).run();
 }
 
+// ---------- watchdog flags ----------
+
+/**
+ * Whether `f` (an `activity` row's alias or table name) has had progress since: a later row on the
+ * same task (its repository and issue, else its conversation) with outcome `ok`, such as the run
+ * starting or a reply. Two lookups rather than one OR, so a task's uses its (repo, issue, at) index.
+ */
+const progressSince = (f: string) => `(EXISTS (SELECT 1 FROM activity a WHERE a.repo = ${f}.repo AND a.issue = ${f}.issue AND a.at > ${f}.at AND a.outcome = 'ok')
+	OR (${f}.issue IS NULL AND ${f}.external_session IS NOT NULL
+		AND EXISTS (SELECT 1 FROM activity a WHERE a.external_session = ${f}.external_session AND a.at > ${f}.at AND a.outcome = 'ok')))`;
+
+/** A listed row's watchdog flag: `open`, `cleared`, or NULL for a row of any other kind. */
+const FLAG = `CASE WHEN activity.kind <> 'watchdog.flagged' THEN NULL WHEN ${progressSince("activity")} THEN 'cleared' ELSE 'open' END`;
+
+/** The flag filter. Naming the kind first reads only the flags, through the (kind, at) index. */
+function flagWhere(q: ActivityQuery): Sql[] {
+	if (!q.flag?.length) return [];
+	return [{ sql: "kind = 'watchdog.flagged'", params: [] }, inList(FLAG, q.flag)];
+}
+
 // ---------- GET /api/activity ----------
 
-/** The meta block: counts, facets and chart data. */
-async function meta(db: D1Database, q: ActivityQuery, access: Sql, pass2: Sql, pass3: Sql): Promise<ActivityMeta> {
+/** The meta block: counts, facets and chart data. `unfiltered` is what `totalRowCount` counts. */
+async function meta(db: D1Database, q: ActivityQuery, unfiltered: Sql, pass2: Sql, pass3: Sql): Promise<ActivityMeta> {
 	const count = (where: Sql) =>
 		first(CountRow, prepare(db, `SELECT count(*) AS n FROM activity WHERE ${where.sql}`, where.params), "activity count").then((r) => r?.n ?? 0);
-	const facet = async (column: string): Promise<[string, Facet]> => {
+	const facet = async (column: string, where = pass3, value = column): Promise<[string, Facet]> => {
 		const rows = await all(
 			FacetRow,
 			prepare(
 				db,
-				`SELECT ${column} AS value, count(*) AS total FROM activity WHERE ${pass3.sql} AND ${column} IS NOT NULL
-				 GROUP BY ${column} ORDER BY total DESC, value LIMIT ${FACET_LIMIT}`,
-				pass3.params,
+				`SELECT ${value} AS value, count(*) AS total FROM activity WHERE ${where.sql} AND ${value} IS NOT NULL
+				 GROUP BY 1 ORDER BY total DESC, value LIMIT ${FACET_LIMIT}`,
+				where.params,
 			),
 			`activity facet ${column}`,
 		);
@@ -63,9 +83,9 @@ async function meta(db: D1Database, q: ActivityQuery, access: Sql, pass2: Sql, p
 	};
 
 	const [totalRowCount, filterRowCount, facets, bounds, span] = await Promise.all([
-		count(access),
+		count(unfiltered),
 		count(pass3),
-		Promise.all(CHECKBOX_COLUMNS.map(facet)),
+		Promise.all([...CHECKBOX_COLUMNS.map((column) => facet(column)), facet(FLAG_COLUMN, and([{ sql: "kind = 'watchdog.flagged'", params: [] }, pass3]), FLAG)]),
 		slider(),
 		range(),
 	]);
@@ -87,23 +107,26 @@ async function meta(db: D1Database, q: ActivityQuery, access: Sql, pass2: Sql, p
 }
 
 /**
- * One page of the activity `access` sees, newest first. `next` pages go back in time from `cursor`,
- * `prev` pages forward from it (Live). A page never splits rows that share one `at`, since the next
- * page reads strictly before it: it ends before such a group, or, when the group fills the page,
- * returns it whole. `_meta=false` skips the meta block.
+ * One page of the activity `access` sees, newest first, or oldest first with `sort=at.asc`. `next`
+ * pages go on in that order from `cursor`, `prev` pages the other way (Live, newest first). A page
+ * never splits rows that share one `at`, since the next page reads strictly past it: it ends before
+ * such a group, or, when the group fills the page, returns it whole. `_meta=false` skips the meta block.
  */
 export async function activityPage(access: Access, db: D1Database, q: ActivityQuery, now: number = Date.now()): Promise<ActivityList> {
 	const seen = accessWhere(access);
-	const { other, slider } = filterWhere(q);
+	const { other: stored, slider } = filterWhere(q);
+	const other = [...stored, ...flagWhere(q)];
 	const pass2 = and([seen, ...other]);
 	const pass3 = and([seen, ...other, ...slider]);
 	const size = q.size ?? DEFAULT_SIZE;
 	const prev = q.direction === "prev";
 	const cursor = q.cursor;
+	// Whether this page reads forward in time: oldest first, or newest first read backwards.
+	const forward = (q.sort === "at.asc") !== prev;
 
-	const where = cursor === undefined ? pass3 : and([pass3, { sql: prev ? "at > ?" : "at < ?", params: [cursor] }]);
-	const order = prev ? "at ASC, id ASC" : "at DESC, id DESC";
-	const rows = await all(ActivityRow, prepare(db, `SELECT * FROM activity WHERE ${where.sql} ORDER BY ${order} LIMIT CAST(? AS INTEGER)`, [...where.params, size + 1]), "activity");
+	const where = cursor === undefined ? pass3 : and([pass3, { sql: forward ? "at > ?" : "at < ?", params: [cursor] }]);
+	const order = forward ? "at ASC, id ASC" : "at DESC, id DESC";
+	const rows = await all(ListedRow, prepare(db, `SELECT *, ${FLAG} AS flag FROM activity WHERE ${where.sql} ORDER BY ${order} LIMIT CAST(? AS INTEGER)`, [...where.params, size + 1]), "activity");
 
 	let page = rows.slice(0, size);
 	const more = rows.length > size;
@@ -112,20 +135,21 @@ export async function activityPage(access: Access, db: D1Database, q: ActivityQu
 		while (page.length && page[page.length - 1]?.at === boundary) page.pop();
 		if (!page.length) {
 			const tied = and([where, { sql: "at = ?", params: [boundary] }]);
-			page = await all(ActivityRow, prepare(db, `SELECT * FROM activity WHERE ${tied.sql} ORDER BY ${order}`, tied.params), "activity tied rows");
+			page = await all(ListedRow, prepare(db, `SELECT *, ${FLAG} AS flag FROM activity WHERE ${tied.sql} ORDER BY ${order}`, tied.params), "activity tied rows");
 		}
 	}
 	if (prev) page.reverse();
 
-	const newest = page[0]?.at;
-	const oldest = page[page.length - 1]?.at;
+	const start = page[0]?.at;
+	const end = page[page.length - 1]?.at;
+	const task = q.scope === "task" && q.repo && q.issue !== undefined ? filterWhere({ repo: q.repo, issue: q.issue }).other : [];
 	return {
 		data: page.map(activityView),
-		meta: q._meta === "false" ? {} : await meta(db, q, and([seen]), pass2, pass3),
-		// Older rows remain only when this page stopped short of them.
-		nextCursor: !prev && more && oldest !== undefined ? oldest : null,
+		meta: q._meta === "false" ? {} : await meta(db, q, and([seen, ...task]), pass2, pass3),
+		// Rows remain past this page only when it stopped short of them.
+		nextCursor: !prev && more && end !== undefined ? end : null,
 		// An empty page keeps the cursor it was asked from, so a Live poll that found nothing asks again from there.
-		prevCursor: newest ?? cursor ?? now,
+		prevCursor: start ?? cursor ?? now,
 	};
 }
 
@@ -194,14 +218,8 @@ export const WATCHDOG_RULES = {
 	AND ${flaggedSince("w", "request_unanswered", "f.external_session = w.external_session")}`,
 } as const;
 
-/**
- * The flags still open: a flag is open until a later row on the same task (its repository and
- * issue, else its conversation) has outcome `ok`, such as the run starting or a reply.
- */
-export const OPEN_FLAGS = `SELECT f.* FROM activity f WHERE f.kind = 'watchdog.flagged'
-	AND NOT EXISTS (SELECT 1 FROM activity a WHERE a.at > f.at AND a.outcome = 'ok' AND (
-		(f.issue IS NOT NULL AND a.repo = f.repo AND a.issue = f.issue)
-		OR (f.issue IS NULL AND f.external_session IS NOT NULL AND a.external_session = f.external_session)))`;
+/** The flags still open: no progress on their task since (`progressSince`), the same rule as the list's `flag=open`. */
+export const OPEN_FLAGS = `SELECT f.* FROM activity f WHERE f.kind = 'watchdog.flagged' AND NOT ${progressSince("f")}`;
 
 /**
  * `sql`'s rows that `access` sees, in `order`. The rule's placeholders are numbered (?1…?n), and

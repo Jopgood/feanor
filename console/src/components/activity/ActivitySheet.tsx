@@ -4,17 +4,20 @@ import { DataTableSheetDetails } from "@/components/data-table/data-table-sheet/
 import { MemoizedDataTableSheetContent } from "@/components/data-table/data-table-sheet/data-table-sheet-content";
 import type { SheetField } from "@/components/data-table/types";
 import type { ActivityRow } from "@/lib/activity-schema";
-import { RowLinks } from "./RowLinks";
+import { OpenTask, RowLinks } from "./RowLinks";
 
-/** The row sheet: every field of the selected row, then its links and "Show this task". */
+/** The row sheet: "Open task", every field of the selected row, then its links and "Filter to this task". */
 export function ActivitySheet({
 	fields,
 	scoped,
+	timeline = false,
 	repos,
 	metadata,
 }: {
 	fields: SheetField<ActivityRow>[];
 	scoped: boolean;
+	/** In a task's own timeline, which already shows only that task. */
+	timeline?: boolean;
 	repos: readonly string[];
 	metadata: { totalRows: number; filterRows: number; totalRowsFetched: number };
 }) {
@@ -26,8 +29,9 @@ export function ActivitySheet({
 	}, [key, isLoading, table]);
 	return (
 		<DataTableSheetDetails title={row ? row.kind : undefined} titleClassName="font-mono">
+			{row && !timeline && <OpenTask row={row} repos={repos} />}
 			<MemoizedDataTableSheetContent table={table} data={row} filterFields={filterFields} fields={fields} metadata={metadata} />
-			{row && <RowLinks row={row} scoped={scoped} repos={repos} />}
+			{row && <RowLinks row={row} scoped={scoped} timeline={timeline} repos={repos} />}
 		</DataTableSheetDetails>
 	);
 }
