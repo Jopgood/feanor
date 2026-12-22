@@ -222,3 +222,28 @@ test("a refused review, a bad signature and a failed dispatch each write their r
 	assert.equal(JSON.parse(String(rows[2]?.data)).reason, "bot reviewer");
 	assert.equal(JSON.parse(String(rows[4]?.data)).status, 500);
 });
+
+test("a review's dispatch is tagged with where its task came from", async (t) => {
+	const tags = (e: TestEnv) => ({ ...e.DB.raw.prepare("SELECT integration, account, external_ref, external_session FROM activity WHERE kind = 'dispatch.sent' AND source = 'github'").get() });
+	const issues = { 5: { comments: [stateComment(task())] } };
+	const linear = env();
+	linear.DB.raw.exec("INSERT INTO sessions VALUES ('L1', 'o/r', 5, 'sess1')");
+	linear.DB.raw.exec("INSERT INTO activity (id, at, level, source, kind, outcome, integration, account, external_ref, repo, issue, message) VALUES ('01', 1, 'info', 'linear', 'dispatch.sent', 'ok', 'linear', 'org1', 'JOP-1', 'o/r', 5, 'm')");
+	mockGithub(t, { issues });
+	assert.equal((await post(linear, payload())).status, 202);
+	assert.deepEqual(tags(linear), { integration: "linear", account: "org1", external_ref: "JOP-1", external_session: "sess1" });
+
+	const github = env();
+	mockGithub(t, { issues });
+	assert.equal((await post(github, payload())).status, 202);
+	assert.deepEqual(tags(github), { integration: "github", account: null, external_ref: null, external_session: null });
+
+	// A lookup that fails is a warning; the review still goes to its task.
+	const broken = env();
+	broken.DB.raw.exec("DROP TABLE sessions");
+	const calls = mockGithub(t, { issues });
+	assert.equal((await post(broken, payload())).status, 202);
+	assert.equal(dispatches(calls).length, 1);
+	assert.equal(tags(broken).integration, "github");
+	assert.equal(broken.DB.raw.prepare("SELECT level FROM activity WHERE kind = 'error'").get()?.level, "warn");
+});

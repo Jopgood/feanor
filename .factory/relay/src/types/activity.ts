@@ -106,6 +106,12 @@ export interface LogScope {
 	ids?: ActivityIds;
 }
 
+/** Writes a webhook delivery's own rows: that it arrived, and why it needs nothing done. */
+export interface WebhookRows {
+	received(level: Level): void;
+	ignored(reason: string, level: Level): void;
+}
+
 // ---------- GET /api/activity (the data-table-filters list shape) ----------
 
 /** A row as `/api/activity` sends it: `at` as ISO, `data` parsed. */

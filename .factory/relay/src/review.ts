@@ -14,6 +14,7 @@ import { errorData, logIn, withIds } from "./log.ts";
 import { SubmittedReviewEvent } from "./schemas/github-webhooks.ts";
 import type { PullRequestReviewEvent } from "./schemas/github-webhooks.ts";
 import { Issue, IssueComments, Issues, ReviewComments } from "./schemas/github.ts";
+import { taskIds } from "./task-ids.ts";
 import type { Access } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
@@ -131,6 +132,12 @@ export async function handleReview(
 		const issue = await taskForPullRequest(env, access, repo, pr, get);
 		if (!issue) return ignored("no task");
 		scope = withIds(scope, { issue });
+		// The rows from here on name the task's origin. Not knowing it doesn't hold up the review.
+		try {
+			scope = withIds(scope, await taskIds(env, access, repo, issue));
+		} catch (e) {
+			logIn(env, scope, { kind: "error", level: "warn", outcome: "failed", message: "Couldn't look up where a reviewed task came from", data: errorData("review task ids", e) });
+		}
 		const res = await sendDispatch(env, access, "github-review", {
 			issue, pr: pr.number, review: r.id, reviewer: r.user.login, state: r.state, repo,
 		}, repo, scope);

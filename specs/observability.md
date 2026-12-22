@@ -107,7 +107,7 @@ CREATE INDEX activity_open ON activity (kind, at); -- the watchdog's lookups
   - `gate.blocked` and `budget.blocked` when those stop a stage.
 
   A new last step in `.github/workflows/factory.yml`, `Report run end` (`if: always()`), posts `run.finished` with `job.status`. That covers success, failure, cancellation (Stop) and timeout. If the relay can't be reached, the run still ends normally.
-- **Runner: `GET /runner/activity?issue=`.** This gives a task's recent rows, for behavior 11. It uses the same OIDC check and the repository from the token.
+- **Runner: `GET /runner/activity?issue=`.** This gives a task's recent rows, for behavior 11. It uses the same OIDC check and the repository from the token. The runner keeps the `warn` and `error` rows and the stops, which are `info`. A reply that restarts a failed, stopped or dead task counts as a retry.
 
 ### Integrations
 Observability is the first part of Feanor built so that Linear is one integration among several rather than part of its core. Today Linear code runs through the relay and the runner. For example, `linear-agent.ts`, `config.ts`, `console-auth.ts`, `projects.ts` and `runner.ts` in the relay, and `run-stage.ts` and `linear-issue.ts` in the runner, mention it 20 to 56 times each. This spec doesn't move that code. It adds the seam that the move will use, and uses it only for observability:

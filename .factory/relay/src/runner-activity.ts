@@ -10,29 +10,15 @@
 // its own records, so the runner's body never reaches a message.
 import { activityView } from "./activity-query.ts";
 import { parseBody } from "./body.ts";
-import { runStartedAt, stoppedSince, taskActivity, taskRef } from "./data/activity.ts";
-import { agentSessionOf } from "./data/sessions.ts";
+import { runStartedAt, stoppedSince, taskActivity } from "./data/activity.ts";
 import { checkEntry, log } from "./log.ts";
 import { RunnerActivityQuery, RunnerLog } from "./schemas/runner.ts";
+import { taskIds } from "./task-ids.ts";
 import type { RunAccess } from "./types/access.ts";
 import type { ActivityIds, Level, Outcome, UncheckedEntry } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
 
 const text = (s: string, status = 200) => new Response(s, { status });
-
-/** The IDs the relay already holds for a task's integration: its Linear session, else GitHub. */
-async function taskIds(env: Env, access: RunAccess, issue: number): Promise<ActivityIds> {
-	const session = await agentSessionOf(access, env.DB, access.repo, issue);
-	if (!session) return { integration: "github" };
-	// The identifier and workspace are on the task's earlier rows (its webhook and dispatch).
-	const known = await taskRef(access, env.DB, access.repo, issue);
-	return {
-		integration: "linear",
-		external_session: session.agent_session_id ?? null,
-		external_ref: known?.external_ref ?? null,
-		account: known?.account ?? null,
-	};
-}
 
 /** `run.finished`'s outcome and level from the job's status: a cancel after a stop is `stopped`. */
 async function runEnd(env: Env, access: RunAccess, issue: number, status: string, now: number): Promise<{ outcome: Outcome; level: Level; said: string }> {
@@ -55,7 +41,7 @@ export async function handleRunnerLog(env: Env, ctx: ExecutionContext | undefine
 	const repo = access.repo;
 	const task = `${repo} #${p.issue}`;
 	const stage = p.stage ? `\`${p.stage}\`` : "a stage";
-	const ids: ActivityIds = { ...(await taskIds(env, access, p.issue)), repo, issue: p.issue, run_id: access.runId, stage: p.stage ?? null };
+	const ids: ActivityIds = { ...(await taskIds(env, access, repo, p.issue)), repo, issue: p.issue, run_id: access.runId, stage: p.stage ?? null };
 	const base = { ...ids, source: "runner" as const, kind: p.kind, data: p.data, duration_ms: p.duration_ms ?? null, cost_usd: p.cost_usd ?? null };
 	let entry: UncheckedEntry;
 	switch (p.kind) {
