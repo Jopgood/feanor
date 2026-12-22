@@ -2,8 +2,8 @@
 // It says what the list endpoint computes, so the data-table-filters conformance check can hold it
 // to that: `pnpm --filter @dtf/registry conformance <relay>/api/activity/schema` in a clone of
 // openstatusHQ/data-table-filters. The console's own schema (step 3) describes the same columns.
-import { CHECKBOX_COLUMNS, DEFAULT_SIZE, SLIDER_COLUMN } from "./activity-query.ts";
-import { KINDS, LEVELS, OUTCOMES, SOURCES } from "./types/activity.ts";
+import { CHECKBOX_COLUMNS, DEFAULT_SIZE, FLAG_COLUMN, SLIDER_COLUMN } from "./activity-query.ts";
+import { FLAGS, KINDS, LEVELS, OUTCOMES, SOURCES } from "./types/activity.ts";
 
 type Filter = { type: "input" | "checkbox" | "slider" | "timerange"; options?: { label: string; value: string }[]; unit?: string };
 
@@ -46,6 +46,7 @@ export const ACTIVITY_MANIFEST = {
 			column("stage", "string", "Stage", "text", { type: "checkbox" }),
 			column("run_id", "string", "Run", "code", { type: "input" }),
 			column(SLIDER_COLUMN, "number", "Duration", "number", { type: "slider", unit: "ms" }),
+			column(FLAG_COLUMN, "enum", "Watchdog flag", "badge", { type: "checkbox", options: options(FLAGS) }, { enumValues: [...FLAGS] }),
 			column("message", "string", "Message", "text", null),
 		],
 	},
@@ -53,7 +54,7 @@ export const ACTIVITY_MANIFEST = {
 	rowLabel: "{kind} · {message}",
 	capabilities: {
 		facets: true,
-		facetedColumns: [...CHECKBOX_COLUMNS, SLIDER_COLUMN],
+		facetedColumns: [...CHECKBOX_COLUMNS, FLAG_COLUMN, SLIDER_COLUMN],
 		totalRowCount: true,
 		filterRowCount: true,
 		chart: true,

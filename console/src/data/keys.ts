@@ -21,6 +21,8 @@ export const keys = {
 		task: (issue: number) => ["repo", lower(repo), "task", issue] as const,
 		/** A task's pull request. */
 		pr: (issue: number) => ["repo", lower(repo), "task", issue, "pr"] as const,
+		/** A task's timeline: its activity, oldest first. */
+		activity: (issue: number) => ["repo", lower(repo), "task", issue, "activity"] as const,
 		runs: () => ["repo", lower(repo), "runs"] as const,
 		blueprint: () => ["repo", lower(repo), "blueprint"] as const,
 		automations: () => ["repo", lower(repo), "automations"] as const,
@@ -37,4 +39,6 @@ export const keys = {
 	},
 	/** The Activity table's pages for one repository, or every visible one (`null`). */
 	activity: (repo: string | null) => ["activity", repo === null ? "all" : lower(repo)] as const,
+	/** The open watchdog flags of one repository, or every visible one (`null`), for the sidebar's badge. */
+	openFlags: (repo: string | null) => ["open-flags", repo === null ? "all" : lower(repo)] as const,
 };

@@ -8,8 +8,8 @@ import type { ActivityRow, FilterState } from "@/lib/activity-schema";
 import { useFilterActions } from "@/lib/store/hooks/useFilterActions";
 import { CLEARED } from "./constants";
 
-/** The row's links (the Actions run, the tracking issue, the pull request, the task), and "Show this task". */
-export function RowLinks({ row, scoped, repos }: { row: ActivityRow; scoped: boolean; repos: readonly string[] }) {
+/** The row's links (the Actions run, the tracking issue, the pull request, the task), and "Show this task" unless it is in that task's timeline. */
+export function RowLinks({ row, scoped, timeline, repos }: { row: ActivityRow; scoped: boolean; timeline: boolean; repos: readonly string[] }) {
 	const { setFilters } = useFilterActions<FilterState>();
 	const repo = apiRepo(row.repo, repos);
 	const issue = row.issue ?? null;
@@ -48,7 +48,7 @@ export function RowLinks({ row, scoped, repos }: { row: ActivityRow; scoped: boo
 					))}
 				</dl>
 			)}
-			{issue !== null && row.repo && (
+			{!timeline && issue !== null && row.repo && (
 				<Button
 					variant="outline"
 					size="sm"

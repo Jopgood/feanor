@@ -113,6 +113,8 @@ interface DataTableInfiniteProps<TData extends RowData> {
   renderLiveRow?: (props?: {
     row: Row<DataTableFeatures, TData>;
   }) => React.ReactNode;
+  /** Local change (Feanor): whether the filter panel starts open, until the user opens or closes it. */
+  defaultControlsOpen?: boolean;
   // Used to store column order and visibility in local storage for specific data-table namespace
   tableId?: string;
   // Optional slots for extensibility
@@ -149,6 +151,7 @@ export function DataTableInfinite<TData extends RowData>({
   getFacetedMinMaxValues,
   renderLiveRow,
   tableId = "infinite",
+  defaultControlsOpen,
   commandSlot,
   sheetSlot,
   toolbarActions,
@@ -333,6 +336,7 @@ export function DataTableInfinite<TData extends RowData>({
   return (
     <DataTableProvider
       tableId={tableId}
+      defaultControlsOpen={defaultControlsOpen}
       table={table}
       columns={columns}
       filterFields={filterFields}

@@ -1,8 +1,10 @@
 import { ExternalLink, MoreHorizontal, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { lazy, Suspense, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import { EmptyState } from "@/components/blueprint/EmptyState";
 import { StatusCountRow } from "@/components/charts/StatusCountRow";
+import { Loading } from "@/components/app/Loading";
 import { StatusBadge } from "@/components/status";
 import { StatusBadge as ToneBadge } from "@feanor/status-badge";
 import { Button } from "@/components/ui/button";
@@ -11,13 +13,20 @@ import { StepsTable } from "@/components/StepsTable";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { type ApiFailure, failure } from "@/data/client";
 import { type StageStatus, type Task, type TaskAction, useTaskAction } from "@/data/tasks";
 import { statusCounts } from "@/lib/charts";
 import { ago, speaker } from "@/lib/format";
+import { repoParams } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+
+// Loaded on its own, as the Activity view is (ActivityPage.tsx), so the task page doesn't grow by the table.
+const TaskTimeline = lazy(() => import("@/components/activity/TaskTimeline").then((m) => ({ default: m.TaskTimeline })));
+
+/** The open task's tab, from the address. */
+export type TaskTab = "overview" | "activity";
 
 const TABS = [
 	{ id: "all", label: "All" },
@@ -40,6 +49,7 @@ export function Tasks({
 	tasks,
 	query,
 	selected,
+	tab: taskTab,
 	onSelect,
 	onError,
 }: {
@@ -47,6 +57,7 @@ export function Tasks({
 	tasks: Task[];
 	query: string;
 	selected: number | null;
+	tab: TaskTab;
 	onSelect: (issue: number) => void;
 	onError: (e: ApiFailure | null) => void;
 }) {
@@ -116,6 +127,7 @@ export function Tasks({
 						key={task.issue}
 						repo={repo}
 						task={task}
+						tab={taskTab}
 						draft={drafts[task.issue] ?? ""}
 						setDraft={(v) => setDrafts((d) => ({ ...d, [task.issue]: v }))}
 						onError={onError}
@@ -131,12 +143,14 @@ export function Tasks({
 function Detail({
 	repo,
 	task,
+	tab,
 	draft,
 	setDraft,
 	onError,
 }: {
 	repo: string;
 	task: Task;
+	tab: TaskTab;
 	draft: string;
 	setDraft: (v: string) => void;
 	onError: (e: ApiFailure | null) => void;
@@ -157,6 +171,8 @@ function Detail({
 
 	const runCount = new Set(task.runs.map((r) => r.url)).size;
 	const outputs = Object.entries(task.outputs).filter(([, o]) => o && Object.keys(o).length > 0);
+
+	const params = { ...repoParams(repo), issue: task.issue };
 
 	return (
 		<Card className="overflow-hidden">
@@ -196,95 +212,120 @@ function Detail({
 				</div>
 			</div>
 
-			<PullRequestPanel repo={repo} issue={task.issue} onError={onError} />
-			<StepsTable repo={repo} issue={task.issue} />
+			{/* The tabs are links, so each has an address; Enter follows the focused one. */}
+			<Tabs value={tab} activationMode="manual" className="gap-0">
+				<TabsList variant="line" className="h-10 w-full justify-start px-4">
+					<TabsTrigger value="overview" asChild className="flex-none">
+						<Link to="/r/$owner/$name/tasks/$issue" params={params}>
+							Overview
+						</Link>
+					</TabsTrigger>
+					<TabsTrigger value="activity" asChild className="flex-none">
+						<Link to="/r/$owner/$name/tasks/$issue/activity" params={params} search={{}}>
+							Activity
+						</Link>
+					</TabsTrigger>
+				</TabsList>
+				<TabsContent value="activity" className="border-t">
+					<Suspense fallback={<Loading />}>
+						{/* A fixed height: the table scrolls inside it, under its toolbar. */}
+						<div className="h-[calc(100svh-18rem)] min-h-[480px] *:h-full">
+							<TaskTimeline repo={repo} issue={task.issue} running={task.status === "running"} />
+						</div>
+					</Suspense>
+				</TabsContent>
+				<TabsContent value="overview">
+					<PullRequestPanel repo={repo} issue={task.issue} onError={onError} />
+					<StepsTable repo={repo} issue={task.issue} />
 
-			<Separator />
-			<div className="flex">
-				<div className="min-w-0 flex-1 space-y-5 p-5">
-					{task.thread.length === 0 && <p className="text-muted-foreground">No messages yet.</p>}
-					{task.thread.map((m, i) => {
-						const who = speaker(m.from, m.text);
-						const factory = m.from.startsWith("factory/");
-						return (
-							<div key={i} className="flex gap-3">
-								<div
-									className={cn(
-										"flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-medium",
-										factory ? "bg-primary text-primary-foreground" : "bg-accent text-muted-foreground",
-									)}
-								>
-									{factory ? "F" : who.name[0]?.toUpperCase()}
-								</div>
-								<div className="min-w-0">
-									<div className="text-xs font-semibold">
-										{who.name}
-										{m.unposted && <span className="ml-2 font-normal text-muted-foreground">not posted</span>}
+					<Separator />
+					<div className="flex">
+						<div className="min-w-0 flex-1 space-y-5 p-5">
+							{task.thread.length === 0 && <p className="text-muted-foreground">No messages yet.</p>}
+							{task.thread.map((m, i) => {
+								const who = speaker(m.from, m.text);
+								const factory = m.from.startsWith("factory/");
+								return (
+									<div key={i} className="flex gap-3">
+										<div
+											className={cn(
+												"flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-medium",
+												factory ? "bg-primary text-primary-foreground" : "bg-accent text-muted-foreground",
+											)}
+										>
+											{factory ? "F" : who.name[0]?.toUpperCase()}
+										</div>
+										<div className="min-w-0">
+											<div className="text-xs font-semibold">
+												{who.name}
+												{m.unposted && <span className="ml-2 font-normal text-muted-foreground">not posted</span>}
+											</div>
+											<div className="md mt-1 text-[15px] leading-relaxed break-words">
+												<Markdown>{who.text}</Markdown>
+											</div>
+										</div>
 									</div>
-									<div className="md mt-1 text-[15px] leading-relaxed break-words">
-										<Markdown>{who.text}</Markdown>
-									</div>
-								</div>
-							</div>
-						);
-					})}
+								);
+							})}
 
-					{task.status === "waiting" && (
-						<Gate task={task} draft={draft} setDraft={setDraft} busy={busy} run={run} />
-					)}
-					{task.status === "failed" && <Failure task={task} busy={busy} run={run} />}
-				</div>
+							{task.status === "waiting" && (
+								<Gate task={task} draft={draft} setDraft={setDraft} busy={busy} run={run} />
+							)}
+							{task.status === "failed" && <Failure task={task} busy={busy} run={run} />}
+						</div>
 
-				<aside className="w-[260px] shrink-0 space-y-5 border-l p-5">
-					<h3 className="text-sm font-semibold">Outputs</h3>
-					{outputs.length === 0 && <p className="text-sm text-muted-foreground">Nothing produced yet.</p>}
-					{outputs.map(([stage, o]) => (
-						<div key={stage} className="space-y-2">
-							<div className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">{stage}</div>
-							{Object.entries(o).map(([k, v]) => (
-								<div key={k}>
-									<div className="font-mono text-xs text-muted-foreground">{k}</div>
-									<div className="line-clamp-4 text-sm break-words">
-										<Value v={v} />
-									</div>
+						<aside className="w-[260px] shrink-0 space-y-5 border-l p-5">
+							<h3 className="text-sm font-semibold">Outputs</h3>
+							{outputs.length === 0 && <p className="text-sm text-muted-foreground">Nothing produced yet.</p>}
+							{outputs.map(([stage, o]) => (
+								<div key={stage} className="space-y-2">
+									<div className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">{stage}</div>
+									{Object.entries(o).map(([k, v]) => (
+										<div key={k}>
+											<div className="font-mono text-xs text-muted-foreground">{k}</div>
+											<div className="line-clamp-4 text-sm break-words">
+												<Value v={v} />
+											</div>
+										</div>
+									))}
 								</div>
 							))}
-						</div>
-					))}
-					<div>
-						<h3 className="mb-2 text-sm font-semibold">Runs</h3>
-						{task.runs.length === 0 && <p className="text-sm text-muted-foreground">No runs yet.</p>}
-						{task.runs.map((r, i) => (
-							<a
-								key={i}
-								href={r.url}
-								target="_blank"
-								rel="noreferrer"
-								className="flex items-center justify-between border-b py-2 text-sm last:border-b-0 hover:underline"
-							>
-								<span>{r.stage ?? "run"}</span>
-								<ExternalLink className="size-3.5 text-muted-foreground" />
-							</a>
-						))}
+							<div>
+								<h3 className="mb-2 text-sm font-semibold">Runs</h3>
+								{task.runs.length === 0 && <p className="text-sm text-muted-foreground">No runs yet.</p>}
+								{task.runs.map((r, i) => (
+									<a
+										key={i}
+										href={r.url}
+										target="_blank"
+										rel="noreferrer"
+										className="flex items-center justify-between border-b py-2 text-sm last:border-b-0 hover:underline"
+									>
+										<span>{r.stage ?? "run"}</span>
+										<ExternalLink className="size-3.5 text-muted-foreground" />
+									</a>
+								))}
+							</div>
+							<div className="space-y-1 text-xs text-muted-foreground">
+								<a className="block hover:underline" href={task.url} target="_blank" rel="noreferrer">
+									GitHub issue #{task.issue}
+								</a>
+								<div>Cost so far ${task.costUsd.toFixed(2)}</div>
+							</div>
+							{task.status === "running" && (
+								<Button
+									variant="danger"
+									className="w-full"
+									disabled={busy}
+									onClick={() => window.confirm("Stop this task? The running workflow is cancelled.") && run("stop")}
+								>
+									Stop task
+								</Button>
+							)}
+						</aside>
 					</div>
-					<div className="space-y-1 text-xs text-muted-foreground">
-						<a className="block hover:underline" href={task.url} target="_blank" rel="noreferrer">
-							GitHub issue #{task.issue}
-						</a>
-						<div>Cost so far ${task.costUsd.toFixed(2)}</div>
-					</div>
-					{task.status === "running" && (
-						<Button
-							variant="danger"
-							className="w-full"
-							disabled={busy}
-							onClick={() => window.confirm("Stop this task? The running workflow is cancelled.") && run("stop")}
-						>
-							Stop task
-						</Button>
-					)}
-				</aside>
-			</div>
+				</TabsContent>
+			</Tabs>
 		</Card>
 	);
 }

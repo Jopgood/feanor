@@ -16,15 +16,17 @@ const HOUR = 60 * MINUTE;
 export const CHECKBOX_COLUMNS = ["level", "source", "kind", "outcome", "integration", "repo", "stage"] as const;
 /** The slider's column; its facet is its bounds. */
 export const SLIDER_COLUMN = "duration_ms";
+/** The watchdog flag's state: a checkbox filter with a facet, computed in data/activity.ts rather than stored. */
+export const FLAG_COLUMN = "flag";
 
-const inList = (column: string, values: string[]): Sql => ({ sql: `${column} IN (SELECT value FROM json_each(?))`, params: [JSON.stringify(values)] });
+export const inList = (column: string, values: string[]): Sql => ({ sql: `${column} IN (SELECT value FROM json_each(?))`, params: [JSON.stringify(values)] });
 /** `parts` joined with AND, each in parentheses; none is every row. */
 export const and = (parts: Sql[]): Sql => ({
 	sql: parts.length ? parts.map((p) => `(${p.sql})`).join(" AND ") : "1 = 1",
 	params: parts.flatMap((p) => p.params),
 });
 
-/** The filters as SQL, split by pass: everything but the slider, and the slider. */
+/** The stored columns' filters as SQL, split by pass: everything but the slider, and the slider. */
 export function filterWhere(q: ActivityQuery): { other: Sql[]; slider: Sql[] } {
 	const other: Sql[] = [];
 	for (const column of CHECKBOX_COLUMNS) {
@@ -69,7 +71,7 @@ export function chartPoints(rows: z.infer<typeof ChartRow>[], from: number, to: 
 }
 
 /** A stored row as the list sends it. */
-export function activityView(row: ActivityRow): ActivityView {
+export function activityView<R extends ActivityRow>(row: R): R & ActivityView {
 	let data: unknown = null;
 	try {
 		data = row.data ? JSON.parse(row.data) : null;

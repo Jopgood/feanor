@@ -10,11 +10,14 @@ import { RowLinks } from "./RowLinks";
 export function ActivitySheet({
 	fields,
 	scoped,
+	timeline = false,
 	repos,
 	metadata,
 }: {
 	fields: SheetField<ActivityRow>[];
 	scoped: boolean;
+	/** In a task's own timeline, which already shows only that task. */
+	timeline?: boolean;
 	repos: readonly string[];
 	metadata: { totalRows: number; filterRows: number; totalRowsFetched: number };
 }) {
@@ -27,7 +30,7 @@ export function ActivitySheet({
 	return (
 		<DataTableSheetDetails title={row ? row.kind : undefined} titleClassName="font-mono">
 			<MemoizedDataTableSheetContent table={table} data={row} filterFields={filterFields} fields={fields} metadata={metadata} />
-			{row && <RowLinks row={row} scoped={scoped} repos={repos} />}
+			{row && <RowLinks row={row} scoped={scoped} timeline={timeline} repos={repos} />}
 		</DataTableSheetDetails>
 	);
 }

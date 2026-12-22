@@ -132,12 +132,12 @@ Moving the rest of the Linear code behind this interface (webhooks, sign-in, lin
 ### Reading: `GET /api/activity`
 This route implements the data-table-filters list contract (`docs/data-layer`), as plain JSON with ISO timestamps. The console reads it with `autoParser(schema)`.
 - **Query parameters.** A zod schema parses them, and unknown parameters are ignored, as the contract requires.
-  - `scope=all` or `repo=`, as in `/api/tasks`.
-  - Checkbox filters: `level`, `source`, `kind`, `outcome`, `repo` and `stage` (comma lists).
+  - `scope=all` or `repo=`, as in `/api/tasks`. `scope=task`, with `repo` and `issue`, counts `totalRowCount` over that task only.
+  - Checkbox filters: `level`, `source`, `kind`, `outcome`, `repo` and `stage` (comma lists), and `flag` (`open` or `cleared`), a watchdog flag's state, which the relay works out for each listed row.
   - Input filters: `issue`, `external_ref` and `run`.
   - `duration`, a slider written as `min-max`.
   - `at`, a time range written as `from-to` in epoch ms.
-  - `cursor`, `direction` (`next` or `prev`), `size` (default 50, at most 200), `sort` (`at.desc` only for now), and `_meta=false`.
+  - `cursor`, `direction` (`next` or `prev`), `size` (default 50, at most 200), `sort` (`at.desc`, or `at.asc` for a task's timeline), and `_meta=false`.
 - **Response.**
   - `data`.
   - `meta.totalRowCount` and `meta.filterRowCount`.
@@ -167,7 +167,7 @@ This route implements the data-table-filters list contract (`docs/data-layer`), 
   - **Live** uses the `data-table-live` button and `fetchPreviousPage`.
   - **Refresh every** uses `refreshDataTableQuery` on an interval. It is a small `RefreshMenu` (shadcn `dropdown-menu`) next to the `DataTableRefreshButton`.
   - The choice is saved in `localStorage`.
-- **Task timeline and health badge** use the same query options, with `issue` set and with `kind=watchdog.flagged`.
+- **Task timeline** uses the same query options, with `repo`, `issue` and `sort=at.asc` set. **The health badge** counts the rows of `flag=open`, and links to that filter. `kind=watchdog.flagged` would also count flags that were cleared.
 - **Later in the same project:** move `usePoll` and `useLoad` onto TanStack Query (`refetchInterval`, pause while hidden), so the console has one way of fetching. This is its own pull request, as it touches every view.
 - **Fixtures.** The fixtures server seeds a few hundred rows across both fixture repositories: every kind, some errors, and an open watchdog flag. It serves `/api/activity` by running the relay's `activity-query.ts` SQL against `node:sqlite` (built into Node 22) with the migrations applied. `pnpm fixtures` then shows a realistic view, and the SQL is tested on a real SQLite.
 

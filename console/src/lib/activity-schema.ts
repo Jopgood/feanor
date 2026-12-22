@@ -35,6 +35,8 @@ export const tableSchema = createTableSchema({
 	outcome: facet().label("Outcome").display("badge").hidden().sheet(),
 	repo: facet().label("Repository").hidden().sheet(),
 	stage: facet().label("Stage").hidden().sheet(),
+	// A watchdog flag's state, which the relay works out for each listed row: the health badge links to `flag=open`.
+	flag: col.enum(["open", "cleared"]).label("Watchdog flag").display("badge").filterable("checkbox").hidden().sheet(),
 	integration: facet().label("Integration").hidden().sheet(),
 	external_ref: col.string().label("External ID").display("code").filterable("input").hidden().sheet(),
 	run_id: col.string().label("Run").display("code").filterable("input").hidden().sheet(),
@@ -80,6 +82,16 @@ export const STATE_KEYS = new Set(["sort", "uuid", "live", "cursor", "direction"
 
 /** The fields nuqs keeps in the address: every filter, sort, the open row and `live`, not the page cursor. */
 export const addressSchema = addressFields(filterSchema.definition);
+
+/** What is the same for every row of one task, so its timeline doesn't filter by it. */
+export const TASK_KEYS: ReadonlySet<string> = new Set(["repo", "issue", "integration", "external_ref"]);
+
+/** The filters a task's timeline has, and keeps in the address: no task, order or Live, which the timeline sets itself. */
+export const timelineSchema = Object.fromEntries(Object.entries(addressSchema).filter(([key]) => !TASK_KEYS.has(key) && key !== "sort" && key !== "live"));
+
+/** A watchdog flag in a task's timeline: a stronger tint than an error's, and a bar down its left edge. */
+export const FLAG_ROW =
+	"bg-error/15 hover:bg-error/20 data-[state=selected]:bg-error/25 dark:bg-error/25 dark:hover:bg-error/30 dark:data-[state=selected]:bg-error/35 font-medium [&>td:first-child]:shadow-[inset_3px_0_0_var(--error)]";
 
 /** The rows a level's row is tinted with, as in the data-table-filters example. */
 export function levelRowClassName(level: string): string {

@@ -16,6 +16,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import type { Where } from "@/hooks/use-where";
 import { repoParams } from "@/lib/routes";
+import { FlagsBadge } from "./FlagsBadge";
 import { NAV } from "./nav";
 import { RepoSwitcher } from "./RepoSwitcher";
 import { UserMenu } from "./UserMenu";
@@ -69,6 +70,7 @@ export function AppSidebar({
 										<span>All activity</span>
 									</Link>
 								</SidebarMenuButton>
+								{all && <FlagsBadge repo={null} />}
 							</SidebarMenuItem>
 							<SidebarMenuItem>
 								<SidebarMenuButton asChild isActive={where.scope === "add"} tooltip="Add a project">
@@ -95,6 +97,7 @@ export function AppSidebar({
 											</Link>
 										</SidebarMenuButton>
 										{id === "tasks" && waiting > 0 && <SidebarMenuBadge aria-label={`${waiting} waiting`}>{waiting}</SidebarMenuBadge>}
+										{id === "activity" && <FlagsBadge repo={repo} />}
 									</SidebarMenuItem>
 								))}
 							</SidebarMenu>

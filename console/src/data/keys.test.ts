@@ -19,6 +19,8 @@ test("each resource has its own key, and every repository key starts with the re
 		r.tasks(),
 		r.task(9),
 		r.pr(9),
+		r.activity(9),
+		r.activity(10),
 		r.task(10),
 		r.runs(),
 		r.blueprint(),
@@ -29,6 +31,8 @@ test("each resource has its own key, and every repository key starts with the re
 		keys.linear.teams(),
 		keys.activity("a/b"),
 		keys.activity(null),
+		keys.openFlags("a/b"),
+		keys.openFlags(null),
 	].map((k) => JSON.stringify(k));
 	assert.equal(new Set(all).size, all.length);
 	for (const k of [r.tasks(), r.task(9), r.pr(9), r.runs(), r.blueprint(), r.automations()]) assert.deepEqual(k.slice(0, 2), r.all());

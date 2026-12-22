@@ -165,6 +165,14 @@ const taskRoute = createRoute({
 	loader: ({ context, params }) => prefetchTask(context.queryClient, repoKey(params), params.issue),
 });
 
+// The task's Activity tab, a child of the task, so its loader and the list above it stay.
+const taskActivityRoute = createRoute({
+	getParentRoute: () => taskRoute,
+	path: "activity",
+	staticData: { scope: "repo", view: "tasks" },
+	validateSearch: ActivitySearch,
+});
+
 const blueprintRoute = createRoute({ getParentRoute: () => repoRoute, path: "blueprint", staticData: { scope: "repo", view: "blueprint" }, component: RepoBlueprint });
 
 const automationsRoute = createRoute({ getParentRoute: () => repoRoute, path: "automations", staticData: { scope: "repo", view: "automations" }, component: RepoAutomations });
@@ -187,7 +195,7 @@ const routeTree = rootRoute.addChildren([
 	addRepoRoute,
 	repoRoute.addChildren([
 		repoIndexRoute,
-		tasksRoute.addChildren([taskRoute]),
+		tasksRoute.addChildren([taskRoute.addChildren([taskActivityRoute])]),
 		repoActivityRoute,
 		blueprintRoute,
 		automationsRoute,
