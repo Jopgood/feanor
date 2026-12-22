@@ -7,7 +7,7 @@ import { useFilterState } from "@/lib/store/hooks/useFilterState";
 
 /**
  * The other half of the blocks' DataTableStoreSync, which sends the table's filters to the store:
- * filters set in the store (the back button, a shared link, "Show this task", the empty state's
+ * filters set in the store (the back button, a shared link, "Filter to this task", the empty state's
  * buttons) go to the table's columns. Rendered in a slot, inside the table's provider.
  */
 export function StoreToTable() {

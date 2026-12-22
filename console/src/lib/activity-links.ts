@@ -1,5 +1,5 @@
 // What a row of the Activity view names and links to: its Task cell, and the links in its sheet.
-// The relay builds the integration links (`row.links`); the console only adds its own task page.
+// The relay builds the integration links (`row.links`); the console only adds "Open task", its own page.
 import type { ActivityLinks } from "./activity-schema";
 
 /**
@@ -39,8 +39,12 @@ export interface RowLink {
 	value: string;
 	/** A page outside the console, opened in a new tab. */
 	href: string | null;
-	/** The console's own task page, which the sheet links with the router. */
-	task?: { repo: string; issue: number };
+}
+
+/** The task a row's "Open task" opens, or null when the row has no issue or a repository the session doesn't see. */
+export function rowTask(row: LinkRow, repos: readonly string[]): { repo: string; issue: number } | null {
+	const repo = apiRepo(row.repo, repos);
+	return repo && row.issue ? { repo, issue: row.issue } : null;
 }
 
 /** The pull request for the row's task, when there is one. */
@@ -50,7 +54,7 @@ export interface RowPullRequest {
 	url: string;
 }
 
-/** The Actions run, the tracking issue, the pull request, the task in its integration, and the task in the console. */
+/** The Actions run, the tracking issue, the pull request, and the task in its integration. */
 export function rowLinks(
 	row: LinkRow,
 	repo: string | null,
@@ -65,6 +69,5 @@ export function rowLinks(
 	if (pr) items.push({ label: "Pull request", value: `#${pr.number} ${pr.title}`, href: pr.url });
 	// GitHub's own task is its tracking issue, listed above.
 	if (task && task.url !== links?.issue) items.push({ label: `Task in ${integrationName(row.integration)}`, value: task.label, href: task.url });
-	if (repo && issue) items.push({ label: "Task in the console", value: `#${issue}`, href: null, task: { repo, issue } });
 	return items;
 }

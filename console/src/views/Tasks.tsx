@@ -1,4 +1,4 @@
-import { ExternalLink, MoreHorizontal, Search } from "lucide-react";
+import { ExternalLink, MoreHorizontal, Search, SearchX } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useMemo, useState } from "react";
 import Markdown from "react-markdown";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { StepsTable } from "@/components/StepsTable";
 import { Card } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,7 +20,7 @@ import { type ApiFailure, failure } from "@/data/client";
 import { type StageStatus, type Task, type TaskAction, useTaskAction } from "@/data/tasks";
 import { statusCounts } from "@/lib/charts";
 import { ago, speaker } from "@/lib/format";
-import { repoParams } from "@/lib/routes";
+import { openTask, repoParams } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 // Loaded on its own, as the Activity view is (ActivityPage.tsx), so the task page doesn't grow by the table.
@@ -75,7 +76,7 @@ export function Tasks({
 			(tab === "all" || t.status === tab) &&
 			(!q || t.title.toLowerCase().includes(q) || String(t.issue).includes(q.replace("#", ""))),
 	);
-	const task = tasks.find((t) => t.issue === selected) ?? shown[0] ?? null;
+	const task = openTask(tasks, shown, selected);
 
 	return (
 		<div className="flex items-start gap-4 p-6">
@@ -132,11 +133,39 @@ export function Tasks({
 						setDraft={(v) => setDrafts((d) => ({ ...d, [task.issue]: v }))}
 						onError={onError}
 					/>
+				) : selected !== null ? (
+					<TaskNotFound repo={repo} issue={selected} />
 				) : (
 					<EmptyState className="h-48">Select a task.</EmptyState>
 				)}
 			</div>
 		</div>
+	);
+}
+
+/** The address names a task the list doesn't have: an older one, or an issue that isn't a task. */
+function TaskNotFound({ repo, issue }: { repo: string; issue: number }) {
+	return (
+		<Card>
+			<Empty>
+				<EmptyHeader>
+					<EmptyMedia variant="icon">
+						<SearchX />
+					</EmptyMedia>
+					<EmptyTitle>Task #{issue} not found</EmptyTitle>
+					<EmptyDescription>
+						The console lists tasks from the repository's 100 most recently updated issues. This one is older, or isn't a task.
+					</EmptyDescription>
+				</EmptyHeader>
+				<EmptyContent>
+					<Button asChild variant="outline" size="sm">
+						<a href={`https://github.com/${repo}/issues/${issue}`} target="_blank" rel="noreferrer">
+							Open issue on GitHub <ExternalLink className="size-3.5" />
+						</a>
+					</Button>
+				</EmptyContent>
+			</Empty>
+		</Card>
 	);
 }
 
