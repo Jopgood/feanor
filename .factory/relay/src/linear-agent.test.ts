@@ -7,6 +7,8 @@ import { decrypt } from "./crypto.ts";
 import relay from "./index.ts";
 import { d1, fakeCtx, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
+import { systemAccess } from "./data/access.ts";
+import { runWatchdog } from "./watchdog.ts";
 
 // Hosted mode has no personal token: the App's key mints one per dispatch.
 function appEnv() {
@@ -469,7 +471,7 @@ test("a session writes webhook.received and dispatch.sent with the task's IDs, a
 	assert.ok(!/SECRET/.test(JSON.stringify(rows)), JSON.stringify(rows));
 });
 
-test("a bad signature is webhook.rejected; a guest, a duplicate and an unlinked team are webhook.ignored", async (t) => {
+test("a bad signature and an unlinked team write their rows; a guest and a duplicate write none", async (t) => {
 	const { env } = await setup(t);
 	await post(env, event(), { sig: "nope" });
 	await post(env, event({}, { creator: { id: "g", name: "Guest", guest: true } }), { delivery: "g1" });
@@ -481,12 +483,60 @@ test("a bad signature is webhook.rejected; a guest, a duplicate and an unlinked 
 	const rows = activityRows(env).map((r) => `${r.kind}:${r.delivery_id ?? "-"}:${r.data ? JSON.parse(String(r.data)).reason ?? "" : ""}`);
 	assert.deepEqual(rows, [
 		"webhook.rejected:-:bad signature",
-		"webhook.received:g1:",
-		"webhook.ignored:g1:guest",
 		"webhook.received:d2:",
 		"dispatch.sent:d2:",
-		"webhook.ignored:d2:duplicate",
 		"webhook.received:d3:",
 		"webhook.ignored:d3:team not linked",
 	]);
+});
+
+const levels = (env: TestEnv) =>
+	env.DB.raw.prepare("SELECT kind, level, data FROM activity WHERE message NOT LIKE 'Finished%' ORDER BY id").all().map((r) => `${r.kind}:${r.level}:${JSON.parse(String(r.data ?? "{}")).reason ?? ""}`);
+
+test("an ignored webhook's two rows are debug: dropped by default, kept with LOG_DEBUG", async (t) => {
+	const ignored: [string, unknown, string][] = [
+		["guest", event({}, { creator: { id: "g", name: "Guest", guest: true } }), "guest"],
+		["own", event({}, { creator: { id: "app-user", name: "Feanor" } }), "own"],
+		["other", event({ action: "removed" }), "not created or prompted"],
+		["started", finished("started"), "not an agent session event"],
+		["closed", finished("completed"), "already closed"],
+	];
+	for (const debug of [false, true]) {
+		const { env } = await setup(t);
+		if (debug) env.LOG_DEBUG = "1";
+		trackingMock(t, "closed");
+		for (const [delivery, payload, reason] of ignored) {
+			env.DB.raw.exec("DELETE FROM activity");
+			await post(env, payload, { delivery });
+			assert.deepEqual(levels(env), debug ? ["webhook.received:debug:", `webhook.ignored:debug:${reason}`] : [], delivery);
+		}
+	}
+});
+
+test("a webhook with work to do keeps its info row, written before the work", async (t) => {
+	const { env } = await setup(t);
+	const writes = trackingMock(t);
+	await post(env, finished("completed"));
+	assert.equal(writes.length, 2);
+	assert.deepEqual(levels(env), ["webhook.received:info:"]);
+	// A lookup that fails is a request that failed, not an ignored one.
+	env.DB.raw.exec("DELETE FROM activity");
+	mockFetch(t, async () => new Response("{}", { status: 500 }));
+	await post(env, finished("completed"), { delivery: "d2" });
+	assert.deepEqual(levels(env), ["webhook.received:info:", "error:error:"]);
+	// An unlinked team is still a warning, on a request that was received.
+	const other = await setup(t);
+	other.env.DB.raw.exec("DELETE FROM links");
+	await post(other.env, event());
+	assert.deepEqual(levels(other.env), ["webhook.received:info:", "webhook.ignored:warn:team not linked"]);
+});
+
+test("the watchdog doesn't read an ignored webhook as an unanswered request, with or without debug rows", async (t) => {
+	for (const debug of [false, true]) {
+		const { env } = await setup(t);
+		if (debug) env.LOG_DEBUG = "1";
+		await post(env, event({}, { creator: { id: "g", name: "Guest", guest: true } }));
+		const r = await runWatchdog(env, systemAccess("test"), fakeCtx(), { now: Date.now() + 3 * 60_000, registry: new Map(), runConclusion: async () => "success" });
+		assert.equal(r.flagged, 0);
+	}
 });

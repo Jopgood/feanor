@@ -31,3 +31,19 @@ export type LinearIssue = z.infer<typeof LinearIssue>;
 /** `GET /runner/steps`: the task's step records, and the requester's budget raise for the issue, if any. */
 export const StepsResponse = z.looseObject({ steps: z.array(StepRecord), budget_usd: BudgetUsd.nullish() });
 export type StepsResponse = z.infer<typeof StepsResponse>;
+
+/** One row of the relay's activity log, as `GET /runner/activity` sends it: the fields a retry's context uses. */
+export const TaskActivityRow = z.looseObject({
+	at: z.string(),
+	level: z.string(),
+	kind: z.string(),
+	outcome: z.string(),
+	stage: z.string().nullish(),
+	run_id: z.string().nullish(),
+	message: z.string(),
+	data: z.unknown(),
+});
+export type TaskActivityRow = z.infer<typeof TaskActivityRow>;
+
+/** `GET /runner/activity?issue=`: the task's recent rows, newest first. */
+export const TaskActivityResponse = z.looseObject({ data: z.array(TaskActivityRow) });

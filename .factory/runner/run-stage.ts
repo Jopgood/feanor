@@ -27,6 +27,7 @@ import { readState, writeState } from "./state.ts";
 import { ensureAppToken } from "./app-token.ts";
 import { causeText, relayUrl, report } from "./report.ts";
 import { budgetBlocked, logRun, rememberTask, runStarted, stageFinished, stageStarted } from "./run-log.ts";
+import { isRetry, problemsLog, problemsSection, recentProblems } from "./recent-activity.ts";
 import { resolveSettings } from "./settings.ts";
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "./blueprint.ts";
 import { stepRecord } from "./trace.ts";
@@ -62,6 +63,7 @@ import {
 	ReviewCommentPages,
 } from "./schemas/github.ts";
 import { parse, parseOrNull } from "./schemas/parse.ts";
+import type { TaskActivityRow } from "./schemas/relay.ts";
 import type { StageOutputs, TaskState } from "./schemas/state.ts";
 import type { Definition, NormalRoute, ParsedFrontmatter, Settings } from "./types/definition.ts";
 import type { GhFn, Log, UploadOptions } from "./types/io.ts";
@@ -485,7 +487,7 @@ export function rulesSection(rules: readonly Rule[] | undefined): string {
 	return `\n\nThe runner checks the repository's path rules against the files changed in any pull request you output as \`pr\`, and waits on the requester when one breaks:\n${lines.join("\n")}`;
 }
 
-export function buildPrompt(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[] = [], current?: CurrentIssue): string {
+export function buildPrompt(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[] = [], current?: CurrentIssue, problems: readonly TaskActivityRow[] = []): string {
 	const routeLines = routes(stage)
 		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}${r.gate === "approval" ? " (The runner takes this route only after the requester's explicit approval.)" : ""}`)
 		.join("\n");
@@ -513,7 +515,7 @@ ${(stage.inputs ?? "request: the requester's ask.").trim()}
 ${JSON.stringify({ request: state.request, ...(state.earlier && { earlier_task: state.earlier }), previous_stage_outputs: state.outputs, conversation: state.thread }, null, 2)}
 \`\`\`
 
-${current && state.linear ? `${issueSection(current, rereadCommand(state.linear))}\n\n` : ""}${uploads.length ? `## Linear attachments\n\nImages and files attached in Linear, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}## Finish
+${current && state.linear ? `${issueSection(current, rereadCommand(state.linear))}\n\n` : ""}${uploads.length ? `## Linear attachments\n\nImages and files attached in Linear, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}${problemsSection(problems)}## Finish
 
 End your final reply with exactly one fenced \`json\` block:
 
@@ -699,6 +701,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 
 	let saved = loadState(task.issue);
 	let state: TaskState;
+	const retried = isRetry(saved?.state, task); // before the resume clears how the task was left
 	if (task.stop) {
 		if (!saved || saved.state.done) return console.log("Nothing to stop.");
 		saved.state.stopped = true;
@@ -751,6 +754,9 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 	state.cost_usd ??= 0;
 	const current = await currentIssue(state, task);
 	const uploads = await fetchLinearUploads(state, {}, current);
+	// Why the last attempt ended, for the stage this run retries: the first one only.
+	const problems = retried && !DRY ? await recentProblems(task.issue) : [];
+	if (problems.length) console.log(problemsLog(problems));
 	// Linear output goes through the control plane; with FEANOR_RELAY_URL unset the runner doesn't post.
 	const viaRelay = Boolean(relayUrl()) && !DRY;
 	if (state.linear && !relayUrl() && !DRY)
@@ -829,7 +835,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 				warnMerge(e);
 			}
 		await logRows(stageStarted(task.issue, name, settings.model));
-		const run = runClaude(buildPrompt(def, name, stage, state, uploads, current), def, name, settings, branch, budgetLeft(budget.check.spent, budget.check.budget));
+		const run = runClaude(buildPrompt(def, name, stage, state, uploads, current, i === 0 ? problems : []), def, name, settings, branch, budgetLeft(budget.check.spent, budget.check.budget));
 		state.cost_usd = (state.cost_usd ?? 0) + run.cost;
 		const result = extractResult(run.text);
 		let found: MergeFound | null = null;

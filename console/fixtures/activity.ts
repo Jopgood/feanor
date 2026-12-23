@@ -108,7 +108,7 @@ export function seedActivity(db: DatabaseSync, tasks: SeedTask[], org: string, n
 		const when = now - Math.round(rand() * 3 * 24 * 60 * MIN);
 		rows.push([when, { level: "warn", source: "linear", kind: "webhook.ignored", outcome: "skipped", integration: "linear", account: org, delivery_id: `dlv-unlinked-${n}`, message: "Ignored a Linear webhook: team not linked", data: { event: "AgentSessionEvent", action: "created", reason: "team not linked" } }]);
 	}
-	rows.push([now - 42 * MIN, { level: "info", source: "linear", kind: "webhook.ignored", outcome: "skipped", integration: "linear", account: org, delivery_id: "dlv-dup", message: "Ignored a Linear webhook: duplicate", data: { event: "AgentSessionEvent", action: "prompted", reason: "duplicate" } }]);
+	rows.push([now - 42 * MIN, { level: "debug", source: "linear", kind: "webhook.ignored", outcome: "skipped", integration: "linear", account: org, delivery_id: "dlv-dup", message: "Ignored a Linear webhook: duplicate", data: { event: "AgentSessionEvent", action: "prompted", reason: "duplicate" } }]);
 	rows.push([now - 90 * MIN, { level: "warn", source: "github", kind: "webhook.rejected", outcome: "failed", message: "Rejected a github webhook: bad signature", data: { reason: "bad signature", status: 401 } }]);
 	// Failures the relay logs, and a dispatch GitHub refused.
 	const marky = tasks.find((t) => t.repo.endsWith("/marky")) ?? tasks[0];

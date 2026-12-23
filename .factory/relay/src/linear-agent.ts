@@ -29,7 +29,7 @@ import type { Actor, AgentSession, SessionIssue } from "./schemas/linear.ts";
 import { consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
 import { ADD_PROJECT } from "./github-install.ts";
 import type { Access } from "./types/access.ts";
-import type { LogScope } from "./types/activity.ts";
+import type { LogScope, WebhookRows } from "./types/activity.ts";
 import type { AgentConfig, GitHubAuth } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 
@@ -226,8 +226,9 @@ async function existingTracking(
 /**
  * A linked Linear issue became Done or Canceled: close its tracking issue as
  * completed or not planned. A tracking issue that is already closed is left alone.
+ * `accept` is called once there is one to close, before anything changes.
  */
-async function closeFinished(env: Env, access: Access, cfg: AgentConfig, p: LinearWebhook, issue: { id: string; identifier?: string | null | undefined }, done: boolean): Promise<Response> {
+async function closeFinished(env: Env, access: Access, cfg: AgentConfig, p: LinearWebhook, issue: { id: string; identifier?: string | null | undefined }, done: boolean, accept: () => void): Promise<Response> {
 	const found = await existingTracking(env, access, cfg, p.organizationId, issue.id);
 	if (!found) return text("ignored: no tracking issue");
 	const { token } = await githubAuth(env, access, found.repo);
@@ -235,6 +236,7 @@ async function closeFinished(env: Env, access: Access, cfg: AgentConfig, p: Line
 	const current = await fetch(url, { headers: ghHeaders(token) });
 	if (!current.ok) throw new Error(`get tracking issue: ${current.status}`);
 	if (parse(Issue, await current.json(), "GitHub tracking issue").state === "closed") return text("ignored: already closed");
+	accept();
 	const label = issue.identifier ?? "The Linear issue";
 	const comment = await fetch(`${url}/comments`, {
 		method: "POST",
@@ -325,9 +327,10 @@ export async function handleAgent(request: Request, env: Env, access: Access, bo
 			external_ref: p.agentSession?.issue?.identifier ?? p.data?.identifier ?? null,
 		},
 	};
-	const ignore = (reason: string, level: "info" | "warn" = "info") => {
-		logIn(env, scope, { kind: "webhook.ignored", level, outcome: "skipped", message: `Ignored a Linear webhook: ${reason}`, data: { ...event, reason } });
-		return reason;
+	const rows: WebhookRows = {
+		received: (level) =>
+			void logIn(env, scope, { kind: "webhook.received", level, outcome: "ok", message: `Received a Linear ${event.event ?? "webhook"}${event.action ? ` (${event.action})` : ""}`, data: event }),
+		ignored: (reason, level) => void logIn(env, scope, { kind: "webhook.ignored", level, outcome: "skipped", message: `Ignored a Linear webhook: ${reason}`, data: { ...event, reason } }),
 	};
 	// Uninstalling the app revokes its OAuth grant: drop the token and the links.
 	if (p.type === "OAuthApp" && p.action === "revoked") {
@@ -336,14 +339,24 @@ export async function handleAgent(request: Request, env: Env, access: Access, bo
 		return text("removed");
 	}
 	const cfg = await agentConfig(env, p.organizationId);
-	if (!cfg) return text(ignore("unknown workspace", "warn"), 202);
-	if (!(await claimDelivery(env, delivery))) return text(ignore("duplicate"));
-	logIn(env, scope, { kind: "webhook.received", level: "info", outcome: "ok", message: `Received a Linear ${event.event ?? "webhook"}${event.action ? ` (${event.action})` : ""}`, data: event });
+	if (!cfg) {
+		rows.ignored("unknown workspace", "warn");
+		return text("unknown workspace", 202);
+	}
+	if (!(await claimDelivery(env, delivery))) {
+		rows.ignored("duplicate", "debug");
+		return text("duplicate");
+	}
 	const origin = new URL(request.url).origin;
-	return inBackground(env, scope, delivery, () => handleEvent(env, access, scope, cfg, p, origin, ignore));
+	return inBackground(env, scope, delivery, () => handleEvent(env, access, scope, cfg, p, origin, rows));
 }
 
-/** A claimed delivery's work: closing a finished issue's tracking issue, or an agent session event. */
+/**
+ * A claimed delivery's work: closing a finished issue's tracking issue, or an agent session event.
+ * It writes the delivery's `webhook.received` row as soon as it knows whether there is work: `info`
+ * before the work starts, so the watchdog sees a request whose work dies, or `debug` with the
+ * `webhook.ignored` row. Both are `debug`, as the watchdog reads a lone `info` one as unanswered.
+ */
 async function handleEvent(
 	env: Env,
 	access: Access,
@@ -351,10 +364,14 @@ async function handleEvent(
 	cfg: AgentConfig,
 	p: LinearWebhook,
 	origin: string,
-	ignore: (reason: string, level?: "info" | "warn") => string,
+	rows: WebhookRows,
 ): Promise<Response> {
 	const s = p.agentSession;
 	const activity = p.agentActivity;
+	const skip = (reason: string): void => {
+		rows.received("debug");
+		rows.ignored(reason, "debug");
+	};
 
 	// Done and Canceled close the tracking issue; every other issue event is ignored.
 	const data = p.data;
@@ -362,31 +379,44 @@ async function handleEvent(
 		p.type === "Issue" && p.action === "update" && data?.id &&
 		["completed", "canceled"].includes(data.state?.type ?? "") && p.updatedFrom && "stateId" in p.updatedFrom
 	) {
+		let accepted = false;
+		const accept = () => {
+			if (!accepted) rows.received("info");
+			accepted = true;
+		};
 		try {
-			const r = await closeFinished(env, access, cfg, p, { id: data.id, identifier: data.identifier }, data.state?.type === "completed");
+			const r = await closeFinished(env, access, cfg, p, { id: data.id, identifier: data.identifier }, data.state?.type === "completed", accept);
 			const said = await r.clone().text(); // closeFinished's own words
-			if (said.startsWith("ignored: ")) ignore(said.slice("ignored: ".length));
+			if (said.startsWith("ignored: ")) skip(said.slice("ignored: ".length));
 			return r;
 		} catch (e) {
+			accept(); // a lookup can fail before there is an issue to close
 			logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't close the tracking issue of a finished Linear issue", data: errorData("close tracking issue", e) });
 			return text("close failed", 502);
 		}
 	}
 
 	if (p.type !== "AgentSessionEvent" || !s?.issue) {
-		ignore("not an agent session event");
+		skip("not an agent session event");
 		return text("ignored");
 	}
 	const issue = s.issue;
 
 	const actor = p.action === "prompted" ? (activity?.user ?? s.creator) : s.creator;
 	const actorId = actor?.id ?? activity?.userId ?? s.creatorId;
-	if (actor?.guest) return text(`ignored: ${ignore("guest")}`);
-	if (actorId && actorId === (cfg.appUserId ?? p.appUserId)) return text(`ignored: ${ignore("own")}`);
+	if (actor?.guest) {
+		skip("guest");
+		return text("ignored: guest");
+	}
+	if (actorId && actorId === (cfg.appUserId ?? p.appUserId)) {
+		skip("own");
+		return text("ignored: own");
+	}
 	if (p.action !== "created" && p.action !== "prompted") {
-		ignore("not created or prompted");
+		skip("not created or prompted");
 		return text("ignored");
 	}
+	rows.received("info");
 
 	// Linear's Stop button arrives as a prompted event carrying a stop signal.
 	if (p.action === "prompted" && activity?.signal === "stop") return stopSession(env, access, scope, cfg, s, issue, actor);
@@ -402,7 +432,7 @@ async function handleEvent(
 		const known = await sessionOfIssue(access, env.DB, issue.id);
 		const repo = known?.repo ?? (await repoFor(env, access, cfg, p.organizationId, issue.id));
 		if (!repo) {
-			ignore("team not linked", "warn");
+			rows.ignored("team not linked", "warn");
 			await postActivity(cfg.appToken, s.id, {
 				type: "response",
 				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${origin}/add), then mention Feanor again.`,
