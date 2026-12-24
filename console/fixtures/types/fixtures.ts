@@ -106,3 +106,50 @@ export interface SeedTask {
 	/** Its run is still going: its story ends mid-stage. */
 	running: boolean;
 }
+
+/** A tool call in a seeded transcript. */
+export interface FixtureCall {
+	id: string;
+	name: string;
+	input: Record<string, unknown>;
+}
+
+/** One API request in a seeded transcript, and what the model said. */
+export interface FixtureTurn {
+	secs: number;
+	cost: number;
+	/** The subagent's call it is in; none for the stage's own turns. */
+	in?: string;
+	model?: string;
+	thinking?: string;
+	text?: string;
+	calls?: FixtureCall[];
+	/** Its telemetry was lost, so its cost and output tokens aren't known. */
+	unmetered?: boolean;
+}
+
+/** What a seeded transcript is written with. */
+export interface TraceScript {
+	prompt(prompt: string): TraceScript;
+	turn(turn: FixtureTurn): TraceScript;
+	result(call: string, content: unknown, options?: { secs?: number; error?: boolean; parent?: string | null }): TraceScript;
+	wait(secs: number): TraceScript;
+	end(result: string, cost: number): TraceScript;
+}
+
+/** A seeded trace: it started `min` minutes ago and took `ms`. */
+export interface FixtureTrace {
+	id: string;
+	repo: string;
+	issue: number;
+	runId: number;
+	stage: string;
+	model: string;
+	min: number;
+	ms: number;
+	cost: number;
+	status: "ok" | "failed" | "interrupted";
+	/** Its full content isn't stored, as on a relay with no bucket. */
+	noTranscript?: boolean;
+	write(script: TraceScript, cost: number): TraceScript;
+}

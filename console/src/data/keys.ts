@@ -23,6 +23,10 @@ export const keys = {
 		pr: (issue: number) => ["repo", lower(repo), "task", issue, "pr"] as const,
 		/** A task's timeline: its activity, oldest first. */
 		activity: (issue: number) => ["repo", lower(repo), "task", issue, "activity"] as const,
+		/** A run trace and its spans. */
+		trace: (id: string) => ["repo", lower(repo), "trace", id] as const,
+		/** A trace's full transcript. */
+		transcript: (id: string) => ["repo", lower(repo), "trace", id, "transcript"] as const,
 		runs: () => ["repo", lower(repo), "runs"] as const,
 		blueprint: () => ["repo", lower(repo), "blueprint"] as const,
 		automations: () => ["repo", lower(repo), "automations"] as const,

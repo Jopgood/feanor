@@ -39,6 +39,17 @@ export async function get<S extends z.ZodType>(path: string, schema: S, signal?:
 	return request(path, schema, { signal });
 }
 
+/** A GET of an API path whose answer is text, as it is. The browser undoes any `Content-Encoding` itself. */
+export async function getText(path: string, signal?: AbortSignal): Promise<string> {
+	const r = await answered(path, { signal });
+	try {
+		return await r.text();
+	} catch (e) {
+		if (signal?.aborted) throw e;
+		throw new ApiFailure("offline", `The API's answer to ${path} stopped before its end.`);
+	}
+}
+
 /** A JSON request to the API; the answer is checked like a GET's. */
 export async function send<S extends z.ZodType>(method: "POST" | "PUT" | "DELETE", path: string, schema: S, body?: unknown): Promise<z.infer<S>> {
 	return request(path, schema, {
@@ -50,7 +61,8 @@ export async function send<S extends z.ZodType>(method: "POST" | "PUT" | "DELETE
 
 const ErrorBody = z.looseObject({ error: z.string().optional() });
 
-async function request<S extends z.ZodType>(path: string, schema: S, init: RequestInit): Promise<z.infer<S>> {
+/** A request's successful response. No answer, a 401 (which also signs in) and any other error are an `ApiFailure`. */
+async function answered(path: string, init: RequestInit): Promise<Response> {
 	let r: Response;
 	try {
 		r = await fetch(path, init);
@@ -61,11 +73,17 @@ async function request<S extends z.ZodType>(path: string, schema: S, init: Reque
 		signIn();
 		throw new ApiFailure("api", "Signing in with GitHub…");
 	}
-	const body: unknown = await r.json().catch(() => null);
 	if (!r.ok) {
+		const body: unknown = await r.json().catch(() => null);
 		const e = ErrorBody.safeParse(body);
 		throw new ApiFailure("api", (e.success ? e.data.error : undefined) ?? `The API answered ${r.status}.`, r.status, e.success ? e.data : undefined);
 	}
+	return r;
+}
+
+async function request<S extends z.ZodType>(path: string, schema: S, init: RequestInit): Promise<z.infer<S>> {
+	const r = await answered(path, init);
+	const body: unknown = await r.json().catch(() => null);
 	const parsed = schema.safeParse(body);
 	if (!parsed.success) {
 		const issue = parsed.error.issues[0];

@@ -2,7 +2,7 @@
 // the case rewrite, the repository's polls and banner, and the view below them.
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Outlet, useMatch, useNavigate, useParams } from "@tanstack/react-router";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, lazy, type ReactNode, Suspense, useContext, useEffect, useState } from "react";
 import { ActivityPage } from "@/components/app/ActivityPage";
 import { apiError, Banner } from "@/components/app/Banner";
 import { Loading } from "@/components/app/Loading";
@@ -17,6 +17,9 @@ import { findRepo, repoKey, repoParams } from "@/lib/routes";
 import { NoAccess } from "@/views/AllRepos";
 import { Tasks } from "@/views/Tasks";
 import { Automations, BlueprintView, Runs } from "@/views/Tables";
+
+// The trace page loads on its own, so the other views' bundle doesn't grow.
+const Trace = lazy(() => import("@/views/Trace").then((m) => ({ default: m.Trace })));
 
 const route = getRouteApi("/r/$owner/$name");
 
@@ -155,5 +158,16 @@ export function RepoRuns() {
 		<Polled poll={runs}>
 			{(d) => <Runs runs={d.runs} onOpenTask={(n) => void navigate({ to: "/r/$owner/$name/tasks/$issue", params: { ...repoParams(repo), issue: n } })} />}
 		</Polled>
+	);
+}
+
+/** One stage run's trace (`/traces/<id>`). Another trace starts afresh. */
+export function RepoTrace() {
+	const { repo, tasks } = useRepo();
+	const { trace } = useParams({ from: "/r/$owner/$name/traces/$trace" });
+	return (
+		<Suspense fallback={<Loading />}>
+			<Trace key={`${repo}/${trace}`} repo={repo} id={trace} tasks={tasks.data?.tasks ?? []} />
+		</Suspense>
 	);
 }

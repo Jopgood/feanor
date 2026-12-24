@@ -52,6 +52,8 @@ export interface ActivityLinks {
 	task: { label: string; url: string | null } | null;
 	issue: string | null;
 	run: string | null;
+	/** The ID of a finished stage's trace, for the console's trace page. */
+	trace: string | null;
 }
 
 /** A row as the table holds it: `at` revived to a Date, the IDs nullable. */
