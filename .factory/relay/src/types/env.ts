@@ -41,6 +41,13 @@ export interface Env {
 	/** Days of run traces the watchdog keeps (a var), in D1 and R2: default 30, and 0 keeps every trace (src/traces.ts). */
 	TRACE_RETENTION_DAYS?: string;
 
+	/** Where each stored trace is also sent, as OTLP/HTTP JSON (a var): the receiver's full traces URL. Off when unset (src/trace-export.ts). */
+	TRACE_EXPORT_URL?: string;
+	/** The export's request headers (a secret), such as its credentials: `name=value,name=value`, values percent-encoded. */
+	TRACE_EXPORT_HEADERS?: string;
+	/** Send the redacted previews too (a var), when set to `true` or `1`. Off by default. */
+	TRACE_EXPORT_PREVIEWS?: string;
+
 	/** A Standard Webhooks `whsec_` secret; enables /error-monitor. */
 	MONITOR_WEBHOOK_SECRET?: string;
 }

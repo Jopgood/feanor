@@ -203,7 +203,7 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	if (route === "issue") return handleIssue(request, env, scope, access);
 	if (route === "steps") return handleSteps(request, env, access);
 	if (route === "trace") return handleTrace(env, access, body);
-	if (route === "spans") return handleSpans(env, access, body);
+	if (route === "spans") return handleSpans(env, scope, access, body);
 	if (route === "transcript") return handleTranscript(request, env, scope, access);
 	if (route === "budget") return handleBudget(env, access, body);
 	if (route === "sub-issues") return handleSubIssues(env, scope, access, body);
