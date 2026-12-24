@@ -80,6 +80,8 @@ export const FactoryFile = z.looseObject({
 	name: z.string().optional(),
 	agentDefaults: z.looseObject({ model: z.string().optional(), effort: Effort.optional() }).optional(),
 	blueprint: Blueprint.optional(),
+	/** Run traces: `images: true` keeps images in the redacted transcript, which can't be checked for secrets. */
+	traces: z.looseObject({ images: z.boolean().optional() }).optional(),
 });
 export type FactoryFile = z.infer<typeof FactoryFile>;
 

@@ -197,6 +197,26 @@ blueprint:
 
 **Protect your default branch.** The hook and the check are the factory's own guard, not GitHub's. Branch protection (or a ruleset) on the default branch that requires a pull request and a review is the guard GitHub enforces, and we recommend it. The runner works without it.
 
+### Run traces
+
+Every stage run that starts `claude` leaves two files in the Actions run's `factory-run-<run id>` artifact, under `transcripts/`, kept for 30 days. A repository's artifacts can be downloaded by anyone who can see its runs, which on a public repository is anyone signed in to GitHub.
+
+- **`<stage>.<trace id>.jsonl`**: the full transcript, redacted. Its first line is Feanor's own, with the prompt, worker, model and effort.
+- **`<stage>.<trace id>.spans.json`**: the stage's turns, tool calls and subagents as a tree, with time, tokens, cost, errors and short previews. Tokens and cost per turn come from Claude Code's telemetry, sent only to the runner on `127.0.0.1` and without prompts or tool content. A number that can't be read is `null`, never a guess.
+
+A stage cut off by Stop, a timeout or a crash keeps what it did up to then, with the status `interrupted`.
+
+**Redaction.** The runner redacts both files before they are written to the artifact: the value of every variable in the job whose name looks like a secret (`TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `CREDENTIAL`, `PRIVATE`), every GitHub token the run was given, the same values JSON-escaped, URL-encoded, base64-encoded or cut short, and common token formats. It then searches the result again for every known value. If one is still there, neither file is kept, and the run's log has a warning. A secret that isn't in the job's environment and has no known format, or that was deliberately disguised, isn't recognised.
+
+**Images** and other base64 files are replaced with a note of their type and size. To keep them, set this in your `factory.yaml`:
+
+```yaml
+traces:
+  images: true
+```
+
+Redaction can't see a secret shown in a picture. With this on, a screenshot of a page that shows a key, a token or personal data is published as it is to everyone who can download the artifact.
+
 ### Moving a repository that carries a copy
 
 A repository set up before the reusable workflow holds a full copy of `.factory/`. Check it out, then from a checkout of Feanor:

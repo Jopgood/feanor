@@ -8,13 +8,9 @@
 //
 //   node .factory/runner/run-stage.ts             # in Actions
 //   FACTORY_DRY_RUN=1 FACTORY_CLAUDE_BIN=./fake-claude node ...   # locally
-import { spawnSync } from "node:child_process";
-import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-} from "node:fs";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +27,8 @@ import { isRetry, problemsLog, problemsSection, recentProblems } from "./recent-
 import { resolveSettings } from "./settings.ts";
 import { isPresetName, mergeBlueprint, presetName, presetPath } from "./blueprint.ts";
 import { stepRecord } from "./trace.ts";
+import { claudeEnv, endGroup, listenTelemetry, readLines, traceDir, traceFiles, writeHeader } from "./trace-capture.ts";
+import { finishTrace } from "./trace-upload.ts";
 import { APPROVE_OPTION, approvalGiven, approvalMessage, budgetLeft, mergeMessage, ruleMessage } from "./gates.ts";
 import { budgetGate } from "./budget.ts";
 import { checkPullRules } from "./rules.ts";
@@ -70,6 +68,8 @@ import type { GhFn, Log, UploadOptions } from "./types/io.ts";
 import type { MergeBaseline, MergeFound, RuleCheck, StepDecision } from "./types/gates.ts";
 import type { ClaudeRun, CreateStepIssues, CurrentIssue, PostOptions, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
 import type { RunLogEntry } from "./types/run-log.ts";
+import type { CaptureOptions, Telemetry } from "./types/trace.ts";
+import type { TraceHeader } from "./schemas/trace.ts";
 
 export { isMention, linearUploads, readState, writeState };
 
@@ -552,58 +552,122 @@ export function claudeArgs(prompt: string, system: string, settings: Pick<Settin
 		"--output-format",
 		"stream-json",
 		"--verbose",
+		// Subagents' text and thinking too, not only their tool calls.
+		"--forward-subagent-text",
 	];
+}
+
+/** The last `result` line of a transcript on disk, read line by line since it can be very large. */
+async function lastResult(file: string): Promise<ResultLine | undefined> {
+	let last: unknown;
+	for await (const line of readLines(file)) {
+		if (!line.includes('"result"')) continue;
+		try {
+			const data: unknown = JSON.parse(line);
+			if (StreamLine.safeParse(data).data?.type === "result") last = data;
+		} catch {
+			// Not a JSON line.
+		}
+	}
+	return last === undefined ? undefined : parse(ResultLine, last, "claude stream-json result line");
+}
+
+/**
+ * Runs `claude` in its own process group with its output going straight to `out`, and gives its exit
+ * code. When the runner is told to stop (a Stop or a timeout), `claude` is ended first and then the
+ * runner, so nothing is still writing when the workflow's final steps read the trace.
+ */
+function spawnClaude(bin: string, args: string[], env: NodeJS.ProcessEnv, out: number, started: (pid: number) => void): Promise<number | null> {
+	return new Promise((resolve) => {
+		let stopping = false;
+		let child: ChildProcess;
+		const failed = (e: unknown) => {
+			console.log(`::warning::Could not run claude: ${errorText(e)}`);
+			resolve(null);
+		};
+		try {
+			child = spawn(bin, args, { stdio: ["ignore", out, "inherit"], env, detached: true });
+		} catch (e) {
+			// Some failures, such as a prompt too long for a command line, are thrown instead of emitted.
+			return failed(e);
+		}
+		const { pid } = child;
+		const stop = (signal: NodeJS.Signals) => {
+			stopping = true;
+			console.log(`::warning::The runner got ${signal}: ending the stage.`);
+			void (pid ? endGroup(pid) : Promise.resolve()).then(() => process.exit(signal === "SIGINT" ? 130 : 143));
+		};
+		const kill = () => {
+			try {
+				if (pid) process.kill(-pid, "SIGKILL");
+			} catch {
+				// Already gone.
+			}
+		};
+		const done = (code: number | null) => {
+			// The runner is about to exit: going on would record the stage as finished.
+			if (stopping) return;
+			process.off("SIGINT", stop).off("SIGTERM", stop).off("exit", kill);
+			resolve(code);
+		};
+		process.once("SIGINT", stop).once("SIGTERM", stop).once("exit", kill);
+		child.once("error", (e) => {
+			done(null);
+			failed(e);
+		});
+		child.once("exit", done);
+		if (pid) started(pid);
+	});
 }
 
 /**
  * Runs one stage with `claude` (`FACTORY_CLAUDE_BIN` in tests). The merge hook finds itself
  * through `FEANOR_HOOKS_DIR`, and the default branch through `FEANOR_DEFAULT_BRANCH` when known.
+ * Its output and telemetry are kept in the trace folder until `finishTrace` handles them.
  */
-export function runClaude(
+export async function runClaude(
 	prompt: string,
 	def: Pick<Definition, "worker">,
 	stageName: string,
 	settings: Settings,
 	defaultBranch?: string,
 	maxBudgetUsd: number | null = null,
-): ClaudeRun {
+	{ issue = 0, images = false, dir = traceDir() }: CaptureOptions = {},
+): Promise<ClaudeRun> {
 	const { body } = def.worker(settings.worker);
 	const bin = process.env.FACTORY_CLAUDE_BIN ?? "claude";
 	const args = claudeArgs(prompt, body, settings, maxBudgetUsd);
 	const started = Date.now();
-	console.log(`::group::${stageName} (${settings.worker}, ${settings.model}${settings.effort ? `, ${settings.effort} effort` : ""})`);
-	const r = spawnSync(bin, args, {
-		encoding: "utf8",
-		maxBuffer: 512 * 1024 * 1024,
-		stdio: ["ignore", "pipe", "inherit"],
-		env: { ...process.env, FEANOR_HOOKS_DIR: HOOKS_DIR, ...(defaultBranch && { FEANOR_DEFAULT_BRANCH: defaultBranch }) },
-	});
-	const duration_ms = Date.now() - started;
-	console.log("::endgroup::");
-	const out = r.stdout ?? "";
-	const dir = process.env.FACTORY_ARTIFACTS;
-	if (dir) {
-		mkdirSync(join(dir, "transcripts"), { recursive: true });
-		appendFileSync(join(dir, "transcripts", `${stageName}.jsonl`), out);
+	const header: TraceHeader = { id: randomUUID(), issue, run_id: process.env.GITHUB_RUN_ID ?? "local", stage: stageName, model: settings.model, started_at: started, images };
+	const files = traceFiles(dir, header.id);
+	writeHeader(dir, header);
+	// Feanor's own first line, so the trace says what the stage was asked and how it ran.
+	const first = { type: "feanor.stage", stage: stageName, worker: settings.worker, model: settings.model, effort: settings.effort, timestamp: new Date(started).toISOString(), prompt };
+	writeFileSync(files.transcript, `${JSON.stringify(first)}\n`, { mode: 0o600 });
+	let telemetry: Telemetry | null = null;
+	try {
+		telemetry = await listenTelemetry(files.events);
+	} catch (e) {
+		console.log(`::warning::Could not listen for Claude Code's telemetry, so this trace has no cost per turn: ${errorText(e)}`);
 	}
-	const last = out
-		.split("\n")
-		.filter(Boolean)
-		.map((l): unknown => {
-			try {
-				return JSON.parse(l);
-			} catch {
-				return null;
-			}
-		})
-		.findLast((e) => StreamLine.safeParse(e).data?.type === "result");
-	const final = last === undefined ? undefined : parse(ResultLine, last, "claude stream-json result line");
+	console.log(`::group::${stageName} (${settings.worker}, ${settings.model}${settings.effort ? `, ${settings.effort} effort` : ""})`);
+	const env = { ...claudeEnv(process.env, telemetry?.url ?? null), FEANOR_HOOKS_DIR: HOOKS_DIR, ...(defaultBranch && { FEANOR_DEFAULT_BRANCH: defaultBranch }) };
+	const out = openSync(files.transcript, "a");
+	const code = await spawnClaude(bin, args, env, out, (pid) => writeHeader(dir, { ...header, pid }));
+	closeSync(out);
+	telemetry?.close();
+	const ended = Date.now();
+	console.log("::endgroup::");
+	const final = await lastResult(files.transcript);
+	const failed = code !== 0 || !final || Boolean(final.is_error);
+	writeHeader(dir, { ...header, ended_at: ended, status: failed ? "failed" : "ok" });
 	return {
 		text: final?.result ?? "",
 		cost: final?.total_cost_usd ?? 0,
-		failed: r.status !== 0 || !final || Boolean(final.is_error),
+		failed,
 		started_at: new Date(started).toISOString(),
-		duration_ms,
+		duration_ms: ended - started,
+		trace: { id: header.id, dir },
 	};
 }
 
@@ -835,7 +899,10 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 				warnMerge(e);
 			}
 		await logRows(stageStarted(task.issue, name, settings.model));
-		const run = runClaude(buildPrompt(def, name, stage, state, uploads, current, i === 0 ? problems : []), def, name, settings, branch, budgetLeft(budget.check.spent, budget.check.budget));
+		const run = await runClaude(buildPrompt(def, name, stage, state, uploads, current, i === 0 ? problems : []), def, name, settings, branch, budgetLeft(budget.check.spent, budget.check.budget), {
+			issue: task.issue,
+			images: def.factory.traces?.images === true,
+		});
 		state.cost_usd = (state.cost_usd ?? 0) + run.cost;
 		const result = extractResult(run.text);
 		let found: MergeFound | null = null;
@@ -871,6 +938,8 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			if (sub) stageOutputs.sub_issues = sub;
 		}
 		if (message) await post(name, message, { next, failed: run.failed, stop: decision.stop, outputs: stageOutputs, options: decision.options ?? result?.options });
+		// After the message, so it never delays a reply. It never throws.
+		if (run.trace) await finishTrace(run.trace.dir, run.trace.id);
 		// A failed stage is recorded, so the console can show it and retry it.
 		state.failed = run.failed ? { stage: name, error: message } : null;
 		if (decision.stop) {
