@@ -12,12 +12,12 @@ import { failure } from "@/data/client";
 import { useRepos } from "@/data/repos";
 import { allTasksQuery } from "@/data/tasks";
 import { useLost, useReport } from "@/hooks/use-repos";
-import { prefetchRepo, prefetchTask } from "@/data/prefetch";
+import { prefetchRepo, prefetchTask, prefetchTrace } from "@/data/prefetch";
 import { queryClient } from "@/lib/query-client";
-import { fromHash, githubNames, issueNumber, parseSearch, repoKey, type Scope, stringifySearch, type View } from "@/lib/routes";
-import { ActivitySearch } from "@/lib/schemas/search";
+import { fromHash, githubNames, issueNumber, parseSearch, repoKey, type Scope, stringifySearch, traceId, type View } from "@/lib/routes";
+import { ActivitySearch, QuerySearch } from "@/lib/schemas/search";
 import { AllRepos, NoAccess, NoRepos } from "@/views/AllRepos";
-import { RepoActivity, RepoAutomations, RepoBlueprint, RepoLayout, RepoRuns, RepoTasks } from "@/views/Repo";
+import { RepoActivity, RepoAutomations, RepoBlueprint, RepoLayout, RepoRuns, RepoTasks, RepoTrace } from "@/views/Repo";
 
 // Add a project loads on its own, with libsodium, so the other views' bundle doesn't grow.
 const AddProject = lazy(() => import("@/views/AddProject"));
@@ -30,6 +30,8 @@ declare module "@tanstack/react-router" {
 	interface StaticDataRouteOption {
 		scope?: Scope;
 		view?: View;
+		/** The page's name in the header, for a page that isn't one of the views. */
+		crumb?: string;
 	}
 }
 
@@ -187,6 +189,17 @@ const repoActivityRoute = createRoute({
 	component: RepoActivity,
 });
 
+// One stage run's trace. The span, search and "Errors only" are in the query, which nuqs reads and writes.
+const traceRoute = createRoute({
+	getParentRoute: () => repoRoute,
+	path: "traces/$trace",
+	params: { parse: traceId },
+	staticData: { scope: "repo", crumb: "Trace" },
+	validateSearch: QuerySearch,
+	loader: ({ context, params }) => prefetchTrace(context.queryClient, repoKey(params), params.trace),
+	component: RepoTrace,
+});
+
 const routeTree = rootRoute.addChildren([
 	indexRoute,
 	allRoute,
@@ -200,6 +213,7 @@ const routeTree = rootRoute.addChildren([
 		blueprintRoute,
 		automationsRoute,
 		runsRoute,
+		traceRoute,
 	]),
 ]);
 

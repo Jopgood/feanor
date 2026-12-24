@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight, ExternalLink, Filter } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePullRequest } from "@/data/pull-requests";
-import { apiRepo, rowLinks, rowTask } from "@/lib/activity-links";
+import { apiRepo, rowLinks, rowTask, rowTrace } from "@/lib/activity-links";
 import { repoParams } from "@/lib/routes";
 import type { ActivityRow, FilterState } from "@/lib/activity-schema";
 import { useFilterActions } from "@/lib/store/hooks/useFilterActions";
@@ -16,6 +16,19 @@ export function OpenTask({ row, repos }: { row: ActivityRow; repos: readonly str
 		<Button asChild size="sm" className="mb-4 w-full">
 			<Link to="/r/$owner/$name/tasks/$issue/activity" params={{ ...repoParams(task.repo), issue: task.issue }} search={{}}>
 				Open task <span className="font-mono">#{task.issue}</span> <ArrowRight className="size-4" />
+			</Link>
+		</Button>
+	);
+}
+
+/** "Open trace": what happened inside a finished stage. Nothing on any other row, or when its trace isn't stored. */
+export function OpenTrace({ row, repos }: { row: ActivityRow; repos: readonly string[] }) {
+	const found = rowTrace(row, repos);
+	if (!found) return null;
+	return (
+		<Button asChild size="sm" variant="outline" className="mb-4 w-full">
+			<Link to="/r/$owner/$name/traces/$trace" params={{ ...repoParams(found.repo), trace: found.trace }} search={{}}>
+				Open trace <ArrowRight className="size-4" />
 			</Link>
 		</Button>
 	);

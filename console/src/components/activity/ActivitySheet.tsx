@@ -4,9 +4,9 @@ import { DataTableSheetDetails } from "@/components/data-table/data-table-sheet/
 import { MemoizedDataTableSheetContent } from "@/components/data-table/data-table-sheet/data-table-sheet-content";
 import type { SheetField } from "@/components/data-table/types";
 import type { ActivityRow } from "@/lib/activity-schema";
-import { OpenTask, RowLinks } from "./RowLinks";
+import { OpenTask, OpenTrace, RowLinks } from "./RowLinks";
 
-/** The row sheet: "Open task", every field of the selected row, then its links and "Filter to this task". */
+/** The row sheet: "Open task" and "Open trace", every field of the selected row, then its links and "Filter to this task". */
 export function ActivitySheet({
 	fields,
 	scoped,
@@ -30,6 +30,7 @@ export function ActivitySheet({
 	return (
 		<DataTableSheetDetails title={row ? row.kind : undefined} titleClassName="font-mono">
 			{row && !timeline && <OpenTask row={row} repos={repos} />}
+			{row && <OpenTrace row={row} repos={repos} />}
 			<MemoizedDataTableSheetContent table={table} data={row} filterFields={filterFields} fields={fields} metadata={metadata} />
 			{row && <RowLinks row={row} scoped={scoped} timeline={timeline} repos={repos} />}
 		</DataTableSheetDetails>

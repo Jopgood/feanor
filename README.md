@@ -206,7 +206,9 @@ Every stage run that starts `claude` leaves a trace: what it did, turn by turn. 
 
 A stage cut off by Stop, a timeout or a crash keeps what it did up to then, with the status `interrupted`: the workflow's `Upload unfinished traces` step uploads it, and tries any failed upload again. An upload that fails never fails the run.
 
-**Who can read them.** People who can push to the repository, through the console API: `GET /api/repos/<owner>/<name>/traces/<id>` for the spans, and `…/<id>/transcript` for the transcript. The task's detail gives each step's trace. A run can write traces only for its own repository, and can't replace one.
+**In the console.** Each step on a task's page links to its trace, `/r/<owner>/<name>/traces/<id>`, and so does the row of a finished stage in the Activity view and the task's timeline. The page shows the spans as a waterfall, with a search, "Errors only", and the full input and output of the span you open; `?span=<n>` links to one span. Interrupted runs are rows of their own in the task's steps. A step with nothing to open says **Trace expired** or **No trace**. When the full transcript isn't stored, the page says so and shows the previews.
+
+**Who can read them.** People who can push to the repository, in the console and through its API: `GET /api/repos/<owner>/<name>/traces/<id>` for the spans, and `…/<id>/transcript` for the transcript. The task's detail gives each step's trace. A run can write traces only for its own repository, and can't replace one.
 
 **The artifact.** Once the relay has a transcript, it isn't in the Actions run's artifact. Without a relay, without a bucket, or when the upload failed, the redacted transcript and its spans go in the `factory-run-<run id>` artifact instead, under `transcripts/`, kept for 30 days. A repository's artifacts can be downloaded by anyone who can see its runs, which on a public repository is anyone signed in to GitHub.
 

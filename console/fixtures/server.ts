@@ -15,13 +15,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.ts";
 import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-auth.ts";
-import { d1 } from "../../.factory/relay/src/testing.ts";
+import { d1, fakeR2 } from "../../.factory/relay/src/testing.ts";
 import { writeState } from "../../.factory/runner/state.ts";
 import type { TaskState } from "../../.factory/runner/schemas/state.ts";
 import type { Env } from "../../.factory/relay/src/types/env.ts";
 import type { AuthFn } from "../../.factory/relay/src/types/config.ts";
 import { seedActivity } from "./activity.ts";
 import { appPrivateKey, isProject, linear, ORG, projectsGitHub, secretBodyProblem, seedProjects } from "./projects.ts";
+import { seedTraces, stepTraceIds } from "./traces.ts";
 import type { Dispatch, FixtureIssue, FixturePull, FixtureRepo, FixtureRun, GitHubBody, ProjectBody } from "./types/fixtures.ts";
 
 const FEANOR = "Jopgood/feanor";
@@ -271,12 +272,15 @@ if (!process.env.FIXTURES_EMPTY) {
 	);
 	console.log(`Seeded ${seedActivity(DB.raw, tasks, ORG)} activity rows`);
 }
+// Run traces: the relay's own SQL and a bucket in memory (specs/run-traces.md).
+const TRACES = fakeR2();
+if (!process.env.FIXTURES_EMPTY) await seedTraces(DB, TRACES);
 
 /** Step traces for the seeded tasks, as the runner would post them to `/runner/trace`. */
 function seedSteps(db: typeof DB.raw): void {
 	const insert = db.prepare(
-		`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions)
-		VALUES (?, ?, ?, ?, ?, 'pipeline', ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+		`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions, trace_id)
+		VALUES (?, ?, ?, ?, ?, 'pipeline', ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
 	);
 	const steps: [string, number, string | null, string, number, string, string, string | null, number, number, number, string, number][] = [
 		[FEANOR, 9, "l9", "triage", 901, "builder", "sonnet", null, 0.38, 22, 58_000, "spec", 0],
@@ -286,11 +290,13 @@ function seedSteps(db: typeof DB.raw): void {
 		[FEANOR, 10, "l10", "triage", 1001, "builder", "sonnet", null, 0.29, 1460, 52_000, "implement", 0],
 		[FEANOR, 10, "l10", "implement", 1002, "builder", "opus", "high", 4.06, 1452, 871_000, "handoff", 0],
 		[FEANOR, 10, "l10", "handoff", 1002, "foreman", "sonnet", null, 0.11, 1437, 24_000, "end", 0],
+		// Older than the retention period, so its trace has been deleted.
+		[FEANOR, 2, "l2", "triage", 201, "builder", "sonnet", null, 0.33, 40 * 1440, 47_000, "implement", 0],
 		[MARKY, 3, "l3", "triage", 301, "builder", "sonnet", "medium", 0.44, 13, 93_000, "wait", 1],
 	];
 	const traced = new Set<string>();
 	for (const [repo, issue, linearId, stage, runId, worker, model, effort, cost, min, ms, result, questions] of steps) {
-		insert.run(repo.toLowerCase(), issue, linearId, stage, run(runId, repo), worker, model, effort, cost, ago(min), ms, result, questions);
+		insert.run(repo.toLowerCase(), issue, linearId, stage, run(runId, repo), worker, model, effort, cost, ago(min), ms, result, questions, stepTraceIds[`${runId} ${stage}`] ?? null);
 		// The state's running total is the sum of the task's steps, as the runner keeps it.
 		const s = DATA[repo]?.issues.find((i) => i.number === issue)?.state;
 		if (s) {
@@ -302,6 +308,7 @@ function seedSteps(db: typeof DB.raw): void {
 }
 const env: Env = {
 	DB,
+	TRACES,
 	TOKEN_ENCRYPTION_KEY: KEY,
 	GITHUB_APP_ID: "1",
 	GITHUB_APP_SLUG: "feanor-fixtures",
@@ -344,5 +351,6 @@ createServer(async (req, res) => {
 	headers.set("cookie", sessionCookie);
 	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body }), env, github, auth);
 	res.writeHead(r.status, Object.fromEntries(r.headers));
-	res.end(await r.text());
+	// As bytes: a transcript is gzipped.
+	res.end(Buffer.from(await r.arrayBuffer()));
 }).listen(port, () => console.log(`Fixture API on http://localhost:${port}`));
