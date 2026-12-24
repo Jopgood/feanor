@@ -88,4 +88,8 @@
 	// Logs. `debug` rows are dropped unless the LOG_DEBUG var is set (to anything but 0 or false).
 	// ACTIVITY_RETENTION_DAYS (above) sets how long rows stay in D1.
 	// Run traces (migrations/0007_traces.sql) have their own TRACE_RETENTION_DAYS (above).
+	// Optionally send each trace's spans to an OpenTelemetry backend (README, Run traces): the var
+	// TRACE_EXPORT_URL (the full URL, usually ending in /v1/traces) turns it on, the secret
+	// TRACE_EXPORT_HEADERS holds its credentials (name=value,name=value), and the var
+	// TRACE_EXPORT_PREVIEWS set to "true" adds the redacted previews.
 }

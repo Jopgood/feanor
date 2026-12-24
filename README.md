@@ -225,6 +225,23 @@ traces:
 
 Redaction can't see a secret shown in a picture. With this on, a screenshot of a page that shows a key, a token or personal data is shown as it is to everyone who can read the trace, or download the artifact when the trace is there.
 
+**Export over OpenTelemetry (optional).** The relay can also send each trace to a tool that takes OpenTelemetry, such as Langfuse. It is off until you set a destination:
+
+| Setting | Kind | What it does |
+| --- | --- | --- |
+| `TRACE_EXPORT_URL` | var in `wrangler.jsonc` | The receiver's full traces URL, used as written; it usually ends in `/v1/traces`. Setting it turns the export on for every repository on the relay. |
+| `TRACE_EXPORT_HEADERS` | secret (`npx wrangler secret put TRACE_EXPORT_HEADERS`) | Request headers, usually credentials, as `name=value,name=value`. Percent-encode a comma or a `%` in a value (`%2C`, `%25`). |
+| `TRACE_EXPORT_PREVIEWS` | var in `wrangler.jsonc` | `"true"` also sends the redacted previews of inputs and outputs, 200 characters each. Off by default. |
+
+For Langfuse, the URL is `https://cloud.langfuse.com/api/public/otel/v1/traces` (or your region's or your own host), and the headers are `Authorization=Bearer <secret key>,langfuse-project-id=<project ID>,x-langfuse-ingestion-version=4`.
+
+- **What is sent:** the spans in D1, once they are stored, as OTLP/HTTP JSON: structure, names (the repository, the stage, tools and the short descriptions of subagents), times, tokens, cost and errors. The full transcript is never sent. The trace's ID is Feanor's, without the dashes.
+- **Names** follow OpenTelemetry's [GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), which are still changing; they are all in `.factory/relay/src/trace-attributes.ts`. Stages and subagents are `invoke_agent` spans, turns `chat`, and tool calls `execute_tool`. What the conventions don't cover starts with `feanor.`, such as a span's name in the console (`feanor.name`). Previews are sent as JSON strings, because Langfuse doesn't unpack the nested values the conventions ask for.
+- **Tokens:** `gen_ai.usage.input_tokens` includes cached tokens, which the console's span panel shows apart. A stage's or subagent's `gen_ai.usage.*` covers only its own turns, and `feanor.total.*` includes the subagents inside it.
+- **Cost** is `feanor.cost_usd`, because the conventions have no name for it. Langfuse keeps it as metadata. The cost Langfuse shows is its own estimate, and is missing for a model it has no price for.
+- **When it fails,** the Activity view gets a warning, "Couldn't export a trace", with the reason. It isn't tried again, and the trace in Feanor isn't affected. Redirects aren't followed.
+- **JSON only.** A receiver that takes only protobuf, such as Phoenix's own endpoint, needs an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) in between.
+
 ### Moving a repository that carries a copy
 
 A repository set up before the reusable workflow holds a full copy of `.factory/`. Check it out, then from a checkout of Feanor:

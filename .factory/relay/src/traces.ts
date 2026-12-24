@@ -20,6 +20,7 @@ import { StatusError } from "./errors.ts";
 import { errorData, logIn, withIds } from "./log.ts";
 import { days, expiry } from "./retention.ts";
 import type { TraceRow, TraceSummaryRow } from "./schemas/d1.ts";
+import { exportTrace } from "./trace-export.ts";
 import type { Access, RunAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { TaskDetail } from "./types/api.ts";
@@ -42,7 +43,7 @@ export const traceRetentionDays = (env: Pick<Env, "TRACE_RETENTION_DAYS">): numb
 
 // ---------- /runner ----------
 
-export async function handleSpans(env: Env, access: RunAccess, body: string, now: number = Date.now()): Promise<Response> {
+export async function handleSpans(env: Env, scope: LogScope, access: RunAccess, body: string, now: number = Date.now()): Promise<Response> {
 	let json: unknown;
 	try {
 		json = JSON.parse(body);
@@ -53,6 +54,8 @@ export async function handleSpans(env: Env, access: RunAccess, body: string, now
 	if (t.trace.issue < 1 || !access.runId) return text("a trace needs its issue and its run", 400);
 	if (!(await isInstalled(access, env.DB, access.repo))) return text("the GitHub App is not installed on this repository", 403);
 	const saved = await saveTrace(access, env.DB, access.repo, access.runId, t, now);
+	// Only the upload that stored it, so a repeated one isn't exported twice.
+	if (saved) exportTrace(env, scope, access, access.runId, t);
 	// Refused, but the runner may be here again because its transcript didn't arrive.
 	const stored = !saved && (await findTrace(access, env.DB, access.repo, t.trace.id))?.transcript_bytes != null;
 	const answer: SpansResponse = { transcript: stored ? "stored" : env.TRACES ? "wanted" : "no-bucket" };
