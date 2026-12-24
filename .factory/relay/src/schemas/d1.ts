@@ -1,6 +1,7 @@
 // D1 rows, for the columns each query selects (migrations/).
 import * as z from "zod";
 import { StepRecord } from "../../../runner/schemas/step.ts";
+import { Span, Trace } from "../../../runner/schemas/trace.ts";
 
 export const WorkspaceRow = z.looseObject({
 	app_token_enc: z.string(),
@@ -47,3 +48,36 @@ export const StepRow = StepRecord;
 
 /** `SELECT budget_usd FROM budgets`. */
 export const BudgetRow = z.looseObject({ budget_usd: z.number() });
+
+/** A `traces` row. */
+export const TraceRow = z.looseObject({ ...Trace.shape, repo: z.string(), transcript_bytes: z.number().nullable(), created_at: z.number() });
+export type TraceRow = z.infer<typeof TraceRow>;
+
+/** A `traces` row in a list. */
+export const TraceSummaryRow = z.looseObject({
+	id: z.string(),
+	issue: z.number(),
+	run_id: z.string(),
+	stage: z.string(),
+	model: z.string(),
+	status: Trace.shape.status,
+	started_at: z.number(),
+	duration_ms: z.number(),
+	cost_usd: z.number().nullable(),
+});
+export type TraceSummaryRow = z.infer<typeof TraceSummaryRow>;
+
+/** A `spans` row, with `error` and `lines` as the runner sent them. */
+export const SpanRow = z.looseObject({
+	...Span.shape,
+	trace_id: z.string(),
+	error: z.number().transform((n) => n !== 0),
+	lines: z.string().transform((s): unknown => JSON.parse(s)).pipe(Span.shape.lines),
+});
+
+/** `SELECT id, repo FROM traces`. */
+export const ExpiredTraceRow = z.looseObject({ id: z.string(), repo: z.string() });
+export type ExpiredTraceRow = z.infer<typeof ExpiredTraceRow>;
+
+/** An activity row's ID and the trace found for it. */
+export const RowTraceRow = z.looseObject({ id: z.string(), trace_id: z.string().nullable() });

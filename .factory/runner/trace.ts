@@ -24,5 +24,6 @@ export function stepRecord({ issue, linear, stage, runUrl, settings, run, next, 
 		duration_ms: run.duration_ms,
 		result: gate ? `gate:${gate}` : run.failed ? "failed" : next,
 		questions: !run.failed && gate !== "merge" && next === "wait" ? 1 : 0,
+		...(run.trace && { trace_id: run.trace.id }),
 	};
 }

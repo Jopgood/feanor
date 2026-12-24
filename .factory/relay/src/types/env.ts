@@ -1,9 +1,11 @@
-// The Worker's bindings (wrangler.jsonc): the D1 database, the console's assets,
+// The Worker's bindings (wrangler.jsonc): the D1 database, the R2 bucket, the console's assets,
 // vars and secrets. Vars and secrets a deployment may leave unset are optional.
 
 export interface Env {
 	/** D1, with migrations/ applied. */
 	DB: D1Database;
+	/** R2, for traces' transcripts (src/traces.ts); without it only their spans are stored. */
+	TRACES?: R2Bucket;
 	/** The console's static build; absent without a build (and in tests). */
 	ASSETS?: Fetcher;
 
@@ -35,6 +37,9 @@ export interface Env {
 
 	/** Days of activity rows the watchdog keeps (a var): default 30, and 0 keeps every row (src/watchdog.ts). */
 	ACTIVITY_RETENTION_DAYS?: string;
+
+	/** Days of run traces the watchdog keeps (a var), in D1 and R2: default 30, and 0 keeps every trace (src/traces.ts). */
+	TRACE_RETENTION_DAYS?: string;
 
 	/** A Standard Webhooks `whsec_` secret; enables /error-monitor. */
 	MONITOR_WEBHOOK_SECRET?: string;

@@ -12,7 +12,7 @@ export function stepsFor(access: Access, db: D1Database, repo: string, issue: nu
 	return all(
 		StepRow,
 		db.prepare(
-			`SELECT issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions
+			`SELECT issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions, trace_id
 			FROM steps WHERE repo = ? AND issue = ? AND (${scope.sql}) ORDER BY started_at, id`,
 		).bind(repo.toLowerCase(), issue, ...scope.params),
 		"steps",
@@ -31,10 +31,10 @@ export async function saveStep(access: Access, db: D1Database, repo: string, s: 
 	mustSee(access, repo);
 	await db
 		.prepare(
-			`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions, trace_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		)
-		.bind(repo.toLowerCase(), s.issue, s.linear, s.stage, s.run_url, s.preset, s.worker, s.model, s.effort, s.budget_usd, s.cost_usd, s.started_at, s.duration_ms, s.result, s.questions)
+		.bind(repo.toLowerCase(), s.issue, s.linear, s.stage, s.run_url, s.preset, s.worker, s.model, s.effort, s.budget_usd, s.cost_usd, s.started_at, s.duration_ms, s.result, s.questions, s.trace_id ?? null)
 		.run();
 }
 

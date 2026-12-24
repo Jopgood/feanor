@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, createSign } from "node:crypto";
-import type { KeyObject } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { saveWorkspace } from "./config.ts";
 import relay from "./index.ts";
 import { verifyOidc } from "./runner.ts";
 import { stepIssueDescription } from "./sub-issues.ts";
-import { d1, header, mockFetch, sentJson } from "./testing.ts";
+import { d1, fakeOidc, header, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 
 /** A GraphQL request the relay sent to Linear. */
@@ -17,25 +16,7 @@ interface Gql {
 }
 
 const ORIGIN = "https://relay.example";
-const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const jwkPub = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" };
-const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-function token(over: Record<string, unknown> = {}, key: KeyObject = privateKey): string {
-	const now = Math.floor(Date.now() / 1000);
-	const claims = {
-		iss: "https://token.actions.githubusercontent.com",
-		aud: ORIGIN,
-		repository: "o/r",
-		// A repository calling Feanor's reusable workflow at its version tag.
-		job_workflow_ref: "Jopgood/feanor/.github/workflows/factory.yml@refs/tags/v1",
-		event_name: "issues",
-		iat: now,
-		exp: now + 300,
-		...over,
-	};
-	const input = `${b64({ alg: "RS256", kid: "k1", typ: "JWT" })}.${b64(claims)}`;
-	return `${input}.${createSign("RSA-SHA256").update(input).sign(key).toString("base64url")}`;
-}
+const { privateKey, token, jwks } = fakeOidc(ORIGIN);
 
 async function setup(t: TestContext, reply: (q: Gql) => Response = () => Response.json({ data: { ok: true } })) {
 	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
@@ -43,7 +24,7 @@ async function setup(t: TestContext, reply: (q: Gql) => Response = () => Respons
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear: Gql[] = [];
 	mockFetch(t, async (url, init) => {
-		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		if (url.includes("/.well-known/jwks")) return Response.json(jwks);
 		const q = sentJson<Gql>(init);
 		linear.push(q);
 		return reply(q);
@@ -222,7 +203,7 @@ async function attachSetup(t: TestContext, upstream: () => Response) {
 	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/r', 'org1', 'team1')");
 	const seen: { url: string; init: RequestInit }[] = [];
 	mockFetch(t, async (url, init) => {
-		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		if (url.includes("/.well-known/jwks")) return Response.json(jwks);
 		seen.push({ url, init });
 		return upstream();
 	});
@@ -288,7 +269,7 @@ async function issueSetup(t: TestContext, issue: object | null = ISSUE) {
 	env.DB.raw.exec("INSERT INTO links (repo, linear_org_id, linear_team_id) VALUES ('o/r', 'org1', 'team1')");
 	const calls: (Gql & { auth: string | undefined })[] = [];
 	mockFetch(t, async (url, init) => {
-		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		if (url.includes("/.well-known/jwks")) return Response.json(jwks);
 		const { query, variables } = sentJson<Gql>(init);
 		calls.push({ query, variables, auth: header(init, "Authorization") });
 		return Response.json({ data: { issue } });
@@ -387,7 +368,7 @@ async function subSetup(t: TestContext, { parentIssue = parent }: { parentIssue?
 	const calls: (Gql & { auth: string | undefined })[] = [];
 	let n = 0;
 	mockFetch(t, async (url, init) => {
-		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		if (url.includes("/.well-known/jwks")) return Response.json(jwks);
 		const { query, variables } = sentJson<Gql>(init);
 		calls.push({ query, variables, auth: header(init, "Authorization") });
 		if (query.includes("issue(id")) return Response.json({ data: { issue: parentIssue } });
@@ -493,6 +474,7 @@ const record = (over: Record<string, unknown> = {}) => ({
 	duration_ms: 60_000,
 	result: "handoff",
 	questions: 0,
+	trace_id: null,
 	...over,
 });
 const getSteps = (env: TestEnv, query: string, tok?: string) =>
@@ -550,6 +532,7 @@ test("/runner/trace and /runner/steps reject bad bodies and queries with 400", a
 		record({ questions: 2 }),
 		record({ result: undefined }),
 		record({ model: "x".repeat(101) }),
+		record({ trace_id: "1" }),
 	];
 	for (const body of bad) {
 		const r = await post(env, "trace", body, token());
@@ -724,7 +707,7 @@ test("a token for A reads and writes no B rows through any /runner route", async
 	const linear: Gql[] = [];
 	const minted: string[] = [];
 	mockFetch(t, async (url, init) => {
-		if (url.includes("/.well-known/jwks")) return Response.json({ keys: [jwkPub] });
+		if (url.includes("/.well-known/jwks")) return Response.json(jwks);
 		if (url.startsWith("https://api.github.com/app/installations/")) {
 			minted.push(url);
 			return Response.json({ token: "ghs_a" });

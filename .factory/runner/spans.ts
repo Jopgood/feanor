@@ -1,12 +1,10 @@
 // Turns one stage's transcript into spans (specs/run-traces.md, Runner: spans): the stage, its turns,
 // their tool calls and subagents, and the subagents' own turns, at any depth. It is a pure function
 // of the redacted lines and the `api_request` events, so nothing here sees a secret.
-import type { ApiRequest, TraceHeader } from "./schemas/trace.ts";
+import { type ApiRequest, MAX_PREVIEW, MAX_SPANS, type Span, type SpanType, type Tokens, type TraceHeader, type TraceSpans } from "./schemas/trace.ts";
 import { type ContentBlock, TranscriptLine } from "./schemas/transcript.ts";
-import type { Span, SpanType, Tokens, TraceSpans } from "./types/trace.ts";
 
-export const MAX_SPANS = 5000;
-export const MAX_PREVIEW = 200;
+export { MAX_PREVIEW, MAX_SPANS };
 
 /** The tools that start a subagent. `Task` is Agent's older name. */
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
@@ -227,7 +225,7 @@ export function buildSpans(header: TraceHeader, lines: readonly unknown[], reque
 		Object.assign(turn, sumTokens(own));
 		turn.cost = sum(own.map((e) => e.cost_usd));
 		if (turn.cost === null) complete = false;
-		turn.start = Math.max(header.started_at, Math.min(...own.map((e) => e.ended_at - e.duration_ms)));
+		turn.start = Math.max(header.started_at, Math.round(Math.min(...own.map((e) => e.ended_at - e.duration_ms))));
 		turn.end = Math.max(turn.end, ...own.map((e) => e.ended_at));
 	}
 	for (const e of events) last = Math.max(last, e.ended_at);

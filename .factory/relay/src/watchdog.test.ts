@@ -69,7 +69,7 @@ test("run never started: a dispatch with no run.started within 10 minutes is fla
 	await w.pass(T0 + 9 * MIN);
 	assert.equal(w.flags().length, 0, "not before 10 minutes");
 	const r = await w.pass(T0 + 11 * MIN);
-	assert.deepEqual(r, { flagged: 1, notified: 1, pruned: 0 });
+	assert.deepEqual(r, { flagged: 1, notified: 1, pruned: 0, traces: 0 });
 	const [flag] = w.flags();
 	assert.equal(flag?.source, "watchdog");
 	assert.equal(flag?.level, "error");
@@ -198,7 +198,7 @@ test("a failed notification is a warn row and isn't retried; an integration that
 	const broken = fake("github", true);
 	w.add(T0, dispatch());
 	const r = await w.pass(T0 + 11 * MIN, { registry: new Map([["github", broken.integration]]) });
-	assert.deepEqual(r, { flagged: 1, notified: 0, pruned: 0 });
+	assert.deepEqual(r, { flagged: 1, notified: 0, pruned: 0, traces: 0 });
 	const warn = w.rows().find((row) => row.kind === "error");
 	assert.equal(warn?.level, "warn");
 	assert.equal(warn?.repo, "o/r");
@@ -209,7 +209,7 @@ test("a failed notification is a warn row and isn't retried; an integration that
 	const none = setup();
 	none.add(T0, dispatch());
 	const quiet = await none.pass(T0 + 11 * MIN, { registry: new Map() });
-	assert.deepEqual(quiet, { flagged: 1, notified: 0, pruned: 0 });
+	assert.deepEqual(quiet, { flagged: 1, notified: 0, pruned: 0, traces: 0 });
 	assert.ok(!none.rows().some((row) => row.kind === "error"));
 });
 

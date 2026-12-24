@@ -25,5 +25,7 @@ export const StepRecord = z.looseObject({
 	result: text(100),
 	/** 1 when the stage waited with a question for the requester. */
 	questions: z.union([z.literal(0), z.literal(1)]),
+	/** The run's trace (schemas/trace.ts). None when `claude` didn't run, and on older steps. */
+	trace_id: z.uuid().nullish(),
 });
 export type StepRecord = z.infer<typeof StepRecord>;

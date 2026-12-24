@@ -45,3 +45,10 @@ test("stepRecord: a wait asks a question, a failed run doesn't, and a GitHub tas
 	assert.equal(failed.questions, 0);
 	assert.equal(failed.linear, null);
 });
+
+test("stepRecord names the run's trace", () => {
+	const id = "7f0c9a52-6f0e-4d0b-9f43-0d8a8f3f7a11";
+	const r = stepRecord({ ...input, run: run({ trace: { id, dir: "/tmp" } }), next: "handoff" });
+	assert.equal(r.trace_id, id);
+	assert.equal(StepRecord.safeParse(r).success, true);
+});

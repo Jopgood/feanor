@@ -84,7 +84,7 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
    - The **Issues** data change event, so a Done or Canceled issue closes its tracking issue. No other data change events are needed.
 
    Keep the webhook signing secret for `LINEAR_AGENT_WEBHOOK_SECRET`.
-3. **Build, deploy, and apply the migrations.** `wrangler.jsonc` is set up for Feanor's own Worker. Set your Worker's `name` and its `vars`, and delete `database_name` and `database_id` from the D1 binding: the first `npx wrangler deploy` then creates your own database (named after the Worker) and writes its ID back to `wrangler.jsonc`. Apply the migrations in `.factory/relay/migrations/` after that first deploy:
+3. **Build, deploy, and apply the migrations.** Turn on R2 for your Cloudflare account first (**R2 object storage** in the dashboard): it holds the full transcripts of [run traces](#run-traces), and the deploy fails without it. To run without R2, delete `r2_buckets` from `wrangler.jsonc`. `wrangler.jsonc` is set up for Feanor's own Worker. Set your Worker's `name` and its `vars`, and delete `database_name` and `database_id` from the D1 binding: the first `npx wrangler deploy` then creates your own database (named after the Worker) and writes its ID back to `wrangler.jsonc`, and creates the R2 bucket. Apply the migrations in `.factory/relay/migrations/` after that first deploy:
 
 ```sh
 cd .factory/relay
@@ -115,7 +115,7 @@ Your relay keeps its own activity log in its D1 `activity` table (`migrations/00
 The runner also reads the log back (`GET /runner/activity?issue=`). When a stage is retried, from the console or by a reply to a task that failed, was stopped or died, its prompt gets the task's latest 20 warnings, errors and stops, and the run's log prints them under `Retry context`. A first run, or an answer to a waiting stage, gets none.
 
 - **Watchdog.** The Worker's cron trigger (`triggers.crons` in `wrangler.jsonc`, every 5 minutes) flags a dispatch whose run didn't start within 10 minutes, a run that didn't report its end 130 minutes after it started, and a Linear request with no answer after 2 minutes. Each flag is a `watchdog.flagged` row, and the task's integration is told once: Linear gets an error activity on the agent session, which ends "Thinking…", and a GitHub task gets a comment on its tracking issue. An integration that isn't set up (no `LINEAR_CLIENT_ID`, or no GitHub App) isn't told. `wrangler deploy` sets up the cron from `wrangler.jsonc`; nothing else is needed.
-- **Retention.** The same cron deletes rows older than `ACTIVITY_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `30`). Set `0` to keep every row.
+- **Retention.** The same cron deletes rows older than `ACTIVITY_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `30`). Set `0` to keep every row. Run traces have their own setting, `TRACE_RETENTION_DAYS` (see [Run traces](#run-traces)).
 - **Debug rows** are dropped unless the `LOG_DEBUG` var is set. A Linear webhook that needs nothing done (from a guest, Feanor's own, a duplicate) writes only debug rows.
 - **Sending activity to your own store.** Every row is also printed to [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) as one JSON line with the same fields, so the dashboard can filter by `repo`, `kind` or `level`. Cloudflare can [export Workers Logs over OpenTelemetry](https://developers.cloudflare.com/workers/observability/opentelemetry-export/) to any OTLP destination, such as Grafana Cloud, Honeycomb, Axiom, Sentry, PostHog, New Relic or your own receiver, with no Feanor code:
   1. In the Cloudflare dashboard, go to **Observability → Destinations → Add destination**, choose **Logs**, and enter your provider's OTLP logs endpoint and authentication headers ([providers and endpoints](https://developers.cloudflare.com/observability/export/opentelemetry/)).
@@ -137,8 +137,8 @@ One-time setup, in the Cloudflare dashboard (Workers & Pages → `feanor-hosted`
 2. **Production branch:** `main`. **Root directory:** `.factory/relay`.
 3. **Build command:** `pnpm run build` (installs the runner and the console, then builds the console, which Wrangler uploads from `console/dist`). **Deploy command:** `pnpm run deploy` (applies any new D1 migrations with `wrangler d1 migrations apply DB --remote`, then `wrangler deploy`).
 4. **Build watch paths:** include `.factory/relay/*`, `.factory/runner/*` and `console/*`, so a docs-only merge doesn't deploy.
-5. **Previews Base:** turn on **Builds for Preview branches** and keep the Preview command `npx wrangler preview`. A pull request's build then builds the relay and the console and deploys a [Worker Preview](https://developers.cloudflare.com/workers/previews/), so the check run shows whether the change builds. Previews don't inherit production's vars, bindings or secrets, and `wrangler.jsonc`'s `previews` block is empty, so a Preview has no D1 database and never touches production data; its URL doesn't serve a working relay.
-6. **Build token:** the token Workers Builds creates can deploy the Worker but can't change D1, so the migrations step fails without more access. In My Profile → API Tokens, edit that token and add **Account → D1 → Edit**.
+5. **Previews Base:** turn on **Builds for Preview branches** and keep the Preview command `npx wrangler preview`. A pull request's build then builds the relay and the console and deploys a [Worker Preview](https://developers.cloudflare.com/workers/previews/), so the check run shows whether the change builds. Previews don't inherit production's vars, bindings or secrets, and `wrangler.jsonc`'s `previews` block is empty, so a Preview has no D1 database or R2 bucket and never touches production data; its URL doesn't serve a working relay.
+6. **Build token:** the token Workers Builds creates can deploy the Worker but can't change D1, so the migrations step fails without more access. In My Profile → API Tokens, edit that token and add **Account → D1 → Edit**. Check that it also has **Account → Workers R2 Storage → Edit**, which Cloudflare gives it by default: the deploy creates the bucket for run traces, and R2 must be turned on for the account.
 
 Manual fallback, from `.factory/relay` with `npx wrangler login` done:
 
@@ -199,14 +199,20 @@ blueprint:
 
 ### Run traces
 
-Every stage run that starts `claude` leaves two files in the Actions run's `factory-run-<run id>` artifact, under `transcripts/`, kept for 30 days. A repository's artifacts can be downloaded by anyone who can see its runs, which on a public repository is anyone signed in to GitHub.
+Every stage run that starts `claude` leaves a trace: what it did, turn by turn. The runner uploads it to the relay after the stage's message is posted, in two parts.
 
-- **`<stage>.<trace id>.jsonl`**: the full transcript, redacted. Its first line is Feanor's own, with the prompt, worker, model and effort.
-- **`<stage>.<trace id>.spans.json`**: the stage's turns, tool calls and subagents as a tree, with time, tokens, cost, errors and short previews. Tokens and cost per turn come from Claude Code's telemetry, sent only to the runner on `127.0.0.1` and without prompts or tool content. A number that can't be read is `null`, never a guess.
+- **Spans**, in the relay's D1 (`migrations/0007_traces.sql`): the stage's turns, tool calls and subagents as a tree, with time, tokens, cost, errors and short previews. Tokens and cost per turn come from Claude Code's telemetry, sent only to the runner on `127.0.0.1` and without prompts or tool content. A number that can't be read is `null`, never a guess.
+- **The full transcript**, redacted and gzipped, in the relay's R2 bucket (the `TRACES` binding). Its first line is Feanor's own, with the prompt, worker, model and effort. One over 50 MB compressed loses its images first, then has each tool result cut to 100 KB.
 
-A stage cut off by Stop, a timeout or a crash keeps what it did up to then, with the status `interrupted`.
+A stage cut off by Stop, a timeout or a crash keeps what it did up to then, with the status `interrupted`: the workflow's `Upload unfinished traces` step uploads it, and tries any failed upload again. An upload that fails never fails the run.
 
-**Redaction.** The runner redacts both files before they are written to the artifact: the value of every variable in the job whose name looks like a secret (`TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `CREDENTIAL`, `PRIVATE`), every GitHub token the run was given, the same values JSON-escaped, URL-encoded, base64-encoded or cut short, and common token formats. It then searches the result again for every known value. If one is still there, neither file is kept, and the run's log has a warning. A secret that isn't in the job's environment and has no known format, or that was deliberately disguised, isn't recognised.
+**Who can read them.** People who can push to the repository, through the console API: `GET /api/repos/<owner>/<name>/traces/<id>` for the spans, and `…/<id>/transcript` for the transcript. The task's detail gives each step's trace. A run can write traces only for its own repository, and can't replace one.
+
+**The artifact.** Once the relay has a transcript, it isn't in the Actions run's artifact. Without a relay, without a bucket, or when the upload failed, the redacted transcript and its spans go in the `factory-run-<run id>` artifact instead, under `transcripts/`, kept for 30 days. A repository's artifacts can be downloaded by anyone who can see its runs, which on a public repository is anyone signed in to GitHub.
+
+**Retention.** The relay's cron deletes traces older than `TRACE_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `30`), from R2 and then D1. Set `0` to keep every trace. The task's steps, with their cost and time, stay. If you remove the `TRACES` binding later, the traces that have a transcript stay until it is back, so no transcript is left in the bucket with nothing pointing to it.
+
+**Redaction.** The runner redacts both parts before they leave the job: the value of every variable in the job whose name looks like a secret (`TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `CREDENTIAL`, `PRIVATE`), every GitHub token the run was given, the same values JSON-escaped, URL-encoded, base64-encoded or cut short, and common token formats. It then searches the result again for every known value. If one is still there, neither part is kept, and the run's log has a warning. A secret that isn't in the job's environment and has no known format, or that was deliberately disguised, isn't recognised.
 
 **Images** and other base64 files are replaced with a note of their type and size. To keep them, set this in your `factory.yaml`:
 
@@ -215,7 +221,7 @@ traces:
   images: true
 ```
 
-Redaction can't see a secret shown in a picture. With this on, a screenshot of a page that shows a key, a token or personal data is published as it is to everyone who can download the artifact.
+Redaction can't see a secret shown in a picture. With this on, a screenshot of a page that shows a key, a token or personal data is shown as it is to everyone who can read the trace, or download the artifact when the trace is there.
 
 ### Moving a repository that carries a copy
 

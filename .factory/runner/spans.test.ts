@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { buildSpans, preview } from "./spans.ts";
 import { apiRequests } from "./trace-capture.ts";
 import type { ApiRequest, TraceHeader } from "./schemas/trace.ts";
-import type { Span, TraceSpans } from "./types/trace.ts";
+import type { Span, TraceSpans } from "./schemas/trace.ts";
 
 const fixture = (f: string) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8");
 const lines = (f: string): unknown[] => fixture(f).split("\n").filter(Boolean).map((l): unknown => JSON.parse(l));

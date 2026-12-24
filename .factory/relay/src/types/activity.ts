@@ -162,11 +162,13 @@ export interface ActivityMeta {
 /**
  * Where a row links, worked out by the relay so the console never builds an integration's URL:
  * the task in its integration (that integration's `describe`), the tracking issue and the Actions run.
+ * `trace` is the ID of a finished stage's trace, for the console's own trace page; null on any other row.
  */
 export interface ActivityLinks {
 	task: RowLink | null;
 	issue: string | null;
 	run: string | null;
+	trace: string | null;
 }
 
 /** A row as `/api/activity` sends it, with its links. */
