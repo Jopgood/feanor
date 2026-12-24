@@ -107,9 +107,9 @@ test("each row carries its links: the task through its integration's describe, t
 	env.GITHUB_APP_ID = "1";
 	env.GITHUB_APP_PRIVATE_KEY = "k";
 	assert.deepEqual(byMessage(await get()), {
-		linear: { task: null, issue: "https://github.com/o/r/issues/9", run: "https://github.com/o/r/actions/runs/77" },
-		github: { task: { label: "o/r#9", url: "https://github.com/o/r/issues/9" }, issue: "https://github.com/o/r/issues/9", run: null },
-		"no task": { task: null, issue: null, run: null },
+		linear: { task: null, issue: "https://github.com/o/r/issues/9", run: "https://github.com/o/r/actions/runs/77", trace: null },
+		github: { task: { label: "o/r#9", url: "https://github.com/o/r/issues/9" }, issue: "https://github.com/o/r/issues/9", run: null, trace: null },
+		"no task": { task: null, issue: null, run: null, trace: null },
 	});
 	env.LINEAR_CLIENT_ID = "c";
 	assert.deepEqual((await get())[0]?.links.task, { label: "JOP-9", url: null });

@@ -47,3 +47,10 @@ export type TaskActivityRow = z.infer<typeof TaskActivityRow>;
 
 /** `GET /runner/activity?issue=`: the task's recent rows, newest first. */
 export const TaskActivityResponse = z.looseObject({ data: z.array(TaskActivityRow) });
+
+/**
+ * `POST /runner/spans`: whether the relay wants the transcript now, already has it, or has no R2
+ * bucket to keep it in. A trace that was stored before answers the same, with 409.
+ */
+export const SpansResponse = z.looseObject({ transcript: z.enum(["wanted", "stored", "no-bucket"]) });
+export type SpansResponse = z.infer<typeof SpansResponse>;

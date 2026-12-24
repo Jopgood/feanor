@@ -14,6 +14,8 @@
 //   GET /runner/issue?id=<Linear issue id>   the task's issue now: title, description, status, latest comments (issue.ts)
 //   /runner/trace     StepRecord               one finished run of a stage, stored in D1 (steps.ts)
 //   GET /runner/steps?issue=<tracking issue>   the task's step records and budget raise (steps.ts)
+//   /runner/spans     TraceSpans               one stage run's trace, stored in D1 (traces.ts)
+//   PUT /runner/transcript?trace=<id>   that trace's gzipped transcript, streamed to R2 (traces.ts)
 //   /runner/budget    {issue, budget_usd}      the requester's raise of the task's budget, stored in D1 (steps.ts)
 //
 // Every route takes only a token from Feanor's own workflow: a `job_workflow_ref` of
@@ -35,6 +37,7 @@ import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
 import { handleBudget, handleSteps, handleTrace } from "./steps.ts";
 import { handleSubIssues } from "./sub-issues.ts";
+import { handleSpans, handleTranscript } from "./traces.ts";
 import type { RunAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
@@ -169,7 +172,7 @@ async function callerAccess(request: Request, env: Env, scope: LogScope): Promis
 }
 
 /** The method each read or write route takes; `message`, `activity` and `state` are posts too, and `activity` is also a read. */
-const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", steps: "GET", trace: "POST", budget: "POST", "sub-issues": "POST", token: "POST" };
+const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", steps: "GET", trace: "POST", spans: "POST", transcript: "PUT", budget: "POST", "sub-issues": "POST", token: "POST" };
 
 /**
  * Every `/runner` route. The token's `run` access is built once, here, and each route reads and
@@ -200,6 +203,8 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	if (route === "issue") return handleIssue(request, env, scope, access);
 	if (route === "steps") return handleSteps(request, env, access);
 	if (route === "trace") return handleTrace(env, access, body);
+	if (route === "spans") return handleSpans(env, access, body);
+	if (route === "transcript") return handleTranscript(request, env, scope, access);
 	if (route === "budget") return handleBudget(env, access, body);
 	if (route === "sub-issues") return handleSubIssues(env, scope, access, body);
 	if (route === "token") {

@@ -938,7 +938,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			if (sub) stageOutputs.sub_issues = sub;
 		}
 		if (message) await post(name, message, { next, failed: run.failed, stop: decision.stop, outputs: stageOutputs, options: decision.options ?? result?.options });
-		// After the message, so it never delays a reply. It never throws.
+		// Uploaded after the message, so it never delays a reply. It never throws.
 		if (run.trace) await finishTrace(run.trace.dir, run.trace.id);
 		// A failed stage is recorded, so the console can show it and retry it.
 		state.failed = run.failed ? { stage: name, error: message } : null;

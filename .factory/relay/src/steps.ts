@@ -1,4 +1,4 @@
-// Step traces (hosted mode), in D1's `steps` table: one row per finished run of a stage, and task
+// Step records (hosted mode), in D1's `steps` table: one row per finished run of a stage, and task
 // budget raises, in D1's `budgets` table: one row per tracking issue.
 //
 //   POST /runner/trace   a StepRecord (runner/schemas/step.ts)   stores it for the calling repository

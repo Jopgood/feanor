@@ -6,12 +6,13 @@
 //   POST /linear-agent   Linear agent sessions (see linear-agent.ts): answered at once, worked in waitUntil.
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
+//   PUT /runner/transcript  a trace's transcript, streamed to R2 (see traces.ts).
 //   GET /runner/attachment|issue|steps|activity   reads for the runner, same authentication.
 //   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
 //   GET /signin/github   the console's sign-in, then Add a project (see github-install.ts).
 //   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.ts).
 //   /api/*               The console API, behind that sign-in: see api.ts, and projects.ts for Add a project.
-//   cron (every 5 minutes)  The watchdog (see watchdog.ts): flags work that never finished, prunes old activity.
+//   cron (every 5 minutes)  The watchdog (see watchdog.ts): flags work that never finished, prunes old activity and traces.
 //   GET anything else    The console's static build (console/dist), for a signed-in user;
 //                        without a session, a redirect to /console/auth/start.
 //
@@ -157,7 +158,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 	if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
 	if (pathname === "/signin/github") return handleSignin(request);
-	if (["/runner/attachment", "/runner/issue", "/runner/steps"].includes(pathname) || (pathname === "/runner/activity" && request.method === "GET"))
+	// Routed before a body is read: a transcript streams to R2, and the others have none.
+	if (["/runner/attachment", "/runner/issue", "/runner/steps", "/runner/transcript"].includes(pathname) || (pathname === "/runner/activity" && request.method === "GET"))
 		return handleRunner(request, env, "", ctx);
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");

@@ -33,6 +33,7 @@ import {
 	ThreadsQuery,
 	WorkflowRuns,
 } from "./schemas/github.ts";
+import { tracesApi, withTraces } from "./traces.ts";
 import type { CheckRun, Review, TaskIssue, WorkflowRun } from "./schemas/github.ts";
 import type {
 	AutomationView,
@@ -734,8 +735,11 @@ export async function handleApi(
 		const want = `${parts[1]}/${parts[2]}`;
 		const repo = access.repos.find((r) => r.toLowerCase() === want.toLowerCase());
 		if (!repo) throw new ApiError(404, "Not found.");
-		const gh = await repoClient(env, access, repo, auth, fetchImpl, ctx);
 		const rest = parts.slice(3);
+		// A stage run's trace (traces.ts), from the relay's own storage: it needs no GitHub token.
+		const trace = get ? await tracesApi(env, access, repo, rest) : null;
+		if (trace) return trace;
+		const gh = await repoClient(env, access, repo, auth, fetchImpl, ctx);
 
 		if (get) {
 			if (rest[0] === "tasks" && rest.length === 1) return json({ tasks: await tasksOf(gh, repo) });
@@ -747,8 +751,9 @@ export async function handleApi(
 			if (rest[0] === "tasks" && rest.length === 2) {
 				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
-				// Only the detail reads the task's step traces from D1; the list stays GitHub-only.
-				const detail: TaskDetail = { ...t, steps: await stepsFor(access, env.DB, repo, t.issue) };
+				// Only the detail reads the task's steps and traces from D1; the list stays GitHub-only.
+				const steps = await stepsFor(access, env.DB, repo, t.issue);
+				const detail: TaskDetail = { ...t, ...(await withTraces(env, access, repo, t.issue, steps)) };
 				return json(detail);
 			}
 			if (rest[0] === "runs" && rest.length === 1) return json({ runs: await listRunViews(gh, repo) });

@@ -194,7 +194,8 @@ jobs:
         run: exec node "$FEANOR_DIR/.factory/runner/run-stage.ts"
 
       # Keeps the trace of a stage that was cut off (a Stop, a timeout or a crash). It redacts the
-      # trace first: the artifact below never holds an unredacted transcript.
+      # trace first, so nothing unredacted leaves the job, then uploads it to the relay. It also tries a
+      # failed upload again; the artifact below keeps the redacted copy of one that still fails.
       - name: Upload unfinished traces
         if: always()
         continue-on-error: true
