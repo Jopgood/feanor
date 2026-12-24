@@ -159,7 +159,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
 	if (pathname === "/signin/github") return handleSignin(request);
 	// Routed before a body is read: a transcript streams to R2, and the others have none.
-	if (["/runner/attachment", "/runner/issue", "/runner/steps", "/runner/transcript"].includes(pathname) || (pathname === "/runner/activity" && request.method === "GET"))
+	if (["/runner/attachment", "/runner/issue", "/runner/steps", "/runner/transcript"].includes(pathname) || (["/runner/activity", "/runner/reviews"].includes(pathname) && request.method === "GET"))
 		return handleRunner(request, env, "", ctx);
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");

@@ -1,7 +1,13 @@
 // D1 rows, for the columns each query selects (migrations/).
 import * as z from "zod";
+import { Finding, Review } from "../../../runner/schemas/review.ts";
 import { StepRecord } from "../../../runner/schemas/step.ts";
 import { Span, Trace } from "../../../runner/schemas/trace.ts";
+
+/** A 0 or 1 column, as a boolean. */
+const flag = z.number().transform((n) => n !== 0);
+/** A column of JSON text; pipe it to the schema of what it holds. */
+const json = z.string().transform((s): unknown => JSON.parse(s));
 
 export const WorkspaceRow = z.looseObject({
 	app_token_enc: z.string(),
@@ -71,8 +77,8 @@ export type TraceSummaryRow = z.infer<typeof TraceSummaryRow>;
 export const SpanRow = z.looseObject({
 	...Span.shape,
 	trace_id: z.string(),
-	error: z.number().transform((n) => n !== 0),
-	lines: z.string().transform((s): unknown => JSON.parse(s)).pipe(Span.shape.lines),
+	error: flag,
+	lines: json.pipe(Span.shape.lines),
 });
 
 /** `SELECT id, repo FROM traces`. */
@@ -81,3 +87,18 @@ export type ExpiredTraceRow = z.infer<typeof ExpiredTraceRow>;
 
 /** An activity row's ID and the trace found for it. */
 export const RowTraceRow = z.looseObject({ id: z.string(), trace_id: z.string().nullable() });
+
+/** A `reviews` row, with `full_diff` as the runner sent it. */
+export const ReviewRow = z.looseObject({ ...Review.shape, repo: z.string(), full_diff: flag, created_at: z.number() });
+
+/** A `findings` row, with `agreed`, `votes` and `carried_from` as the runner sent them. */
+export const FindingRow = z.looseObject({
+	...Finding.shape,
+	review_id: z.string(),
+	agreed: flag,
+	votes: json.pipe(Finding.shape.votes),
+	carried_from: z.string().nullable().transform((s): unknown => (s === null ? null : JSON.parse(s))).pipe(Finding.shape.carried_from),
+});
+
+/** `SELECT head_sha FROM reviews`. */
+export const HeadRow = z.looseObject({ head_sha: z.string() });
