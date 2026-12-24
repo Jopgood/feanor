@@ -189,7 +189,19 @@ jobs:
       - name: Run factory
         env:
           FACTORY_ARTIFACTS: ${{ runner.temp }}/factory-artifacts
-        run: node "$FEANOR_DIR/.factory/runner/run-stage.ts"
+        # `exec`: a Stop or a timeout then signals the runner itself, not only the shell around it,
+        # so it can end the stage before the steps below read its trace.
+        run: exec node "$FEANOR_DIR/.factory/runner/run-stage.ts"
+
+      # Keeps the trace of a stage that was cut off (a Stop, a timeout or a crash). It redacts the
+      # trace first: the artifact below never holds an unredacted transcript.
+      - name: Upload unfinished traces
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          FACTORY_ARTIFACTS: ${{ runner.temp }}/factory-artifacts
+        run: node "$FEANOR_DIR/.factory/runner/trace-upload.ts"
 
       - name: Upload run artifacts
         if: always()

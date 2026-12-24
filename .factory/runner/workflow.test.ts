@@ -127,6 +127,22 @@ test("the runner knows every dispatch type the code sends", () => {
 	assert.ok(types.has("linear-agent"));
 });
 
+test("a cut-off stage's trace is redacted and kept before the artifact is uploaded", () => {
+	const steps = load(".github/workflows/factory.yml").jobs.run?.steps ?? [];
+	const at = (name: string) => steps.findIndex((s) => s.name === name);
+	const step = steps[at("Upload unfinished traces")];
+	assert.ok(at("Run factory") < at("Upload unfinished traces") && at("Upload unfinished traces") < at("Upload run artifacts"));
+	assert.equal(step?.if, "always()");
+	assert.equal(step?.["continue-on-error"], true);
+	assert.equal(step?.run, 'node "$FEANOR_DIR/.factory/runner/trace-upload.ts"');
+	const run = steps[at("Run factory")];
+	assert.equal(step?.env?.FACTORY_ARTIFACTS, run?.env?.FACTORY_ARTIFACTS);
+	// The signal of a Stop has to reach the runner, not only its shell.
+	assert.match(run?.run ?? "", /^exec node /);
+	// The trace folder itself, unredacted, is never uploaded.
+	assert.equal(steps[at("Upload run artifacts")]?.with?.path, "${{ runner.temp }}/factory-artifacts");
+});
+
 test("the run job's last step reports how the run ended, whatever happened before it", () => {
 	const wf = load(".github/workflows/factory.yml");
 	const steps = wf.jobs.run?.steps ?? [];

@@ -1,0 +1,1120 @@
+[
+	{
+		"resourceLogs": [
+			{
+				"scopeLogs": [
+					{
+						"logRecords": [
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:56.753Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 10
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 101
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 41
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 500
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 1000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.003162
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 3162
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 225
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0038"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "sdk"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.tool_result"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "tool_result"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:56.780Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 12
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"stringValue": "34"
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0038"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:57.002Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 15
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 102
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 42
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 1000
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 2000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.005724
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 5724
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 213
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0042"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "sdk"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:57.215Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 18
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 103
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 43
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 1500
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 3000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.008286
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 8286
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 208
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0045"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "agent:builtin:general-purpose"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:57.438Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 21
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 104
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 44
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 2000
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 4000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.010848
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 10848
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 213
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0048"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "agent:builtin:general-purpose"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:57.649Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 23
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 105
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 45
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 2500
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 5000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.01341
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 13410
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 207
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0051"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "agent:builtin:general-purpose"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:57.863Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 25
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 106
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 46
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 3000
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 6000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.015972
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 15972
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 204
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0054"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "agent:builtin:general-purpose"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:58.091Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 29
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 107
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 47
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 3500
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 7000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.018534000000000002
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 18534
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 203
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0056"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "agent:builtin:general-purpose"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:58.310Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 35
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 108
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 48
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 4000
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 8000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.021096
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 21096
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 211
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0058"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "sdk"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:58.522Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 37
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 109
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 49
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 4500
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 9000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.023658
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 23658
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 205
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0061"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "sdk"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:40:58.528Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 40
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 110
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 50
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 5000
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 10000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.02622
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 26220
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 211
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0063"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "agent:builtin:general-purpose"
+										}
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		]
+	},
+	{
+		"resourceLogs": [
+			{
+				"scopeLogs": [
+					{
+						"logRecords": [
+							{
+								"body": {
+									"stringValue": "claude_code.tool_result"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "tool_result"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:41:02.538Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 42
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"stringValue": "4011"
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0063"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:41:02.749Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 43
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 111
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 51
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 5500
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 11000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.028781999999999995
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 28782
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 206
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0066"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "agent:builtin:general-purpose"
+										}
+									}
+								]
+							},
+							{
+								"body": {
+									"stringValue": "claude_code.api_request"
+								},
+								"attributes": [
+									{
+										"key": "event.name",
+										"value": {
+											"stringValue": "api_request"
+										}
+									},
+									{
+										"key": "event.timestamp",
+										"value": {
+											"stringValue": "2026-12-24T10:41:02.968Z"
+										}
+									},
+									{
+										"key": "event.sequence",
+										"value": {
+											"intValue": 47
+										}
+									},
+									{
+										"key": "model",
+										"value": {
+											"stringValue": "claude-sonnet-5-6"
+										}
+									},
+									{
+										"key": "input_tokens",
+										"value": {
+											"intValue": 112
+										}
+									},
+									{
+										"key": "output_tokens",
+										"value": {
+											"intValue": 52
+										}
+									},
+									{
+										"key": "cache_read_tokens",
+										"value": {
+											"intValue": 6000
+										}
+									},
+									{
+										"key": "cache_creation_tokens",
+										"value": {
+											"intValue": 12000
+										}
+									},
+									{
+										"key": "cost_usd",
+										"value": {
+											"doubleValue": 0.031344
+										}
+									},
+									{
+										"key": "cost_usd_micros",
+										"value": {
+											"intValue": 31344
+										}
+									},
+									{
+										"key": "duration_ms",
+										"value": {
+											"intValue": 203
+										}
+									},
+									{
+										"key": "request_id",
+										"value": {
+											"stringValue": "req_0068"
+										}
+									},
+									{
+										"key": "query_source",
+										"value": {
+											"stringValue": "sdk"
+										}
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		]
+	}
+]

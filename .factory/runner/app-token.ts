@@ -10,6 +10,7 @@ import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { oidcToken, relayUrl } from "./report.ts";
+import { holdToken } from "./trace-capture.ts";
 import { parse } from "./schemas/parse.ts";
 import { AppTokenResponse } from "./schemas/relay.ts";
 import type { AppTokenOptions, RelayOptions } from "./types/io.ts";
@@ -54,6 +55,9 @@ export async function ensureAppToken({
 		return false;
 	}
 	log(`::add-mask::${token}`);
+	// Both can be in a transcript: the one replaced here is no longer in the environment to be found.
+	if (env.GH_TOKEN) holdToken(env.GH_TOKEN, env, log);
+	holdToken(token, env, log);
 	env.GH_TOKEN = token;
 	const dir = env.RUNNER_TEMP;
 	if (dir) {

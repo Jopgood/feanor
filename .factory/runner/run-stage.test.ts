@@ -488,7 +488,7 @@ test("buildPrompt tells the worker a route needs approval", () => {
 	assert.match(prompt, /- `spec`: feedback\n/);
 });
 
-test("every claude run gets --settings with the merge hook, and the hook finds itself", (t) => {
+test("every claude run gets --settings with the merge hook, and the hook finds itself", async (t) => {
 	assert.equal(claudeArgs("p", "", { model: "opus", effort: null }).includes(HOOK_SETTINGS), true);
 	const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
 	const argsFile = join(dir, "args");
@@ -504,7 +504,7 @@ test("every claude run gets --settings with the merge hook, and the hook finds i
 		else process.env.FACTORY_CLAUDE_BIN = saved;
 	});
 	const def = { worker: () => ({ meta: {}, body: "" }) };
-	runClaude("the prompt", def, "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null }, "trunk");
+	await runClaude("the prompt", def, "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null }, "trunk", null, { dir });
 	const args = readFileSync(argsFile, "utf8").split("\n");
 	const settingsPath = args[args.indexOf("--settings") + 1] ?? "";
 	assert.equal(settingsPath, HOOK_SETTINGS);

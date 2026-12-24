@@ -40,6 +40,8 @@ export interface ClaudeRun {
 	/** ISO 8601, when `claude` started. */
 	started_at: string;
 	duration_ms: number;
+	/** The captured trace, for `finishTrace` (trace-upload.ts). */
+	trace?: { id: string; dir: string };
 }
 
 /** What `stepRecord` (trace.ts) needs besides the settings. */
