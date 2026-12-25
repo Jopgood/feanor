@@ -16,8 +16,8 @@ export function isApproval(text: string): boolean {
 	return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") === APPROVAL_REPLY;
 }
 
-// Requester entries carry who sent them: `@login: …` (GitHub), `Name (in console): …`, `Name (in Linear): …`.
-const SENDER = /^(?:@[^\s:]+|[^\n]*? \(in (?:console|Linear)\)): /;
+// Requester entries carry who sent them: `@login: …` (GitHub), else where, such as `Name (in console): …`.
+const SENDER = /^(?:@[^\s:]+|[^\n]*? \(in [^()\n]+\)): /;
 
 /** A requester entry's reply without its sender. */
 export const replyText = (entry: Pick<ThreadEntry, "text">): string => entry.text.replace(SENDER, "");

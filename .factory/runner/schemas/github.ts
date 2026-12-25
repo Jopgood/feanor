@@ -34,9 +34,11 @@ export const IssueCommentEvent = z.looseObject({
 	issue: z.looseObject({ number: z.number(), html_url: z.string(), title: z.string() }),
 });
 
-/** `repository_dispatch` `linear-agent`, sent by the relay's `/linear-agent` route. */
+/** `repository_dispatch` `linear-agent`, which a relay from before `factory-event` sends (legacy.ts). */
 export const LinearAgentPayload = z.looseObject({
 	issue: z.number(),
+	/** `created` or `prompted`. */
+	action: z.string().optional(),
 	session: z.string().optional(),
 	author: z.string(),
 	reply: z.string().optional(),
@@ -59,7 +61,7 @@ export const GitHubReviewPayload = z.looseObject({
 	repo: z.string().optional(),
 });
 
-/** `repository_dispatch` `console-*`, sent by the relay's `/api` and Linear stop. */
+/** `repository_dispatch` `console-*`, which a relay from before `factory-event` sends (legacy.ts). */
 export const ConsolePayload = z.looseObject({
 	issue: Id.optional(),
 	actor: z.string().optional(),

@@ -17,7 +17,7 @@ function places({ folder, full, base, head, rules }: ReviewBrief): string {
 	return `- \`${folder.input}/diff.patch\`: the diff to review, ${full ? "the whole pull request" : "only what changed since the last review"} (${base} to ${head}). \`files.txt\` beside it lists its files.
 - \`${folder.head}\`: the code at the head commit. Read it for context, and use \`git -C ${folder.head} log\`, \`show\` and \`blame\` for history. Change nothing in it.
 - \`${folder.input}/request.json\`: what the requester asked for, and what the stages before this one reported.
-- \`${folder.input}/issue.json\`: the Linear issue as it is now, when the task has one.
+- \`${folder.input}/issue.json\`: the issue the task was asked on, as it is now, when the task came from one outside GitHub.
 - \`${folder.input}/pull.md\`: the pull request's title and description.
 - The rules, from the default branch: ${rules.length ? rules.map((r) => `\`${folder.input}/rules/${r}\``).join(" and ") : "none, as it has neither `AGENTS.md` nor `REVIEW.md`"}.`;
 }

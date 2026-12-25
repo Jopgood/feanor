@@ -8,6 +8,7 @@ import { StatusError } from "../../errors.ts";
 import { errorData, logIn } from "../../log.ts";
 import { CurrentIssue } from "../../schemas/linear.ts";
 import type { CallContext, CurrentRequest, Origin } from "../../types/integration.ts";
+import { uploadsIn } from "./attachment.ts";
 import { gql } from "./client.ts";
 import { LINEAR, linkedConfig } from "./config.ts";
 
@@ -44,5 +45,6 @@ export async function reread({ env, access, scope }: CallContext, origin: Origin
 		comments: found.comments.nodes
 			.map((c) => ({ author: c.user?.name ?? c.botActor?.name ?? "unknown", createdAt: c.createdAt, body: c.body }))
 			.sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+		attachments: uploadsIn(found.description ?? "", ...found.comments.nodes.map((c) => c.body)),
 	};
 }

@@ -33,7 +33,7 @@ interface SentBody {
 	query?: string;
 	variables?: { id?: string; s?: string; i?: { content?: { type: string; body: string } } };
 	event_type?: string;
-	client_payload?: { issue?: number; session?: string; reply?: string; action?: string };
+	client_payload?: { issue?: number; kind?: string; origin?: { issue?: number; session?: string }; text?: string };
 }
 interface Call {
 	url: string;
@@ -144,9 +144,9 @@ test("a created event posts the first activity and dispatches once", async (t) =
 	assert.deepEqual(activities(calls)[0], { type: "thought", body: "Feanor is on it." });
 	const d = dispatches(calls);
 	assert.equal(d.length, 1);
-	assert.equal(d[0]?.body?.event_type, "linear-agent");
+	assert.equal(d[0]?.body?.event_type, "factory-event");
 	assert.equal(d[0]?.body?.client_payload?.issue, 7);
-	assert.equal(d[0]?.body?.client_payload?.session, "sess1");
+	assert.equal(d[0]?.body?.client_payload?.origin?.session, "sess1");
 	// The first activity goes out before the dispatch.
 	assert.ok(calls.findIndex((c) => c.body?.variables?.i?.content) < calls.findIndex((c) => c.url.includes("/dispatches")));
 	// A repeated delivery id does nothing.
@@ -244,11 +244,11 @@ test("a prompted reply is forwarded with its text", async (t) => {
 	const { env, calls } = await setup(t);
 	const p = event({ action: "prompted", agentActivity: { content: { body: "yes, ship it" }, user: { id: "user1", name: "Ann" } } });
 	await post(env, p);
-	assert.equal(dispatches(calls)[0]?.body?.client_payload?.reply, "yes, ship it");
-	assert.equal(dispatches(calls)[0]?.body?.client_payload?.action, "prompted");
+	assert.equal(dispatches(calls)[0]?.body?.client_payload?.text, "yes, ship it");
+	assert.equal(dispatches(calls)[0]?.body?.client_payload?.kind, "replied");
 });
 
-test("Stop cancels the issue's runs, sends console-stop and starts nothing", async (t) => {
+test("Stop cancels the issue's runs, sends a stop and starts nothing", async (t) => {
 	const { env, calls } = await setup(t);
 	await post(env, event(), { delivery: "c1" }); // creates the session row (tracking issue 7)
 	calls.length = 0;
@@ -259,6 +259,7 @@ test("Stop cancels the issue's runs, sends console-stop and starts nothing", asy
 			return Response.json({ workflow_runs: [
 				{ id: 60, status: "in_progress", name: "factory #7 linear-agent" },
 				{ id: 61, status: "in_progress", name: "factory #7 console-stop" },
+				{ id: 64, status: "in_progress", name: "factory #- factory-event" },
 				{ id: 62, status: "in_progress", name: "factory #9 linear-agent" },
 				{ id: 63, status: "completed", name: "factory #7 linear-agent" },
 			] });
@@ -269,8 +270,9 @@ test("Stop cancels the issue's runs, sends console-stop and starts nothing", asy
 	assert.equal(await (await post(env, p, { delivery: "s1" })).text(), "stopped");
 	const sent = dispatches(calls);
 	assert.equal(sent.length, 1);
-	assert.equal(sent[0]?.body?.event_type, "console-stop");
-	assert.equal(sent[0]?.body?.client_payload?.issue, 7);
+	assert.equal(sent[0]?.body?.client_payload?.kind, "stop");
+	assert.equal(sent[0]?.body?.client_payload?.origin?.issue, 7);
+	assert.equal(sent[0]?.body?.client_payload?.issue, undefined, "its run must not be named after the task");
 	assert.deepEqual(calls.filter((c) => c.url.endsWith("/cancel")).map((c) => new URL(c.url).pathname), ["/repos/o/r/actions/runs/60/cancel"]);
 	assert.match(activities(calls).at(-1)?.body ?? "", /^Stopped/);
 	assert.ok(!activities(calls).some((a) => a.body === "Got your reply."));

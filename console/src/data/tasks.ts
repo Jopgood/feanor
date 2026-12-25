@@ -69,5 +69,5 @@ export const taskActionMutation = (client: QueryClient, repo: string, issue: num
 		onSuccess: () => invalidateTask(client, repo, issue),
 	});
 
-/** Reply, approve, retry or stop a task: a `console-*` dispatch, then the task refreshes. */
+/** Reply, approve, retry or stop a task: a `factory-event` dispatch, then the task refreshes. */
 export const useTaskAction = (repo: string, issue: number) => useMutation(taskActionMutation(useQueryClient(), repo, issue));

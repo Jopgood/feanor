@@ -80,8 +80,8 @@ stages:
         when: Otherwise.
   breakdown:
     worker: foreman
-    # The runner turns `steps` into Linear sub-issues of the task's issue.
-    creates: linear-sub-issues
+    # The runner turns `steps` into sub-issues where the task was asked.
+    creates: steps
     inputs: |-
       spec: the approved spec pull request, with its Delivery section.
     outputs: |-

@@ -64,7 +64,7 @@ function setup(retention?: string) {
 }
 
 const task = { repo: "o/r", issue: 7 };
-const dispatch = (event_type = "console-retry") => ({ ...task, source: "console" as const, kind: "dispatch.sent" as const, integration: "github", data: { event_type } });
+const dispatch = (event = "retry") => ({ ...task, source: "console" as const, kind: "dispatch.sent" as const, integration: "github", data: { event_type: "factory-event", event } });
 
 test("run never started: a dispatch with no run.started within 10 minutes is flagged once, and its integration told once", async () => {
 	const w = setup();
@@ -99,13 +99,15 @@ test("run never started: a run that started, a stop, or a run still going on the
 	assert.equal(started.flags().length, 0);
 
 	const stop = setup();
-	stop.add(T0, dispatch("console-stop"));
+	stop.add(T0, dispatch("stop"));
+	// A row from before `factory-event`.
+	stop.add(T0 + 1, { ...dispatch(), data: { event_type: "console-stop" } });
 	await stop.pass(T0 + 11 * MIN);
 	assert.equal(stop.flags().length, 0, "a stop runs no stage");
 
 	const queued = setup();
 	queued.add(T0 - 30 * MIN, { ...task, source: "runner", kind: "run.started", run_id: "1" });
-	queued.add(T0, dispatch("console-reply"));
+	queued.add(T0, dispatch("replied"));
 	await queued.pass(T0 + 11 * MIN);
 	assert.equal(queued.flags().length, 0, "the new run waits behind the one still going");
 });
@@ -125,7 +127,7 @@ test("a later ok row clears a flag, and a new miss on the task flags it again", 
 	assert.equal((await openFlags(SYSTEM, other.env.DB)).length, 1);
 	// After the run ends, a new dispatch that never starts is a new flag.
 	w.add(T0 + 20 * MIN, { ...task, source: "runner", kind: "run.finished", run_id: "1", data: { status: "success" } });
-	w.add(T0 + 30 * MIN, dispatch("console-reply"));
+	w.add(T0 + 30 * MIN, dispatch("replied"));
 	await w.pass(T0 + 41 * MIN);
 	assert.equal(w.flags().length, 2);
 	assert.equal(w.github.told.length, 2);
@@ -189,7 +191,7 @@ test("request left unanswered: an integration's request with nothing on its conv
 	// A dispatch on the same session is an answer; so is a refusal.
 	const answered = setup();
 	answered.add(T0, { ...linear, kind: "webhook.received", data: {} });
-	answered.add(T0 + 5000, { ...linear, ...task, source: "linear", kind: "dispatch.sent", data: { event_type: "linear-agent" } });
+	answered.add(T0 + 5000, { ...linear, ...task, source: "linear", kind: "dispatch.sent", data: { event_type: "factory-event", event: "requested" } });
 	answered.add(T0, { ...linear, external_session: "s2", kind: "webhook.received", data: {} });
 	answered.add(T0 + 5000, { ...linear, external_session: "s2", kind: "webhook.ignored", outcome: "skipped", data: { reason: "team not linked" } });
 	await answered.pass(T0 + 3 * MIN);

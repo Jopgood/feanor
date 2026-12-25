@@ -42,8 +42,8 @@ function story(task: SeedTask, start: number, now: number, rand: () => number): 
 	const delivery = `dlv-${task.repo}-${task.issue}-${Math.floor(rand() * 1e6)}`;
 	const runId = String(9_000_000 + Math.floor(rand() * 999_999));
 	out.push([at(0), { ...ids, level: "info", source, kind: "webhook.received", outcome: "ok", delivery_id: delivery, message: `Received a ${linear ? "Linear AgentSessionEvent (created)" : "GitHub issues (opened)"}`, data: { event: linear ? "AgentSessionEvent" : "issues", action: linear ? "created" : "opened" } }]);
-	const event = linear ? "linear-agent" : "github-issues";
-	out.push([at(800 + rand() * 1500), { ...ids, level: "info", source, kind: "dispatch.sent", outcome: "ok", delivery_id: delivery, message: `Dispatched ${event} to ${task.repo} #${task.issue}`, data: { event_type: event, status: 204 } }]);
+	const event = linear ? "factory-event" : "github-issues";
+	out.push([at(800 + rand() * 1500), { ...ids, level: "info", source, kind: "dispatch.sent", outcome: "ok", delivery_id: delivery, message: `Dispatched ${linear ? `${event} (requested)` : event} to ${task.repo} #${task.issue}`, data: { event_type: event, ...(linear && { event: "requested" }), status: 204 } }]);
 	// A running task's run started late, so the watchdog flagged it; the start cleared the flag.
 	if (task.running)
 		out.push([at(10 * MIN), { ...ids, level: "error", source: "watchdog", kind: "watchdog.flagged", outcome: "failed", message: `No run started for ${task.repo} #${task.issue} within 10 minutes of its dispatch`, data: { cause: "run_not_started" } }]);
@@ -113,7 +113,7 @@ export function seedActivity(db: DatabaseSync, tasks: SeedTask[], org: string, n
 	// Failures the relay logs, and a dispatch GitHub refused.
 	const marky = tasks.find((t) => t.repo.endsWith("/marky")) ?? tasks[0];
 	if (marky) {
-		rows.push([now - 27 * MIN, { repo: marky.repo, issue: marky.issue, level: "error", source: "linear", kind: "dispatch.failed", outcome: "failed", integration: "linear", account: org, external_ref: marky.ref, message: `GitHub refused the linear-agent dispatch to ${marky.repo} #${marky.issue}`, data: { event_type: "linear-agent", status: 422, error: "Unexpected inputs provided" } }]);
+		rows.push([now - 27 * MIN, { repo: marky.repo, issue: marky.issue, level: "error", source: "linear", kind: "dispatch.failed", outcome: "failed", integration: "linear", account: org, external_ref: marky.ref, message: `GitHub refused the factory-event (requested) dispatch to ${marky.repo} #${marky.issue}`, data: { event_type: "factory-event", event: "requested", status: 422, error: "Unexpected inputs provided" } }]);
 		rows.push([now - 26 * MIN, { repo: marky.repo, issue: marky.issue, level: "error", source: "linear", kind: "error", outcome: "failed", integration: "linear", account: org, external_ref: marky.ref, message: "Couldn't start a run for a Linear session", data: { where: "agent session", error: "dispatch 422" } }]);
 		// An open flag: a dispatch with no run.started (step 2's watchdog writes these).
 		rows.push([now - 15 * MIN, { repo: marky.repo, issue: marky.issue, level: "error", source: "watchdog", kind: "watchdog.flagged", outcome: "failed", integration: "linear", account: org, external_ref: marky.ref, message: `No run started for ${marky.repo} #${marky.issue} within 10 minutes of its dispatch`, data: { cause: "run_not_started" } }]);

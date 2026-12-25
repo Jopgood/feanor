@@ -193,7 +193,7 @@ async function stopSession(env: Env, access: Access, scope: LogScope, cfg: Agent
 		const known = await originOfRef(access, env.DB, LINEAR, issue.id);
 		if (known) {
 			scope = withIds(scope, { repo: known.repo, issue: known.issue });
-			await emit({ kind: "stop", origin: { ...known, session: s.id }, author: nameOf(actor), text: "", attachments: [], item: null }, scope);
+			await emit({ kind: "stop", origin: { ...known, session: s.id }, via: null, author: nameOf(actor), text: "", attachments: [], item: null }, scope);
 		} else
 			// A row on the session all the same, so the watchdog doesn't read the stop as unanswered.
 			logIn(env, scope, { kind: "webhook.ignored", level: "info", outcome: "skipped", message: "Ignored a Linear stop: no task to stop", data: { event: "AgentSessionEvent", action: "prompted", reason: "no task to stop" } });
@@ -383,6 +383,7 @@ async function handleEvent(
 			{
 				kind: p.action === "created" ? "requested" : "replied",
 				origin: from,
+				via: null,
 				author: nameOf(actor),
 				text: reply.slice(0, 50000),
 				attachments: uploadsIn(reply, description),

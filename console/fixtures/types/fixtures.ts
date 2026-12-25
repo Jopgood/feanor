@@ -37,12 +37,15 @@ export interface FixturePull {
 	sha: string;
 }
 
-/** A `repository_dispatch` the console sends (api.ts builds it). */
+/** A `repository_dispatch` the console sends (api.ts builds it): a `factory-event`, or a `github-review`. */
 export interface Dispatch {
 	event_type: string;
 	client_payload: {
-		issue: number;
-		actor?: string;
+		/** None on a stop, whose task is in `origin`. */
+		issue?: number;
+		kind?: string;
+		origin?: { issue: number | null };
+		author?: string;
 		text?: string;
 		review?: number;
 		pr?: number;

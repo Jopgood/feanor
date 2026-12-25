@@ -9,10 +9,10 @@
 //   /runner/activity  {issue, kind, …}       one activity-log row about the run (runner-activity.ts)
 //   GET /runner/activity?issue=<tracking issue>   the task's recent activity rows (runner-activity.ts)
 //   /runner/state     {issue, stage, status}   a progress note in it
-//   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
+//   /runner/sub-issues {integration, issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
-//   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token (`attachment`)
-//   GET /runner/issue?id=<Linear issue id>   the task's issue now: title, description, status, latest comments (`reread`)
+//   GET /runner/attachment?integration=<name>&url=<URL>   a file the origin holds, fetched with its token (`attachment`)
+//   GET /runner/issue?integration=<name>&id=<item id>   the item the task was asked on, now: title, description, status, latest comments (`reread`)
 //   /runner/trace     StepRecord               one finished run of a stage, stored in D1 (steps.ts)
 //   GET /runner/steps?issue=<tracking issue>   the task's step records and budget raise (steps.ts)
 //   /runner/spans     TraceSpans               one stage run's trace, stored in D1 (traces.ts)
@@ -35,7 +35,7 @@ import { integrations } from "./integrations/index.ts";
 import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
 import { errorData, logIn, withIds } from "./log.ts";
 import { handleReview, handleReviews } from "./reviews.ts";
-import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState, SubIssuesBody } from "./schemas/runner.ts";
+import { OriginIntegration, RunnerActivity, RunnerBody, RunnerMessage, RunnerState, SubIssuesBody } from "./schemas/runner.ts";
 import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
 import { handleBudget, handleSteps, handleTrace } from "./steps.ts";
@@ -107,36 +107,34 @@ function jsonOf(body: string): unknown {
 
 // ---------- the task's integration ----------
 
-/**
- * The integration behind the routes that name no task: `attachment`, `issue` and `sub-issues`. Only
- * Linear tasks call them, until the runner sends its origin (specs/integrations.md, step 2).
- */
-const UNNAMED = "linear";
-
-/** The integration `UNNAMED` is and an origin in the calling repository for the item `ref`, or a 403. */
-function unnamedOrigin(env: Env, access: RunAccess, ref: string | null): { integration: Integration; origin: Origin } {
-	const integration = integrations(env).get(UNNAMED);
-	if (!integration) throw new StatusError(403, `${UNNAMED} is not set up on this relay`);
-	return { integration, origin: { integration: UNNAMED, repo: access.repo, issue: null, ref, session: null, thread: null } };
+/** The integration a call names, and an origin in the calling repository for its item `ref`, or a 403. */
+function namedOrigin(env: Env, access: RunAccess, name: string, ref: string | null): { integration: Integration; origin: Origin } {
+	const integration = integrations(env).get(name);
+	if (!integration) throw new StatusError(403, `${name} is not set up on this relay`);
+	return { integration, origin: { integration: name, repo: access.repo, issue: null, ref, session: null, thread: null } };
 }
 
+/** The `integration` a read's query names. */
+const integrationOf = (query: URLSearchParams): string => parseBody(OriginIntegration, query.get("integration") ?? undefined, "runner integration");
+
 async function handleAttachment(request: Request, call: CallContext, access: RunAccess): Promise<Response> {
-	const url = new URL(request.url).searchParams.get("url") ?? "";
-	const { integration, origin } = unnamedOrigin(call.env, access, null);
-	return (await integration.attachment?.(call, origin, url)) ?? text("not found", 404);
+	const query = new URL(request.url).searchParams;
+	const { integration, origin } = namedOrigin(call.env, access, integrationOf(query), null);
+	return (await integration.attachment?.(call, origin, query.get("url") ?? "")) ?? text("not found", 404);
 }
 
 async function handleIssue(request: Request, call: CallContext, access: RunAccess): Promise<Response> {
-	const id = new URL(request.url).searchParams.get("id")?.trim() ?? "";
+	const query = new URL(request.url).searchParams;
+	const id = query.get("id")?.trim() ?? "";
 	if (!id || id.length > 100) return text("bad request", 400);
-	const { integration, origin } = unnamedOrigin(call.env, access, id);
+	const { integration, origin } = namedOrigin(call.env, access, integrationOf(query), id);
 	const found = await integration.reread?.(call, origin);
 	return found ? Response.json(found, { headers: { "cache-control": "no-store" } }) : text("not found", 404);
 }
 
 async function handleSubIssues(call: CallContext, access: RunAccess, body: string): Promise<Response> {
 	const p = parseBody(SubIssuesBody, jsonOf(body), "runner sub-issues");
-	const { integration, origin } = unnamedOrigin(call.env, access, p.issue);
+	const { integration, origin } = namedOrigin(call.env, access, p.integration, p.issue);
 	const steps = p.steps.map(({ title, description }) => ({ title, description, spec: p.spec }));
 	const created = await integration.mirrorSteps?.(call, origin, steps);
 	return created ? Response.json(created) : text("not found", 404);

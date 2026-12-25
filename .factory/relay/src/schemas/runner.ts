@@ -1,6 +1,7 @@
 // Request bodies of the runner's routes (`POST /runner/*`), parsed after the OIDC check.
 import * as z from "zod";
 import { BudgetUsd } from "../../../runner/schemas/blueprint.ts";
+import { IntegrationName } from "../../../runner/schemas/factory-event.ts";
 
 export const ACTIVITY_TYPES = ["thought", "elicitation", "response", "error"] as const;
 
@@ -25,8 +26,15 @@ export const RunnerState = z.looseObject({ stage: z.union([z.string(), z.number(
 
 export const MAX_STEPS = 20;
 
-/** `/runner/sub-issues`: the delivery steps of a spec. */
+/**
+ * The integration a `/runner/attachment`, `issue` or `sub-issues` call is about. A runner from before
+ * tasks had an origin names none, and only its Linear tasks call them.
+ */
+export const OriginIntegration = IntegrationName.default("linear");
+
+/** `/runner/sub-issues`: the delivery steps of a spec, for the item `issue` in `integration`. */
 export const SubIssuesBody = z.looseObject({
+	integration: OriginIntegration,
 	issue: z.string().min(1),
 	spec: z.string().optional(),
 	steps: z
