@@ -228,7 +228,7 @@ Settings, under `blueprint.stages.review`. Set only the ones you want to change:
 | `review.fix` | `implement` | The stage that fixes them. `false` makes every bug a comment; set `to: handoff` with it. |
 | `review.nits` | `true` | Whether nits are reported. |
 
-To turn the review off in `pipeline`, set `stages: { implement: { to: handoff } }`.
+To turn the review off in `pipeline`, set `stages: { implement: { to: handoff } }`. A stage of your own named `review`, with its own `prompt` and `to` and no `review` settings, replaces this one.
 
 **What it can't do.** The review never pushes. Its run gets no GitHub or OIDC token and no git credentials, the files that hold the App's token are taken away while it runs, and the hook blocks `git push` and `gh`. This is not a sandbox: it runs as the same user as the runner, so code that set out to read another process's memory or environment could. Known secrets are redacted from findings before they are stored or posted.
 

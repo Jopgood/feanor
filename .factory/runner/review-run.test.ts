@@ -117,6 +117,14 @@ test("blueprint: both presets have a review, and one setting changes only itself
 	assert.equal(mine.factory.blueprint?.stages?.review?.budget_usd, 3);
 });
 
+test("blueprint: a repository's own stage named review stays its own", () => {
+	const def = load("  stages: { implement: { to: review }, review: { prompt: Look at it., to: handoff } }\n");
+	assert.deepEqual(def.reviews, {});
+	assert.deepEqual(def.factory.blueprint?.stages?.review, { prompt: "Look at it.", to: "handoff" });
+	// Changing only the prompt keeps the preset's review.
+	assert.equal(load("  stages: { review: { prompt: Mine. } }\n").reviews?.review?.prompt, "Mine.");
+});
+
 test("blueprint: a repository can replace a lens, and add one", () => {
 	const def = load("  stages: { review: { review: { lenses: [security, speed] } } }\n", { "lenses/security.md": "Mine.", "lenses/speed.md": "Slow queries." });
 	assert.deepEqual(def.reviews?.review?.lenses, [{ name: "security", text: "Mine." }, { name: "speed", text: "Slow queries." }]);

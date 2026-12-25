@@ -99,7 +99,7 @@ export const ReviewedPull = z.looseObject({
 export type ReviewedPull = z.infer<typeof ReviewedPull>;
 
 /** A pull request's review: the answer to `POST repos/…/pulls/N/reviews`, and one row of the list. */
-export const PostedReview = z.looseObject({ html_url: z.string(), body: z.string().nullish() });
+export const PostedReview = z.looseObject({ html_url: z.string(), body: z.string().nullish(), user: z.looseObject({ type: z.string().optional() }).nullish() });
 /** `gh api --paginate --slurp repos/…/pulls/N/reviews`. */
 export const PostedReviewPages = z.array(z.array(PostedReview));
 

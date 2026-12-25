@@ -24,6 +24,7 @@ import {
 	endMessage,
 	filesToReview,
 	fixAnswers,
+	fixedIn,
 	fixRuns,
 	needsFullDiff,
 	notesOf,
@@ -355,7 +356,8 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		const api = `repos/${repo}/pulls/${pull.number}/reviews`;
 		const marker = reviewMarker(taskId(), commit ?? "unknown");
 		const pages = parse(PostedReviewPages, JSON.parse(gh(["api", "--paginate", "--slurp", `${api}?per_page=100`]) || "[]"), `GitHub reviews of ${repo}#${pull.number}`);
-		const posted = pages.flat().find((r) => r.body?.includes(marker));
+		// The marker is public, so only a bot's review counts: anyone else could post it to keep ours away.
+		const posted = pages.flat().find((r) => r.user?.type === "Bot" && r.body?.includes(marker));
 		if (posted) return posted.html_url;
 		const send = (review: Record<string, unknown>): string => {
 			const text = JSON.stringify(review);
@@ -482,12 +484,12 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 			const newest = finished.at(-1);
 			const behind = newest && newest.round > (before?.rounds ?? 0) ? newest : null;
 			const answers = fixAnswers(config.fix ? { fixes: redact(state.outputs?.[config.fix]?.fixes) } : undefined);
-			const open = behind ? openFrom(finished) : withReasons(before?.open_bugs ?? [], answers);
+			const open = withReasons(behind ? openFrom(finished) : (before?.open_bugs ?? []), answers);
 			const rounds = behind?.round ?? before?.rounds ?? 0;
 			const last = stored?.last_reviewed_sha ?? null;
 			const reviewed = behind?.head_sha ?? before?.head ?? last;
 			plan = { pull, others, head, mergeBase, open, used, rounds, reviewed };
-			const fixed = before?.fixed ?? 0;
+			const fixed = Math.max(before?.fixed ?? 0, behind ? fixedIn(finished) : 0);
 			if (reviewed === head && rounds > 0) {
 				if (behind?.outcome === "fix" && config.fix !== false && used > fixRuns({ runs: state.runs, review: name, fix: config.fix }))
 					return { step: sendBack(plan, { head, rounds, fixed, open, notes: earlier }) };

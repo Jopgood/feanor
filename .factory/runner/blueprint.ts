@@ -18,12 +18,15 @@ export const isPresetName = (name: string): boolean => /^[A-Za-z0-9][A-Za-z0-9_.
  * The repository's blueprint over a preset. Top-level keys replace the preset's. `stages` merge
  * by name: a stage in both gets its fields merged, the repository's field winning (so `to` is
  * replaced whole), and a stage only in the repository's blueprint is added. A stage's `review` merges
- * key by key, so a repository can set only `max_rounds`. `preset` is set to the name that was resolved.
+ * key by key, so a repository can set only `max_rounds`. A repository's own stage that happens to have
+ * the name of a preset's review (it has a `prompt` and a `to`, and no `review`) stays its own, whole.
+ * `preset` is set to the name that was resolved.
  */
 export function mergeBlueprint(preset: Blueprint, mine: Blueprint = {}): Blueprint {
 	const stages = { ...preset.stages };
 	for (const [name, stage] of Object.entries(mine.stages ?? {})) {
-		const preset = stages[name];
+		const own = !stage.review && stage.prompt !== undefined && stage.to !== undefined;
+		const preset = own && stages[name]?.review ? undefined : stages[name];
 		stages[name] = { ...preset, ...stage, ...(preset?.review && stage.review && { review: { ...preset.review, ...stage.review } }) };
 	}
 	return { ...preset, ...mine, preset: presetName(mine), stages };

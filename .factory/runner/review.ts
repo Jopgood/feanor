@@ -149,6 +149,9 @@ export function openBugsOf(review: Pick<StoredReview, "id" | "round">, findings:
 		.sort(bySeverity);
 }
 
+/** How many bugs a task's stored reviews found fixed: those checked again that no quorum still found real. */
+export const fixedIn = (reviews: readonly Pick<StoredReview, "findings">[]): number => reviews.flatMap((r) => r.findings).filter((f) => f.carried_from && !f.agreed).length;
+
 /** The nits and pre-existing problems in a review's findings. */
 export const notesOf = (findings: readonly Finding[]): Note[] =>
 	findings.flatMap((f) => (f.agreed && f.verdict !== "bug" ? [{ verdict: f.verdict, file: f.file, line: f.line, title: f.title }] : []));

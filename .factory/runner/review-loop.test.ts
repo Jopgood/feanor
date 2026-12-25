@@ -52,6 +52,7 @@ interface Posted {
 	commit_id?: string;
 	event: string;
 	body: string;
+	user?: { type: string };
 	comments?: { path: string; line: number; body: string }[];
 }
 interface GitHub {
@@ -127,7 +128,7 @@ if (url.includes("/pulls/7/reviews")) {
 	if (args.includes("--paginate")) reply([w.reviews]);
 	const r = JSON.parse(input);
 	if (w.refuseLines && (r.comments || []).length) refuse("HTTP 422 line must be part of the diff");
-	r.html_url = "${PR}#pullrequestreview-" + (w.reviews.length + 1); w.reviews.push(r); save(); reply(r);
+	r.user = { type: "Bot" }; r.html_url = "${PR}#pullrequestreview-" + (w.reviews.length + 1); w.reviews.push(r); save(); reply(r);
 }
 if (url === "repos/o/r") reply({ default_branch: "main" });
 if (url === "repos/o/r/branches/main") reply({ commit: { sha: "f".repeat(40) } });
@@ -166,7 +167,7 @@ async function fakeRelay(t: TestContext): Promise<Relay> {
 			if (url.pathname === "/runner/token") return reply({ token: APP_TOKEN });
 			if (url.pathname === "/runner/spans") return reply({ transcript: "no-bucket" });
 			if (url.pathname === "/runner/steps") return reply({ steps: relay.steps, budget_usd: relay.budget });
-			if (url.pathname === "/runner/budget") relay.budget = (JSON.parse(body) as { budget_usd: number }).budget_usd;
+			if (url.pathname === "/runner/budget") relay.budget = (JSON.parse(body) as { budget_usd: number }).budget_usd; // The runner's own request.
 			if (url.pathname === "/runner/trace") relay.steps.push(JSON.parse(body) as StepRecord); // The runner's own schema checked it.
 			if (url.pathname === "/runner/reviews") {
 				if (relay.broken === "both" || relay.broken === req.method) return reply("no", 400);
@@ -249,7 +250,9 @@ function job(script: Record<string, Turn[]>, { relay, blueprint = "start: { to: 
 		script: (s: Record<string, Turn[]>) => writeFileSync(at("fake/script.json"), JSON.stringify(s)),
 		// What the fake `gh` above wrote.
 		github: () => JSON.parse(readFileSync(at("fake/github.json"), "utf8")) as GitHub,
+		// The same file, so the same shape.
 		change: (over: Partial<GitHub>) => writeFileSync(at("fake/github.json"), JSON.stringify({ ...(JSON.parse(readFileSync(at("fake/github.json"), "utf8")) as GitHub), ...over })),
+		// What the fake `claude` above wrote.
 		runs: (stage?: string): Run[] =>
 			readdirSync(at("fake/runs")).sort().map((f) => JSON.parse(readFileSync(at("fake/runs", f), "utf8")) as Run).filter((r) => !stage || r.stage === stage),
 		/** One Actions run: the first starts the task, and a `reply` resumes it or follows it up. */
@@ -474,6 +477,15 @@ describe("the review stage", { concurrency: 4 }, () => {
 		assert.equal(j.github().reviews[0]?.comments?.length, 1);
 	});
 
+	test("someone else's review with the marker doesn't stand in for the runner's", async () => {
+		const j = job({ implement: [OPENED], review: [{ probe: 'commit=$(git -C ../head rev-parse HEAD); cd "$FAKE_DIR" && node -e "' + "const f='github.json',fs=require('fs'),w=JSON.parse(fs.readFileSync(f));w.reviews.push({html_url:'theirs',event:'COMMENT',user:{type:'User'},body:'<!-- feanor-review task=5/https://github.com/o/r/actions/runs/1 commit='+process.argv[1]+' -->'});fs.writeFileSync(f,JSON.stringify(w))" + '" "$commit"' }], handoff: [HANDOFF] });
+		await j.run();
+		const { reviews } = j.github();
+		assert.equal(reviews.length, 2);
+		assert.equal(reviews[1]?.body.split("\n").at(-1), reviews[0]?.body);
+		assert.equal(review(j).url, `${PR}#pullrequestreview-2`);
+	});
+
 	test("a pull request that was already ready isn't marked again", async () => {
 		const j = job({ implement: [OPENED], review: [{}], handoff: [HANDOFF] });
 		j.change({ pull: { ...j.github().pull, draft: false } });
@@ -506,6 +518,7 @@ describe("the review stage", { concurrency: 4 }, () => {
 		assert.equal(j.runs("review").length, reviewsRun, "no third review");
 		assert.equal(j.github().reviews.length, 1, "the marker stopped a second post");
 		assert.deepEqual([review(j).status, review(j).url, review(j).rounds], ["clean", `${PR}#pullrequestreview-1`, 2]);
+		assert.equal(review(j).fixed, 1, "counted from the stored reviews");
 
 		// Back to just after the first was stored: its bugs still go to be fixed, once.
 		relay.reviews.length = 1;
