@@ -16,6 +16,8 @@
 //   GET /runner/steps?issue=<tracking issue>   the task's step records and budget raise (steps.ts)
 //   /runner/spans     TraceSpans               one stage run's trace, stored in D1 (traces.ts)
 //   PUT /runner/transcript?trace=<id>   that trace's gzipped transcript, streamed to R2 (traces.ts)
+//   /runner/reviews   ReviewUpload             one review of a pull request and its findings, stored in D1 (reviews.ts)
+//   GET /runner/reviews?pr=<n>&issue=<tracking issue>   the pull request's last reviewed commit and the task's reviews (reviews.ts)
 //   /runner/budget    {issue, budget_usd}      the requester's raise of the task's budget, stored in D1 (steps.ts)
 //
 // Every route takes only a token from Feanor's own workflow: a `job_workflow_ref` of
@@ -32,6 +34,7 @@ import { handleIssue } from "./issue.ts";
 import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
 import { errorData, logIn, withIds } from "./log.ts";
 import { gql, postActivity } from "./linear-agent.ts";
+import { handleReview, handleReviews } from "./reviews.ts";
 import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
 import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
@@ -171,7 +174,7 @@ async function callerAccess(request: Request, env: Env, scope: LogScope): Promis
 	return runAccess({ repo: claims.repository, runId: claims.run_id === undefined ? null : String(claims.run_id) });
 }
 
-/** The method each read or write route takes; `message`, `activity` and `state` are posts too, and `activity` is also a read. */
+/** The method each read or write route takes; `message`, `activity`, `state` and `reviews` are posts too, and `activity` and `reviews` are also reads. */
 const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", steps: "GET", trace: "POST", spans: "POST", transcript: "PUT", budget: "POST", "sub-issues": "POST", token: "POST" };
 
 /**
@@ -191,13 +194,13 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
 	let scope: LogScope = { ctx, source: "runner" };
 	const method = METHODS[route];
-	const read = route === "activity" && request.method === "GET";
-	if (method === undefined && !read && !["message", "activity", "state"].includes(route)) return text("not found", 404);
+	const read = ["activity", "reviews"].includes(route) && request.method === "GET";
+	if (method === undefined && !read && !["message", "activity", "state", "reviews"].includes(route)) return text("not found", 404);
 	if (method !== undefined && request.method !== method) return text("method not allowed", 405);
 	const access = await callerAccess(request, env, scope);
 	if (access instanceof Response) return access;
 	const repo = access.repo;
-	if (read) return handleRunnerActivity(request, env, access);
+	if (read) return route === "reviews" ? handleReviews(request, env, access) : handleRunnerActivity(request, env, access);
 	scope = withIds(scope, { repo });
 	if (route === "attachment") return handleAttachment(request, env, scope, access);
 	if (route === "issue") return handleIssue(request, env, scope, access);
@@ -205,6 +208,7 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	if (route === "trace") return handleTrace(env, access, body);
 	if (route === "spans") return handleSpans(env, scope, access, body);
 	if (route === "transcript") return handleTranscript(request, env, scope, access);
+	if (route === "reviews") return handleReview(env, access, body);
 	if (route === "budget") return handleBudget(env, access, body);
 	if (route === "sub-issues") return handleSubIssues(env, scope, access, body);
 	if (route === "token") {
