@@ -1,5 +1,6 @@
 // `/api` request bodies (the console), parsed after the session check.
 import * as z from "zod";
+import { OUTPUT_EVENTS } from "../types/integration.ts";
 
 /** `POST /api/repos/:owner/:repo/tasks/:n/(reply|approve|retry|stop)`. Only reply reads `text`. */
 export const ActionBody = z.looseObject({ text: z.string().optional() });
@@ -17,8 +18,13 @@ export const ConnectionBody = z.looseObject({
 	account: z.string().min(1),
 	scope: z.string().min(1),
 	replaces: z.string().optional(),
+	/** Whether requests there start tasks; true when left out. */
+	input: z.boolean().optional(),
+	/** The events to post there; none when left out. */
+	outputEvents: z.array(z.enum(OUTPUT_EVENTS)).optional(),
 	confirm: z.boolean().optional(),
 });
+export type ConnectionBody = z.infer<typeof ConnectionBody>;
 
 /** `DELETE /api/repos/:owner/:repo/connections`: one connection by all three, or every one with none. Strict, so a misspelt filter never deletes more. */
 export const ConnectionQuery = z

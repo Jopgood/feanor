@@ -16,8 +16,8 @@ import type { ConnectionKey, Origin } from "./types/integration.ts";
 const SYSTEM = systemAccess("test");
 const BEFORE = ["0001_init.sql", "0002_agent.sql", "0003_steps.sql", "0004_events_done.sql", "0005_budgets.sql", "0006_activity.sql", "0007_traces.sql", "0008_reviews.sql"];
 const run = (db: FakeD1, file: string) => db.raw.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
-/** 0009, and the later one this Worker's statements need. */
-const migrate = (db: FakeD1) => ["0009_integrations.sql", "0010_standalone.sql"].forEach((file) => run(db, file));
+/** 0009, and the later ones this Worker's statements need. */
+const migrate = (db: FakeD1) => ["0009_integrations.sql", "0010_standalone.sql", "0011_steps_outputs.sql"].forEach((file) => run(db, file));
 const rows = (db: FakeD1, sql: string) => db.raw.prepare(sql).all().map((r) => ({ ...r }));
 const at = (account: string): ConnectionKey => ({ integration: "linear", account });
 const OLD = {
@@ -65,7 +65,7 @@ test("every workspace, link and session reads back through the new tables", asyn
 	assert.deepEqual(await routedAccounts(SYSTEM, db, "linear", "o/r"), ["org1", "org2"]);
 	assert.equal(await otherAccountRoutes(SYSTEM, db, "linear", ["org1"], "o/r"), 1);
 
-	assert.deepEqual(await originOfRef(SYSTEM, db, "linear", "iss2"), { integration: "linear", repo: "o/r", issue: 7, ref: "iss2", session: "s2", thread: null, account: null });
+	assert.deepEqual(await originOfRef(SYSTEM, db, "linear", "iss2"), { integration: "linear", repo: "o/r", issue: 7, ref: "iss2", session: "s2", thread: null, account: null, url: null });
 	assert.equal((await originOfRef(SYSTEM, db, "linear", "iss3"))?.issue, null);
 	assert.equal((await originOf(SYSTEM, db, "o/r", 7))?.ref, "iss1", "the first of two issues that share a tracking issue, as before");
 	assert.equal(await ownsRef(SYSTEM, db, "linear", "o/r", ["x", "iss1"]), true);
@@ -130,7 +130,7 @@ for (const triggers of [false, true])
 		const origin: Origin & { ref: string } = { integration: "linear", repo: "O/R", issue: 11, ref: "iss5", session: "s5", thread: null, account: "org1" };
 		await saveOrigin(SYSTEM, db, origin);
 		await saveOrigin(SYSTEM, db, { ...origin, repo: "o/else", session: "s6" });
-		assert.deepEqual(await originOfRef(SYSTEM, db, "linear", "iss5"), { ...origin, repo: "o/r", session: "s6" }, "a task stays in the repository it started in");
+		assert.deepEqual(await originOfRef(SYSTEM, db, "linear", "iss5"), { ...origin, repo: "o/r", session: "s6", url: null }, "a task stays in the repository it started in");
 		same(db, "after saveOrigin");
 		await deleteAccountRoutes(SYSTEM, db, at("org4"));
 		await deleteConnection(db, at("org2")); // its route goes with it

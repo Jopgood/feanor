@@ -4,11 +4,11 @@
 // credentials keyed by account, with no repository, so they take none. The tables these replaced are
 // still written for one release (old-tables.ts).
 import { all, first } from "../db.ts";
-import { AccountRow, ConnectionRow, CountRow, RepoRow, RouteRow } from "../schemas/d1.ts";
+import { AccountRow, ConnectionRow, CountRow, OutputRow, RepoRow, RouteRow } from "../schemas/d1.ts";
 import type { Access } from "../types/access.ts";
 import type { Sql } from "../types/activity.ts";
-import type { NewConnection } from "../types/connections.ts";
-import type { Connection, ConnectionKey } from "../types/integration.ts";
+import type { NewConnection, RouteUse } from "../types/connections.ts";
+import type { Connection, ConnectionKey, OutputKind } from "../types/integration.ts";
 import { mustSee, repoWhere } from "./access.ts";
 import * as old from "./old-tables.ts";
 
@@ -88,14 +88,44 @@ export async function repoForScope(access: Access, db: D1Database, from: Connect
 	return row?.repo ?? null;
 }
 
-/** Sends a scope's requests to `repo`, replacing the scope's earlier route. */
-export async function saveRoute(access: Access, db: D1Database, from: ConnectionKey, scope: string, repo: string): Promise<void> {
+/** The repository `scope` is connected to, as an input or an output, or null. */
+export async function routeOf(access: Access, db: D1Database, from: ConnectionKey, scope: string): Promise<string | null> {
+	const seen = routeWhere(access);
+	const row = await first(RepoRow, db.prepare(`SELECT repo FROM routes WHERE connection_id = ? AND scope = ? AND (${seen.sql})`).bind(connectionId(from), scope, ...seen.params), "routes");
+	return row?.repo ?? null;
+}
+
+/** The routes to `repo` that are told about `event`, from every account: whoever chose them is not asking now. */
+export async function outputsFor(access: Access, db: D1Database, repo: string, event: OutputKind): Promise<OutputRow[]> {
+	mustSee(access, repo);
+	return all(
+		OutputRow,
+		db
+			.prepare(
+				`SELECT integration, account, scope, console FROM routes JOIN connections ON id = connection_id
+				 WHERE lower(repo) = ? AND instr(',' || output_events || ',', ',' || ? || ',') > 0 ORDER BY routes.rowid`,
+			)
+			.bind(repo.toLowerCase(), event),
+		"output routes",
+	);
+}
+
+const INPUT: RouteUse = { input: true, outputEvents: [], console: null };
+
+/** Connects a scope to `repo` for `use`, replacing the scope's earlier route: by default its requests start tasks there. */
+export async function saveRoute(access: Access, db: D1Database, from: ConnectionKey, scope: string, repo: string, use: RouteUse = INPUT): Promise<void> {
 	mustSee(access, repo);
 	await db.batch([
+		// A link in the old table is always an input, so only an input has one. Deleting it deletes the
+		// route too (0009's triggers), so this comes before the route is written.
+		...(use.input ? [] : old.deleteLink(db, from, scope)),
 		db
-			.prepare("INSERT INTO routes (connection_id, scope, repo) VALUES (?1, ?2, ?3) ON CONFLICT(connection_id, scope) DO UPDATE SET repo = ?3")
-			.bind(connectionId(from), scope, repo),
-		...old.putLink(db, from, scope, repo),
+			.prepare(
+				`INSERT INTO routes (connection_id, scope, repo, input, output_events, console) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+				 ON CONFLICT(connection_id, scope) DO UPDATE SET repo = ?3, input = ?4, output_events = ?5, console = ?6`,
+			)
+			.bind(connectionId(from), scope, repo, Number(use.input), use.outputEvents.join(","), use.console),
+		...(use.input ? old.putLink(db, from, scope, repo) : []),
 	]);
 }
 

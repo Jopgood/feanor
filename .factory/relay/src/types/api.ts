@@ -1,6 +1,7 @@
 // What the console API (api.ts) builds and sends back. The console reads these.
 import type { StageOutputs, ThreadEntry } from "../../../runner/schemas/state.ts";
 import type { StepRecord } from "../../../runner/schemas/step.ts";
+import type { RowLink } from "./integration.ts";
 import type { StepTrace, TraceSummary } from "./traces.ts";
 
 export type TaskStatus = "done" | "running" | "failed" | "waiting";
@@ -44,11 +45,30 @@ export interface TaskView {
 	progress: StageSegment[];
 }
 
+/** One delivery step of a task's spec, a task of its own (step-tasks.ts). */
+export interface StepTaskView {
+	/** 1 is the first. */
+	step: number;
+	/** Its tracking issue. */
+	issue: number;
+	title: string;
+	url: string;
+	/** Its page in the origin it is mirrored in, such as a Linear sub-issue. */
+	origin: RowLink | null;
+	/** Null until it is started. */
+	status: TaskStatus | null;
+	pr: { number: number; url: string; merged: boolean } | null;
+	/** Whether it can be started now. */
+	startable: boolean;
+	/** Why it can't start yet; null when it can, or when it has already. */
+	blocked: string | null;
+}
+
 /**
  * `GET /api/repos/:owner/:repo/tasks/:issue`: the task with its steps, oldest first, each with its
- * trace, and the traces of stages that were cut off, which have no step.
+ * trace, the traces of stages that were cut off, which have no step, and its spec's delivery steps.
  */
-export type TaskDetail = TaskView & { steps: (Omit<StepRecord, "trace_id"> & { trace: StepTrace })[]; interruptedTraces: TraceSummary[] };
+export type TaskDetail = TaskView & { delivery: StepTaskView[]; steps: (Omit<StepRecord, "trace_id"> & { trace: StepTrace })[]; interruptedTraces: TraceSummary[] };
 
 /** The fields `taskView` reads from a GitHub issue. */
 export interface IssueSummary {

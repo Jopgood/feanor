@@ -4,20 +4,22 @@ import { errorText } from "@/components/add-project/status";
 import { StepError } from "@/components/add-project/StepError";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { type Connection, type Integration, useConnect } from "@/data/integrations";
 import { keys } from "@/data/keys";
-import { scopeName, splitScope } from "@/lib/connections";
+import { OUTPUT_EVENTS, scopeName, splitScope } from "@/lib/connections";
 
 /** The inner select's value for a whole outer scope: Radix select items can't have an empty value. */
 const WHOLE = "whole";
 
 /**
  * Picks what an integration sends to the repository: an account, a scope and, inside it, one of its
- * children. With `change`, it replaces that connection's scope. Taking a scope from another
- * repository asks first. Add a project's step and the Integrations page share it.
+ * children. For an integration that can post events, also which ones, and whether it starts tasks. With
+ * `change`, it replaces that connection. Taking an input's scope from another repository asks first. Add a project's step and the Integrations page share it.
  */
 export function ConnectForm({
 	repo,
@@ -42,6 +44,8 @@ export function ConnectForm({
 	const [name, setName] = useState(change?.account ?? i.accounts[0]?.account ?? "");
 	const account = i.accounts.find((a) => a.account === name) ?? i.accounts[0];
 	const [{ scope, child }, setChosen] = useState(() => (change ? splitScope(account, change.scope) : { scope: "", child: "" }));
+	const [input, setInput] = useState(change?.input ?? i.can.start);
+	const [events, setEvents] = useState<readonly string[]>(change?.outputEvents ?? []);
 	const [error, setError] = useState<string | null>(null);
 	const [move, setMove] = useState<string | null>(null);
 	const names = i.scopeNames ?? { scope: "Scope", child: "Within it", whole: "All of it" };
@@ -50,15 +54,18 @@ export function ConnectForm({
 	if (account.error) return <StepError error={account.error} onRetry={() => client.invalidateQueries({ queryKey: keys.integrations() })} />;
 	const chosen = account.scopes.find((s) => s.id === scope);
 	const picked = child || scope;
+	const changed = !change || picked !== change.scope || input !== change.input || events.length !== change.outputEvents.length || events.some((e) => !change.outputEvents.includes(e));
 
 	async function save(confirm: boolean) {
 		if (!account) return;
 		setError(null);
 		try {
-			const { linkedTo } = await connect.mutateAsync({ integration: i.name, account: account.account, scope: picked, replaces: change?.scope, confirm: confirm || undefined });
+			const { linkedTo } = await connect.mutateAsync({ integration: i.name, account: account.account, scope: picked, ...(i.can.output && { input, outputEvents: [...events] }), replaces: change?.scope, confirm: confirm || undefined });
 			if (linkedTo !== null) return setMove(linkedTo);
 			setMove(null);
 			setChosen({ scope: "", child: "" });
+			setInput(i.can.start);
+			setEvents([]);
 			onSaved?.();
 		} catch (e) {
 			setMove(null);
@@ -68,6 +75,34 @@ export function ConnectForm({
 
 	return (
 		<>
+			{i.can.output && (
+				<div className="w-full space-y-3">
+					{i.can.start && (
+						<Field orientation="horizontal" className="w-auto">
+							<Switch id={`${id}-input`} checked={input} onCheckedChange={setInput} disabled={busy} />
+							<FieldLabel htmlFor={`${id}-input`}>Requests there start tasks</FieldLabel>
+						</Field>
+					)}
+					<FieldSet className="gap-2">
+						<FieldLegend variant="label">Post there when</FieldLegend>
+						<FieldGroup className="flex-row flex-wrap gap-x-5 gap-y-2">
+							{OUTPUT_EVENTS.map((e) => (
+								<Field key={e.id} orientation="horizontal" className="w-auto gap-2">
+									<Checkbox
+										id={`${id}-${e.id}`}
+										checked={events.includes(e.id)}
+										disabled={busy}
+										onCheckedChange={(on) => setEvents((all) => (on === true ? [...all, e.id] : all.filter((x) => x !== e.id)))}
+									/>
+									<FieldLabel htmlFor={`${id}-${e.id}`} className="font-normal">
+										{e.label}
+									</FieldLabel>
+								</Field>
+							))}
+						</FieldGroup>
+					</FieldSet>
+				</div>
+			)}
 			<div className="flex flex-wrap items-end gap-2">
 				{i.accounts.length > 1 && (
 					<Field className="w-auto gap-1">
@@ -113,25 +148,27 @@ export function ConnectForm({
 						</SelectContent>
 					</Select>
 				</Field>
-				<Field className="w-auto gap-1">
-					<FieldLabel htmlFor={`${id}-child`} className="text-xs text-muted-foreground">
-						{names.child}
-					</FieldLabel>
-					<Select value={child || WHOLE} onValueChange={(v) => setChosen({ scope, child: v === WHOLE ? "" : v })} disabled={!chosen}>
-						<SelectTrigger id={`${id}-child`} size="sm" className="min-w-48">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value={WHOLE}>{names.whole}</SelectItem>
-							{chosen?.children.map((c) => (
-								<SelectItem key={c.id} value={c.id}>
-									{c.name}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-				</Field>
-				<Button size="sm" disabled={!picked || picked === change?.scope || busy} onClick={() => save(false)}>
+				{account.scopes.some((s) => s.children.length > 0) && (
+					<Field className="w-auto gap-1">
+						<FieldLabel htmlFor={`${id}-child`} className="text-xs text-muted-foreground">
+							{names.child}
+						</FieldLabel>
+						<Select value={child || WHOLE} onValueChange={(v) => setChosen({ scope, child: v === WHOLE ? "" : v })} disabled={!chosen}>
+							<SelectTrigger id={`${id}-child`} size="sm" className="min-w-48">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value={WHOLE}>{names.whole}</SelectItem>
+								{chosen?.children.map((c) => (
+									<SelectItem key={c.id} value={c.id}>
+										{c.name}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</Field>
+				)}
+				<Button size="sm" disabled={!picked || !changed || (!input && !events.length) || busy} onClick={() => save(false)}>
 					{busy && <Spinner />} {submit}
 				</Button>
 				{onCancel && (
@@ -146,7 +183,7 @@ export function ConnectForm({
 					<DialogHeader>
 						<DialogTitle>Move {scopeName(account, picked)}?</DialogTitle>
 						<DialogDescription>
-							It is connected to <span className="font-mono">{move}</span>. New requests there will go to <span className="font-mono">{repo}</span> instead.
+							It is connected to <span className="font-mono">{move}</span>. {i.can.output ? "Its requests and events" : "New requests there"} will go to <span className="font-mono">{repo}</span> instead.
 						</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>

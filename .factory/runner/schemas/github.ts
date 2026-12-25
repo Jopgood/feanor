@@ -85,6 +85,8 @@ export const CreatedComment = z.looseObject({ id: z.number().optional() });
 /** `gh api repos/…/pulls/N`. */
 export const PullRequest = z.looseObject({
 	html_url: z.string().optional(),
+	state: z.string().optional(),
+	draft: z.boolean().optional(),
 	head: z.looseObject({ ref: z.string().optional() }).optional(),
 });
 

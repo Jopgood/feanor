@@ -220,7 +220,7 @@ describe("schemas/d1.ts", () => {
 	test("rows pass, keeping unknown columns; nullable columns may be null", () => {
 		const w = parse(ConnectionRow, { secret_enc: "a", refresh_enc: null, bot_user_id: null, expires_at: null, created_at: "now" }, "row");
 		assert.equal(w["created_at"], "now");
-		const origin = { integration: "linear", external_ref: "i", repo: "o/r", issue: null, external_session: null, thread: null, account: null };
+		const origin = { integration: "linear", external_ref: "i", repo: "o/r", issue: null, external_session: null, thread: null, account: null, url: null };
 		assert.deepEqual(parse(OriginRow, origin, "row"), origin);
 		assert.equal(parse(RouteRow, { connection_id: "linear:o", scope: "t", repo: "o/r", input: 1, output_events: "" }, "row").repo, "o/r");
 	});

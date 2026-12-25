@@ -109,7 +109,7 @@ test("New task creates the tracking issue, records the console as the origin and
 	// GitHub can't read a private image, so the issue links to it; other images stay.
 	assert.equal(issue?.body, `Tracking issue for a task asked in the Feanor console by james.\n\nIt breaks.\n\n[shot](${image.url})\n![other](https://example.com/a.png)`);
 
-	assert.deepEqual(await originOf(SYSTEM, w.env.DB, "o/r", 20), { integration: "console", repo: "o/r", issue: 20, ref: "o/r#20", session: null, thread: null, account: null });
+	assert.deepEqual(await originOf(SYSTEM, w.env.DB, "o/r", 20), { integration: "console", repo: "o/r", issue: 20, ref: "o/r#20", session: null, thread: null, account: null, url: null });
 	const sent = w.dispatches[0];
 	assert.equal(sent?.event_type, "factory-event");
 	assert.equal(sent?.client_payload.kind, "requested");

@@ -145,6 +145,8 @@ interface Relay {
 	steps: StepRecord[];
 	/** Every body it was sent. */
 	bodies: string[];
+	/** What `/runner/event` was sent. */
+	events: unknown[];
 	/** Which `/runner/reviews` calls fail. */
 	broken: "" | "GET" | "POST" | "both";
 	/** The requester's raise. */
@@ -152,7 +154,7 @@ interface Relay {
 }
 
 async function fakeRelay(t: TestContext): Promise<Relay> {
-	const relay: Relay = { url: "", reviews: [], steps: [], bodies: [], broken: "", budget: null };
+	const relay: Relay = { url: "", reviews: [], steps: [], bodies: [], events: [], broken: "", budget: null };
 	const server = createServer((req, res) => {
 		let body = "";
 		req.on("data", (c) => (body += String(c)));
@@ -168,6 +170,7 @@ async function fakeRelay(t: TestContext): Promise<Relay> {
 			if (url.pathname === "/runner/spans") return reply({ transcript: "no-bucket" });
 			if (url.pathname === "/runner/steps") return reply({ steps: relay.steps, budget_usd: relay.budget });
 			if (url.pathname === "/runner/budget") relay.budget = (JSON.parse(body) as { budget_usd: number }).budget_usd; // The runner's own request.
+			if (url.pathname === "/runner/event") relay.events.push(JSON.parse(body));
 			if (url.pathname === "/runner/trace") relay.steps.push(JSON.parse(body) as StepRecord); // The runner's own schema checked it.
 			if (url.pathname === "/runner/reviews") {
 				if (relay.broken === "both" || relay.broken === req.method) return reply("no", 400);
@@ -297,6 +300,7 @@ describe("the review stage", { concurrency: 4 }, () => {
 		assert.match(j.runs("handoff")[0]?.prompt ?? "", /"status": "clean"/);
 		assert.deepEqual(relay.reviews.map((r) => [r.round, r.outcome, r.full_diff, r.head_sha, r.base_sha, r.findings.length]), [[1, "done", true, head, j.sh("git rev-parse main"), 0]]);
 		assert.deepEqual(relay.steps.map((s) => [s.stage, s.worker, s.model, s.result]), [["implement", "builder", "opus", "review"], ["review", "reviewer", "opus", "handoff"], ["handoff", "foreman", "sonnet", "end"]]);
+		assert.deepEqual(relay.events, [{ issue: 5, kind: "pull_request_ready", pr: PR }, { issue: 5, kind: "task_done" }]);
 		// The requester heard nothing before the review ended.
 		assert.equal(said(j).length, 2);
 		assert.match(said(j)[0] ?? "", /\*\*Feanor · review\*\*\n\nReviewed .*no open bugs/);

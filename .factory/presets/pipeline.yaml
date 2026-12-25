@@ -80,7 +80,8 @@ stages:
         when: Otherwise.
   breakdown:
     worker: foreman
-    # The runner turns `steps` into sub-issues where the task was asked.
+    # The runner turns `steps` into tasks of their own, mirrored as sub-issues where the task was asked
+    # when that can hold them.
     creates: steps
     inputs: |-
       spec: the approved spec pull request, with its Delivery section.
@@ -95,7 +96,7 @@ stages:
     inputs: |-
       report: the builder's result, summary, and links.
       review: the result of the pull request's review, when there was one.
-      breakdown: the step sub-issues the runner created, when the spec has several steps.
+      breakdown: the steps the runner created, when the spec has several (`sub_issues`, `steps_url`).
     prompt:
       file: stages/handoff.md
     to: end

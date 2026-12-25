@@ -16,7 +16,9 @@ import { encrypt } from "../../.factory/relay/src/crypto.ts";
 import { systemAccess } from "../../.factory/relay/src/data/access.ts";
 import { putConnection, saveRoute } from "../../.factory/relay/src/data/connections.ts";
 import { addInstallations } from "../../.factory/relay/src/data/installations.ts";
+import { addIntegration } from "../../.factory/relay/src/integrations/index.ts";
 import type { FakeD1 } from "../../.factory/relay/src/testing.ts";
+import type { Integration } from "../../.factory/relay/src/types/integration.ts";
 import type { FixtureInstallation, FixtureProject, ProjectBody } from "./types/fixtures.ts";
 
 export const ORG = "org-jopgood";
@@ -61,6 +63,23 @@ const byRepo = (repo: string) => PROJECTS.find((p) => p.repo.toLowerCase() === r
 /** Whether `repo` is a fixture project, for the task views of a repository linked through the flow. */
 export const isProject = (repo: string): boolean => byRepo(repo) !== undefined;
 
+/** An integration that can only be told events, as Slack will be: none of the relay's own can yet. */
+const CHAT = "chat";
+const channel = (id: string) => ({ id, name: `#${id}`, children: [] });
+const chat: Integration = {
+	name: CHAT,
+	displayName: "Chat (example)",
+	can: { start: false, converse: false, output: true, steps: false, attachments: false, reread: false },
+	scopes: async () => ["builds", "general", "product"].map(channel),
+	scopeNames: { scope: "Channel", child: "Thread", whole: "The whole channel" },
+	accountName: async () => "Jopgood",
+	post: async () => {},
+	announce: async (_env, _connection, scope, event) => console.log(`fixtures: told #${scope}: ${event.text}`),
+	describe: () => null,
+	notify: async () => {},
+};
+addIntegration(chat);
+
 /** Installations, Linear connections and their routes. FIXTURES_NO_REPOS links nothing. */
 export async function seedProjects(db: FakeD1, key: string, linkRepos: boolean): Promise<void> {
 	const access = systemAccess("fixtures");
@@ -68,7 +87,9 @@ export async function seedProjects(db: FakeD1, key: string, linkRepos: boolean):
 	const linear = (account: string) => ({ integration: "linear", account });
 	for (const [org, token] of [[ORG, "fixture-linear"], [OTHER_ORG, "fixture-linear-2"]] as const)
 		await putConnection(db, { ...linear(org), secretEnc: await encrypt(key, token), refreshEnc: null, botUserId: null, expiresAt: null });
+	await putConnection(db, { integration: CHAT, account: ORG, secretEnc: await encrypt(key, "fixture-chat"), refreshEnc: null, botUserId: null, expiresAt: null });
 	if (!linkRepos) return;
+	await saveRoute(access, db, { integration: CHAT, account: ORG }, "builds", "Jopgood/feanor", { input: false, outputEvents: ["pull_request_ready", "task_failed"], console: "http://localhost:5173" });
 	await saveRoute(access, db, linear(ORG), "team-eng", "Jopgood/feanor");
 	await saveRoute(access, db, linear(ORG), "team-eng/project-editor", "Jopgood/marky");
 	await saveRoute(access, db, linear(OTHER_ORG), "team-x", "Jopgood/marky");
@@ -152,7 +173,8 @@ export function projectsGitHub(url: string, init: RequestInit, body: ProjectBody
 		return json(p.pr ? [{ number: p.pr.number, title: p.pr.title, html_url: `https://github.com/${p.repo}/pull/${p.pr.number}`, head: { ref: p.pr.branch } }] : []);
 	const pr = p.pr;
 	if ((m = /^\/pulls\/(\d+)(\/files|\/merge)?$/.exec(rest))) {
-		if (!pr || pr.number !== Number(m[1])) return json({ message: "Not Found" }, 404);
+		// Not its setup pull request: the task views' fake has the tasks' own, and a 404 for the rest.
+		if (!pr || pr.number !== Number(m[1])) return null;
 		if (m[2] === "/files") return json(Object.keys(pr.files).map((f) => ({ filename: f, status: "added" })));
 		if (m[2] === "/merge") {
 			if (pr.mergeable_state !== "clean") return json({ message: "Required status check \"ci / test\" is expected." }, 405);

@@ -61,7 +61,7 @@ export const Stage = z.looseObject({
 	outputs: z.string().optional(),
 	prompt: z.union([z.string(), z.looseObject({ file: z.string() })]).optional(),
 	to: z.union([z.string(), z.array(Route)]).optional(),
-	/** `steps`: the runner turns the stage's `steps` output into sub-issues. Its old name reads as the new one. */
+	/** `steps`: the runner turns the stage's `steps` output into tasks, one per step. Its old name reads as the new one. */
 	creates: z
 		.string()
 		.transform((v) => (v === "linear-sub-issues" ? "steps" : v))

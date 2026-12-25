@@ -1,5 +1,5 @@
 // The fixtures server's seeded data and the GitHub calls its fake answers.
-import type { TaskState } from "../../../.factory/runner/schemas/state.ts";
+import type { TaskOrigin, TaskState } from "../../../.factory/runner/schemas/state.ts";
 
 /** A tracking issue: `min` is how many minutes ago it was updated. */
 export interface FixtureIssue {
@@ -48,7 +48,7 @@ export interface Dispatch {
 		/** None on a stop, whose task is in `origin`. */
 		issue?: number;
 		kind?: string;
-		origin?: { issue: number | null };
+		origin?: TaskOrigin & { issue: number | null };
 		item?: { url: string; title: string; description: string } | null;
 		author?: string;
 		text?: string;

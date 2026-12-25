@@ -7,7 +7,7 @@ import { errorData, logIn } from "../../log.ts";
 import { IssueCreated, ParentIssue } from "../../schemas/linear.ts";
 import type { ParentIssue as Parent } from "../../schemas/linear.ts";
 import type { CallContext, Origin, StepRef, StepTask } from "../../types/integration.ts";
-import { gql } from "./client.ts";
+import { attachIssue, gql } from "./client.ts";
 import { linkedConfigs } from "./config.ts";
 
 /**
@@ -35,10 +35,11 @@ export function stepIssueDescription(
 
 /**
  * Creates one sub-issue per step under the parent, each blocked by the one
- * before, and returns them in order. It only creates children of the parent:
+ * before, and returns them in order. One that a step already has is kept. A step's
+ * tracking issue is attached to its sub-issue. It only creates children of the parent:
  * it never edits or deletes an issue.
  */
-export async function mirrorSteps({ env, access, scope }: CallContext, origin: Origin, steps: StepTask[]): Promise<StepRef[]> {
+export async function mirrorSteps({ env, access, scope }: CallContext, origin: Origin, steps: StepTask[], made?: (ref: StepRef) => Promise<void>): Promise<StepRef[]> {
 	const [cfg] = await linkedConfigs(env, access, origin);
 	if (!cfg) throw new StatusError(403, "repository is not linked to a Linear workspace");
 
@@ -49,8 +50,13 @@ export async function mirrorSteps({ env, access, scope }: CallContext, origin: O
 			"Linear parent issue",
 		);
 		if (!parent) throw new StatusError(403, "issue not found in the linked workspace");
-		const created: { id: string; identifier: string; url?: string | undefined }[] = [];
+		const created: StepRef[] = [];
+		let before: string | null = null;
 		for (const [i, step] of steps.entries()) {
+			if (step.ref) {
+				before = step.ref;
+				continue;
+			}
 			const { issueCreate } = parse(
 				IssueCreated,
 				await gql(cfg.appToken, "mutation($i:IssueCreateInput!){issueCreate(input:$i){issue{id identifier url}}}", {
@@ -64,17 +70,20 @@ export async function mirrorSteps({ env, access, scope }: CallContext, origin: O
 				}),
 				"Linear created issue",
 			);
-			const issue = issueCreate.issue;
-			const before = created.at(-1);
+			const { id, identifier, url } = issueCreate.issue;
+			const ref: StepRef = { step: i + 1, title: step.title, ref: id, identifier, url };
+			created.push(ref);
+			await made?.(ref);
 			if (before)
 				await gql(
 					cfg.appToken,
 					"mutation($i:IssueRelationCreateInput!){issueRelationCreate(input:$i){success}}",
-					{ i: { issueId: before.id, relatedIssueId: issue.id, type: "blocks" } },
+					{ i: { issueId: before, relatedIssueId: id, type: "blocks" } },
 				);
-			created.push(issue);
+			if (step.issue) await attachIssue(cfg.appToken, id, step.issue);
+			before = id;
 		}
-		return created.map(({ identifier, url }, i) => ({ step: i + 1, title: steps[i]?.title ?? "", identifier, url }));
+		return created;
 	} catch (e) {
 		if (e instanceof StatusError) throw e;
 		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't create the sub-issues in Linear", data: errorData("runner sub-issues", e) });

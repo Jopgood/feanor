@@ -3,7 +3,7 @@ import type { ResultOption } from "../schemas/claude.ts";
 import type { Settings } from "./definition.ts";
 import type { GateName } from "./gates.ts";
 import type { FactoryEventPayload } from "../schemas/factory-event.ts";
-import type { OriginItem } from "../schemas/relay.ts";
+import type { OriginItem, SubIssue } from "../schemas/relay.ts";
 import type { TaskOrigin, TaskState } from "../schemas/state.ts";
 
 export interface Task {
@@ -100,8 +100,25 @@ export interface StepInput {
 	description?: unknown;
 }
 
+/** The outputs the runner adds to a stage that lists steps: the steps' issues, where to start them, and why some have no mirror in the origin. */
+export type StepIssues = {
+	sub_issues: SubIssue[];
+	/** The task's page in the console, with its steps. An older relay sends none. */
+	steps_url?: string;
+	mirror_error?: string;
+};
+
 /** `createStepIssues`, injectable for tests. */
-export type CreateStepIssues = (origin: TaskOrigin, steps: StepInput[], spec: unknown) => Promise<unknown[]>;
+export type CreateStepIssues = (task: Pick<TaskState, "issue" | "origin">, steps: StepInput[], spec: unknown) => Promise<StepIssues>;
+
+/** Sends one event for the task to the relay's `/runner/event`. */
+export type SendEvent = (event: { kind: "question" | "task_done" | "task_failed" } | { kind: "pull_request_ready"; pr: string }) => Promise<void>;
+
+/** The events of one run (output-events.ts). */
+export interface OutputEvents {
+	/** Sends what a stage's end changed. */
+	settled(state: Pick<TaskState, "failed" | "waiting" | "done" | "stopped" | "outputs">): Promise<void>;
+}
 
 /** What `reviewInput` needs from a `github-review` dispatch. */
 export interface ReviewInputArgs {
