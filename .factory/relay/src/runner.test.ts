@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { saveWorkspace } from "./config.ts";
+import { saveWorkspace } from "./integrations/linear/config.ts";
 import relay from "./index.ts";
 import { verifyOidc } from "./runner.ts";
-import { stepIssueDescription } from "./sub-issues.ts";
+import { stepIssueDescription } from "./integrations/linear/sub-issues.ts";
 import { d1, fakeOidc, header, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 
@@ -19,8 +19,9 @@ const ORIGIN = "https://relay.example";
 const { privateKey, token, jwks } = fakeOidc(ORIGIN);
 
 async function setup(t: TestContext, reply: (q: Gql) => Response = () => Response.json({ data: { ok: true } })) {
-	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
+	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", LINEAR_CLIENT_ID: "lid" };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
+	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 'team0', '', 'o/r')");
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear: Gql[] = [];
 	mockFetch(t, async (url, init) => {
@@ -96,7 +97,7 @@ test("/runner accepts only Feanor's factory workflow, for the events it runs on"
 test("every /runner route refuses another workflow's token with 403", async (t) => {
 	const { env, linear } = await setup(t);
 	const other = token({ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" });
-	for (const route of ["message", "activity", "state", "sub-issues", "token", "trace", "budget"])
+	for (const route of ["message", "activity", "state", "steps", "sub-issues", "event", "token", "trace", "budget"])
 		assert.equal((await post(env, route, { issue: 7, text: "x", type: "thought", body: "x", stage: "s" }, other)).status, 403, route);
 	for (const route of ["attachment?url=https://uploads.linear.app/a/b", "issue?id=lin-issue", "steps?issue=7"]) {
 		const r = await relay.fetch(new Request(`${ORIGIN}/runner/${route}`, { headers: { authorization: `Bearer ${other}` } }), env);
@@ -302,11 +303,30 @@ test("/runner/issue returns the task's issue as it is now, comments oldest first
 			{ author: "James", createdAt: "2026-12-03T10:00:00.000Z", body: "first" },
 			{ author: "Feanor", createdAt: "2026-12-04T10:00:00.000Z", body: "second" },
 		],
+		attachments: [],
 	});
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0]?.auth, "Bearer lin_tok");
 	assert.match(calls[0]?.query ?? "", /comments\(last:20\)/);
 	assert.deepEqual(calls[0]?.variables, { id: "lin-issue" });
+});
+
+test("the runner's reads go to the integration they name, and an older runner's to Linear", async (t) => {
+	const file = "https://uploads.linear.app/a/b.png";
+	const { env } = await issueSetup(t, { ...ISSUE, description: `see ![x](${file})` });
+	const get = (path: string) => relay.fetch(new Request(`${ORIGIN}/runner/${path}`, { headers: { authorization: `Bearer ${token()}` } }), env);
+	const named = await get("issue?integration=linear&id=lin-issue");
+	assert.equal(named.status, 200);
+	assert.deepEqual((await named.json<{ attachments: string[] }>()).attachments, [file]);
+	assert.equal((await get("issue?id=lin-issue")).status, 200, "a runner from before origins names none");
+	assert.notEqual((await get(`attachment?integration=linear&url=${file}`)).status, 404);
+	// GitHub and the console have nothing to read again, GitHub holds no files, and the console only its own.
+	for (const name of ["github", "console"]) assert.equal((await get(`issue?integration=${name}&id=7`)).status, 404);
+	assert.equal((await get(`attachment?integration=github&url=${file}`)).status, 404);
+	assert.equal((await get(`attachment?integration=console&url=${file}`)).status, 400);
+	assert.equal((await get("issue?integration=slack&id=x")).status, 403);
+	assert.equal((await get("issue?integration=../x&id=x")).status, 400);
+	assert.equal((await post(env, "sub-issues", { integration: "slack", issue: "x", steps: [{ title: "s" }] }, token())).status, 403);
 });
 
 test("/runner/issue serves the parent and the sub-issues of a task's issue", async (t) => {
@@ -512,7 +532,7 @@ test("/runner/trace and /runner/steps refuse without a valid token, with the wro
 	assert.equal((await post(env, "trace", record())).status, 401);
 	assert.equal((await post(env, "trace", record(), "junk")).status, 401);
 	assert.equal((await getSteps(env, "?issue=7")).status, 401);
-	assert.equal((await post(env, "steps", {}, token())).status, 405);
+	assert.equal((await post(env, "issue", {}, token())).status, 405);
 	// o/r has no installation in this test.
 	assert.equal((await post(env, "trace", record(), token())).status, 403);
 	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM steps").get()?.n, 0);
@@ -662,14 +682,17 @@ test("run.finished: success is ok, failure failed, and a cancel is stopped only 
 	const timedOut = await finish("3", "cancelled");
 	assert.equal(timedOut?.outcome, "failed", "a cancel with no stop is a timeout or a cancel in GitHub");
 	assert.equal(timedOut?.message, "Run for o/r #7 was cancelled or timed out");
-	// A stop's dispatch after this run started.
-	await post(env, "activity", { kind: "run.started", issue: 7 }, token({ run_id: "4" }));
-	env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, repo, issue, message, data) VALUES ('zz', ${Date.now() + 1}, 'info', 'console', 'dispatch.sent', 'ok', 'o/r', 7, 'Dispatched console-stop', '{"event_type":"console-stop"}')`);
-	await post(env, "activity", { kind: "run.finished", issue: 7, data: { status: "cancelled" } }, token({ run_id: "4" }));
-	const stopped = activityRows(env).find((r) => r.kind === "run.finished" && r.run_id === "4");
-	assert.equal(stopped?.outcome, "stopped");
-	assert.equal(stopped?.message, "Run for o/r #7 was stopped");
-	assert.equal(stopped?.run_id, "4");
+	// A stop's dispatch after this run started, as it is now and as rows from before `factory-event` have it.
+	const sent = [["4", '{"event_type":"factory-event","event":"stop"}'], ["5", '{"event_type":"console-stop"}'], ["6", '{"event_type":"factory-event","event":"replied"}']] as const;
+	for (const [id, data] of sent) {
+		env.DB.raw.exec("DELETE FROM activity WHERE kind = 'dispatch.sent'");
+		await post(env, "activity", { kind: "run.started", issue: 7 }, token({ run_id: id }));
+		env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, repo, issue, message, data) VALUES ('zz${id}', ${Date.now() + 1}, 'info', 'console', 'dispatch.sent', 'ok', 'o/r', 7, 'Dispatched', '${data}')`);
+		await post(env, "activity", { kind: "run.finished", issue: 7, data: { status: "cancelled" } }, token({ run_id: id }));
+		const end = activityRows(env).find((r) => r.kind === "run.finished" && r.run_id === id);
+		assert.equal(end?.outcome, id === "6" ? "failed" : "stopped", data);
+		assert.equal(end?.message, `Run for o/r #7 was ${id === "6" ? "cancelled or timed out" : "stopped"}`);
+	}
 });
 
 test("GET /runner/activity?issue= gives the task's recent rows in the token's repository only, newest first", async (t) => {
@@ -691,7 +714,7 @@ test("GET /runner/activity?issue= gives the task's recent rows in the token's re
 
 test("a token for A reads and writes no B rows through any /runner route", async (t) => {
 	// A is o/r (the token's repository); B is o/b, with its own task #5, steps, budget, activity and link.
-	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
+	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", LINEAR_CLIENT_ID: "lid", GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
 	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r'), (2, 'o/b')");
 	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 'ta', '', 'o/r'), ('org1', 'tb', '', 'o/b')");
@@ -701,7 +724,7 @@ test("a token for A reads and writes no B rows through any /runner route", async
 	env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, integration, account, external_ref, repo, issue, message, data)
 		VALUES ('b1', 1, 'info', 'linear', 'dispatch.sent', 'ok', 'linear', 'org-b', 'JOP-B', 'o/b', 5, 'B dispatched', '{"event_type":"console-stop"}')`);
 	const rowsOf = (repo: string) =>
-		["steps", "budgets", "sessions", "links", "installations", "activity"].map((table) => JSON.stringify(env.DB.raw.prepare(`SELECT * FROM ${table} WHERE repo = ?`).all(repo)));
+		["steps", "budgets", "sessions", "links", "task_origins", "routes", "installations", "activity"].map((table) => JSON.stringify(env.DB.raw.prepare(`SELECT * FROM ${table} WHERE repo = ?`).all(repo)));
 	const before = rowsOf("o/b");
 
 	const linear: Gql[] = [];

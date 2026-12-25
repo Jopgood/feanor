@@ -2,16 +2,18 @@
 // over the activity log and flags work that started and never finished, with a `watchdog.flagged`
 // row. A new flag is told to the task's integration through the registry, once; a failed
 // notification is its own `warn` row and isn't retried. The same pass prunes old rows (behavior 5) and
-// old run traces (traces.ts), each on its own, so one failing doesn't hold up the other.
+// old run traces (traces.ts) and images (uploads.ts), each on its own, so one failing doesn't hold up the other.
 //
 // It knows nothing about Linear or GitHub: integrations come from src/integrations/index.ts, and the
 // Actions run is read through `deps.runConclusion`, which the scheduled handler passes in.
 import { pruneActivity, watchdogRows } from "./data/activity.ts";
 import { integrations } from "./integrations/index.ts";
 import { errorData, log } from "./log.ts";
+import { announce } from "./outputs.ts";
 import { days, expiry } from "./retention.ts";
 import type { ActivityRow } from "./schemas/activity.ts";
 import { pruneTraces } from "./traces.ts";
+import { pruneUploads } from "./uploads.ts";
 import type { Access } from "./types/access.ts";
 import type { ActivityIds } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
@@ -79,7 +81,7 @@ export async function prune(env: Env, access: Access, now: number): Promise<numb
 export async function runWatchdog(env: Env, access: Access, ctx: ExecutionContext | undefined, deps: WatchdogDeps): Promise<WatchdogResult> {
 	const { now } = deps;
 	const registry = deps.registry ?? integrations(env);
-	const result: WatchdogResult = { flagged: 0, notified: 0, pruned: 0, traces: 0 };
+	const result: WatchdogResult = { flagged: 0, notified: 0, pruned: 0, traces: 0, uploads: 0 };
 	const failed = (what: string, e: unknown, ids: ActivityIds = {}) =>
 		log(env, ctx, { ...ids, level: "warn", source: "watchdog", kind: "error", outcome: "failed", message: `The watchdog couldn't ${what}`, data: errorData(`watchdog ${what}`.slice(0, 80), e) }, now);
 
@@ -113,6 +115,7 @@ export async function runWatchdog(env: Env, access: Access, ctx: ExecutionContex
 			const { flag, message } = describeFlag(cause, row, conclusion);
 			log(env, ctx, { ...task, level: "error", source: "watchdog", kind: "watchdog.flagged", outcome: "failed", message, data: { cause, ...(conclusion ? { conclusion } : {}) } }, now);
 			result.flagged++;
+			if (row.repo && row.issue) await announce({ env, access, scope: { ctx, source: "watchdog", ids: task } }, row.repo, row.issue, "watchdog", null, registry);
 			const integration = row.integration ? registry.get(row.integration) : undefined;
 			if (!integration) continue;
 			try {
@@ -132,6 +135,11 @@ export async function runWatchdog(env: Env, access: Access, ctx: ExecutionContex
 		result.traces = await pruneTraces(env, access, now);
 	} catch (e) {
 		failed("delete old traces", e);
+	}
+	try {
+		result.uploads = await pruneUploads(env, access, now);
+	} catch (e) {
+		failed("delete old images", e);
 	}
 	return result;
 }

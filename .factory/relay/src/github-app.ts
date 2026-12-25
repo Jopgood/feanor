@@ -6,8 +6,7 @@ import { parse } from "../../runner/schemas/parse.ts";
 import { parseBody } from "./body.ts";
 import { appJwt } from "./config.ts";
 import { addInstallations, removeInstallation, removeInstallations } from "./data/installations.ts";
-import { deleteInstallationLinks, deleteRepoLinks } from "./data/linear.ts";
-import { badSignature } from "./index.ts";
+import { deleteInstallationRoutes, deleteRepoRoutes } from "./data/connections.ts";
 import { logIn, word } from "./log.ts";
 import { handleReview } from "./review.ts";
 import { InstallationInfo } from "./schemas/github.ts";
@@ -18,6 +17,7 @@ import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
 import { OPTIONAL_PERMISSIONS, REQUIRED_EVENTS, REQUIRED_PERMISSIONS } from "./types/permissions.ts";
 import type { Permission, PermissionGaps } from "./types/permissions.ts";
+import { badSignature } from "./webhooks.ts";
 
 export function verifyGithub(secret: string | undefined, signature: string | null, body: string): boolean {
 	if (!secret || !signature) return false;
@@ -59,13 +59,13 @@ export async function handleGithub(request: Request, env: Env, access: Access, b
 		if (event === "installation_repositories") {
 			await addInstallations(access, env.DB, id, names(p.repositories_added));
 			await removeInstallations(access, env.DB, id, names(p.repositories_removed));
-			// Links point at repositories, so they go when the App leaves a repository.
-			await deleteRepoLinks(access, env.DB, names(p.repositories_removed));
+			// Routes point at repositories, so they go when the App leaves a repository.
+			await deleteRepoRoutes(access, env.DB, names(p.repositories_removed));
 			return text("ok");
 		}
 		if (p.action === "created") await addInstallations(access, env.DB, id, names(p.repositories));
 		else if (p.action === "deleted") {
-			await deleteInstallationLinks(access, env.DB, id);
+			await deleteInstallationRoutes(access, env.DB, id);
 			await removeInstallation(access, env.DB, id);
 		}
 		return text("ok");

@@ -59,3 +59,33 @@ export const SubmittedReviewEvent = z.looseObject({
 	repository: z.looseObject({ full_name: z.string() }),
 });
 export type SubmittedReviewEvent = z.infer<typeof SubmittedReviewEvent>;
+
+const HookIssue = z.looseObject({
+	number: z.number(),
+	html_url: z.string(),
+	title: z.string(),
+	body: z.string().nullish(),
+	user: z.looseObject({ login: z.string() }),
+});
+
+/** `issues`: only `labeled` is read further. */
+export const IssuesEvent = z.looseObject({
+	action: z.string().optional(),
+	label: z.looseObject({ name: z.string().optional() }).nullish(),
+	issue: HookIssue,
+	repository: Repo,
+});
+export type IssuesEvent = z.infer<typeof IssuesEvent>;
+
+/** `issue_comment`. */
+export const IssueCommentEvent = z.looseObject({
+	action: z.string().optional(),
+	comment: z.looseObject({
+		user: z.looseObject({ login: z.string(), type: z.string().optional() }),
+		author_association: z.string(),
+		body: z.string(),
+	}),
+	issue: HookIssue,
+	repository: Repo,
+});
+export type IssueCommentEvent = z.infer<typeof IssueCommentEvent>;

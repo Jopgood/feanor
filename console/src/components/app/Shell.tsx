@@ -57,7 +57,7 @@ function ShellBody() {
 					<SidebarProvider defaultOpen={initialOpen()} className="h-full min-h-0">
 						<AppSidebar where={{ scope, view, crumb: page }} label={where} repo={repo} repos={repos} waiting={status.waiting} user={me.data?.user} />
 						<SidebarInset className="min-w-0 overflow-auto">
-							<AppHeader where={where} crumb={crumb} offline={offline} search={repo && view === "tasks" ? { query, setQuery } : null} />
+							<AppHeader where={where} crumb={crumb} offline={offline} search={repo && view === "tasks" ? { query, setQuery } : null} repo={repo} />
 							<Outlet />
 						</SidebarInset>
 					</SidebarProvider>

@@ -1,5 +1,6 @@
 // What the runner needs to capture one stage run (specs/run-traces.md). Its spans and totals, which
 // the relay stores, are in schemas/trace.ts.
+import type { Env } from "./io.ts";
 
 /** The files of a trace being captured, in the trace folder. */
 export interface TraceFiles {
@@ -18,6 +19,20 @@ export interface CaptureOptions {
 	images?: boolean;
 	/** The trace folder; `traceDir()` by default. */
 	dir?: string;
+}
+
+/** How a review's run differs from any other (review-run.ts). */
+export interface RunOptions extends CaptureOptions {
+	/** `claude`'s working directory; the runner's own by default. */
+	cwd?: string;
+	/** Changes the environment `claude` gets. */
+	env?: (env: Env) => Env;
+	/** The file for `--agents`. */
+	agents?: string;
+	/** The settings file with the hooks, instead of `HOOK_SETTINGS`. */
+	hookSettings?: string;
+	/** Takes token files away for as long as `claude` runs; it returns what puts them back. */
+	hideTokens?: () => () => void;
 }
 
 /** A value the job holds, and the name its replacement shows. */

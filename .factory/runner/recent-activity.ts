@@ -25,9 +25,12 @@ export function isRetry(saved: TaskState | null | undefined, task: Pick<Task, "r
 }
 
 /** A stop is deliberate, so its rows are `info`: the run's end, and the stop's own dispatch. */
-const isStop = (r: TaskActivityRow): boolean =>
-	r.outcome === "stopped" ||
-	(r.kind === "dispatch.sent" && typeof r.data === "object" && r.data !== null && "event_type" in r.data && r.data.event_type === "console-stop");
+const isStop = (r: TaskActivityRow): boolean => {
+	if (r.outcome === "stopped") return true;
+	if (r.kind !== "dispatch.sent" || typeof r.data !== "object" || r.data === null) return false;
+	// Rows from before `factory-event` name the stop in their type.
+	return ("event" in r.data && r.data.event === "stop") || ("event_type" in r.data && r.data.event_type === "console-stop");
+};
 
 /** The rows that say why an attempt ended: warnings, errors and stops, newest first. */
 export const problemRows = (rows: TaskActivityRow[]): TaskActivityRow[] =>

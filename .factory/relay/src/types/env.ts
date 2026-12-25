@@ -4,14 +4,13 @@
 export interface Env {
 	/** D1, with migrations/ applied. */
 	DB: D1Database;
-	/** R2, for traces' transcripts (src/traces.ts); without it only their spans are stored. */
+	/** R2, for traces' transcripts (src/traces.ts) and New task's images (src/uploads.ts); without it only spans are stored, and New task takes no images. */
 	TRACES?: R2Bucket;
 	/** The console's static build; absent without a build (and in tests). */
 	ASSETS?: Fetcher;
 
 	/** Where /error-monitor alerts are dispatched (a var). */
 	GITHUB_REPO?: string;
-	AGENT_NAME?: string;
 	/** The repository whose `.github/workflows/factory.yml` may call /runner/* (a var); default Jopgood/feanor. */
 	FEANOR_WORKFLOW_REPO?: string;
 
@@ -40,6 +39,9 @@ export interface Env {
 
 	/** Days of run traces the watchdog keeps (a var), in D1 and R2: default 30, and 0 keeps every trace (src/traces.ts). */
 	TRACE_RETENTION_DAYS?: string;
+
+	/** Days the images of a task written in the console are kept (a var): default 90, and 0 keeps them (src/uploads.ts). */
+	UPLOAD_RETENTION_DAYS?: string;
 
 	/** Where each stored trace is also sent, as OTLP/HTTP JSON (a var): the receiver's full traces URL. Off when unset (src/trace-export.ts). */
 	TRACE_EXPORT_URL?: string;

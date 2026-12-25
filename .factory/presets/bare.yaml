@@ -1,6 +1,7 @@
 # The bare preset: one stage, `bare`, that does the issue end to end with an empty worker
 # system prompt and opens a draft pull request. No triage, spec, sub-issues or handoff.
 # Pick it with `blueprint: { preset: bare }`; `stages: { bare: { model: sonnet } }` changes its model.
+# `stages: { bare: { to: review } }` has the pull request reviewed, and its bugs fixed, before you see it.
 worker: bare
 start:
   to: bare
@@ -15,3 +16,22 @@ stages:
     prompt:
       file: stages/bare.md
     to: end
+  # Off until `bare` routes here.
+  review:
+    worker: reviewer
+    model: opus
+    budget_usd: 3
+    review:
+      lenses: [regressions, security, intent, rules]
+      verifiers: 3
+      quorum: 2
+      max_rounds: 2
+      fix: bare
+      nits: true
+    prompt:
+      file: stages/review.md
+    to:
+      - stage: bare
+        when: Bugs were confirmed and fix rounds are left.
+      - stage: end
+        when: Otherwise.

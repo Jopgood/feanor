@@ -8,36 +8,13 @@ import { ExpiredTraceRow, RepoRow, RowTraceRow, SpanRow, TraceRow, TraceSummaryR
 import type { Access } from "../types/access.ts";
 import type { StageRow } from "../types/traces.ts";
 import { AccessError, canSee, mustSee, repoWhere } from "./access.ts";
-
-/** Spans go in as JSON, since D1 allows 100 parameters per query, and at most this many at a time. */
-const SPANS_PER_INSERT = 500;
-/** The longest JSON for one insert, in characters: at three bytes each, still under D1's 2 MB for a value. */
-const JSON_PER_INSERT = 600_000;
+import { jsonChunks } from "./json-rows.ts";
 
 const SPAN_COLUMNS = [
 	"seq", "parent", "type", "name", "ref", "started_at", "duration_ms", "model", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "cost_usd", "error",
 	"input_preview", "output_preview", "lines",
 ] as const;
 const SUMMARY = "id, issue, run_id, stage, model, status, started_at, duration_ms, cost_usd";
-
-/** The spans as JSON arrays small enough for one insert each. */
-function chunks(spans: readonly Span[]): string[] {
-	const out: string[] = [];
-	let part: string[] = [];
-	let size = 0;
-	for (const s of spans) {
-		const json = JSON.stringify(s);
-		if (part.length && (part.length === SPANS_PER_INSERT || size + json.length > JSON_PER_INSERT)) {
-			out.push(`[${part.join()}]`);
-			part = [];
-			size = 0;
-		}
-		part.push(json);
-		size += json.length + 1;
-	}
-	if (part.length) out.push(`[${part.join()}]`);
-	return out;
-}
 
 /**
  * Stores a trace and its spans for `repo`, all or nothing. False when `repo` already has this trace,
@@ -57,7 +34,7 @@ export async function saveTrace(access: Access, db: D1Database, repo: string, ru
 	const insert = `INSERT INTO spans (trace_id, ${SPAN_COLUMNS.join(", ")}) SELECT ?, ${SPAN_COLUMNS.map((c) => `json_extract(value, '$.${c}')`).join(", ")} FROM json_each(?)`;
 	try {
 		// One transaction: a repeated ID fails the first statement, so nothing of it is written.
-		await db.batch([row, ...chunks(spans).map((json) => db.prepare(insert).bind(t.id, json))]);
+		await db.batch([row, ...jsonChunks(spans).map((json) => db.prepare(insert).bind(t.id, json))]);
 		return true;
 	} catch (e) {
 		const owner = await first(RepoRow, db.prepare("SELECT repo FROM traces WHERE id = ?").bind(t.id), "trace owner");

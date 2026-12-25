@@ -111,6 +111,6 @@ test("run-stage.ts logs each of the runner's rows from main", () => {
 	const main = src.slice(src.indexOf("export async function main("));
 	for (const call of ["runStarted(", "rememberTask(", "budgetBlocked(", "stageStarted(", "stageFinished("]) assert.ok(main.includes(call), `main calls ${call}`);
 	// run.started comes before the stage loop, stage.started before claude runs.
-	assert.ok(main.indexOf("runStarted(") < main.indexOf("for (let i = 0"));
+	assert.ok(main.indexOf("runStarted(") < main.indexOf("for (let first = true"));
 	assert.ok(main.indexOf("stageStarted(") < main.indexOf("runClaude("));
 });

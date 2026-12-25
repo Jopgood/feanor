@@ -1,12 +1,16 @@
 // The fixtures server's seeded data and the GitHub calls its fake answers.
-import type { TaskState } from "../../../.factory/runner/schemas/state.ts";
+import type { TaskOrigin, TaskState } from "../../../.factory/runner/schemas/state.ts";
 
 /** A tracking issue: `min` is how many minutes ago it was updated. */
 export interface FixtureIssue {
 	number: number;
 	title: string;
 	min: number;
-	state: TaskState;
+	/** None until its first run saves one. */
+	state: TaskState | null;
+	/** For an issue New task created. */
+	body?: string;
+	createdAt?: string;
 }
 
 /** A workflow run: started `min` minutes ago, ran for `secs` seconds. */
@@ -37,12 +41,16 @@ export interface FixturePull {
 	sha: string;
 }
 
-/** A `repository_dispatch` the console sends (api.ts builds it). */
+/** A `repository_dispatch` the console sends (api.ts builds it): a `factory-event`, or a `github-review`. */
 export interface Dispatch {
 	event_type: string;
 	client_payload: {
-		issue: number;
-		actor?: string;
+		/** None on a stop, whose task is in `origin`. */
+		issue?: number;
+		kind?: string;
+		origin?: TaskOrigin & { issue: number | null };
+		item?: { url: string; title: string; description: string } | null;
+		author?: string;
 		text?: string;
 		review?: number;
 		pr?: number;
@@ -52,6 +60,9 @@ export interface Dispatch {
 
 /** The JSON bodies api.ts sends to GitHub: a dispatch, or a GraphQL query. */
 export type GitHubBody = Partial<Dispatch> & {
+	/** A new issue's. */
+	title?: string;
+	body?: string;
 	query?: string;
 	variables?: { owner: string; name: string; n?: number };
 };

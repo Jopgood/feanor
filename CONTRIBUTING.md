@@ -19,7 +19,7 @@ pnpm --dir .factory/runner typecheck
 node --test .factory/runner/*.test.ts
 pnpm install --dir .factory/relay --frozen-lockfile
 pnpm --dir .factory/relay typecheck
-node --test .factory/relay/src/*.test.ts
+node --test .factory/relay/src/*.test.ts .factory/relay/src/data/*.test.ts .factory/relay/src/integrations/linear/*.test.ts
 pnpm install --dir console --frozen-lockfile
 pnpm --dir console build   # typechecks the console and fixtures/server.ts, then builds
 pnpm --dir console test

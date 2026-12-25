@@ -4,7 +4,7 @@ import { beforeEach, test } from "node:test";
 import { writeState } from "../../runner/state.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { clearCache, handleApi } from "./api.ts";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-session.ts";
 import { clearVisibleCache } from "./data/user-access.ts";
 import { INSERT_ACTIVITY } from "./data/activity.ts";
 import { ACTIVITY_COLUMNS, activityRow } from "./log.ts";
@@ -28,7 +28,7 @@ const states: Record<number, TaskState> = {
 
 /** o/r is the user's; o/secret is linked and installed, but the user can't push to it. */
 function world() {
-	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: KEY };
+	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: KEY, LINEAR_CLIENT_ID: "c" };
 	env.DB.raw.exec("INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES ('org1', 'x'), ('org2', 'x')");
 	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 't1', '', 'o/r'), ('org2', 't2', '', 'o/secret')");
 	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r'), (1, 'o/secret')");
@@ -103,6 +103,7 @@ test("each row carries its links: the task through its integration's describe, t
 	}
 	const get = async (as = linearCookie) => (await (await handleApi(req("/api/activity?scope=all", "GET", undefined, as), env, fetchImpl, auth)).json<{ data: LinkedActivityView[] }>()).data;
 	const byMessage = (data: LinkedActivityView[]) => Object.fromEntries(data.map((r) => [r.message, r.links]));
+	delete env.LINEAR_CLIENT_ID;
 	// Linear isn't set up on this relay, so its rows have no task link; GitHub is.
 	env.GITHUB_APP_ID = "1";
 	env.GITHUB_APP_PRIVATE_KEY = "k";

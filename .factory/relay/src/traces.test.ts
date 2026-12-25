@@ -9,7 +9,7 @@ import type { Span, TraceSpans } from "../../runner/schemas/trace.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { writeState } from "../../runner/state.ts";
 import { clearCache, handleApi } from "./api.ts";
-import { consoleCookie } from "./console-auth.ts";
+import { consoleCookie } from "./console-session.ts";
 import { runAccess, systemAccess } from "./data/access.ts";
 import { deleteTraces, findTrace, saveTrace, setTranscript, spansOf } from "./data/traces.ts";
 import { clearVisibleCache } from "./data/user-access.ts";

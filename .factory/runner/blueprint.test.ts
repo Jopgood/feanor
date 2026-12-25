@@ -59,16 +59,19 @@ test("presets: with no blueprint the repository gets today's pipeline", () => {
 	const bp = load("name: mine\n").factory.blueprint;
 	assert.equal(bp?.preset, "pipeline");
 	assert.equal(bp?.start?.to, "triage");
-	assert.deepEqual(Object.keys(bp?.stages ?? {}), ["triage", "spec", "implement", "breakdown", "handoff"]);
+	assert.deepEqual(Object.keys(bp?.stages ?? {}), ["triage", "spec", "implement", "review", "breakdown", "handoff"]);
 	assert.deepEqual(routes(bp?.stages?.spec ?? {}).map((r) => r.stage), ["implement", "breakdown", "spec"]);
-	assert.equal(bp?.stages?.breakdown?.creates, "linear-sub-issues");
+	assert.equal(bp?.stages?.breakdown?.creates, "steps");
+	// A repository's own blueprint may still use the old name.
+	const old = load("name: mine\nblueprint: { stages: { breakdown: { creates: linear-sub-issues } } }\n").factory.blueprint;
+	assert.equal(old?.stages?.breakdown?.creates, "steps");
 });
 
 test("presets: one line switches to bare, a single opus stage that routes only to end", () => {
 	const def = load("name: mine\nblueprint: { preset: bare }\n");
 	const bp = RunnableBlueprint.parse(def.factory.blueprint);
 	assert.equal(bp.start.to, "bare");
-	assert.deepEqual(Object.keys(bp.stages), ["bare"]);
+	assert.deepEqual(Object.keys(bp.stages), ["bare", "review"]);
 	const stage = bp.stages.bare ?? {};
 	assert.deepEqual(routes(stage), [{ stage: "end", when: "" }]);
 	assert.equal(chooseNext(stage, { next: "end" }), "end");

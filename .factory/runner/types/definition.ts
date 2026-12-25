@@ -1,5 +1,6 @@
 // The loaded factory definition (run-stage.ts `loadFactory`).
 import type { AutomationMeta, Effort, Gate, FactoryFile, Frontmatter, Stage, WorkerMeta } from "../schemas/blueprint.ts";
+import type { ReviewDefinition } from "./review.ts";
 
 export interface DefinitionFile<M> {
 	meta: M;
@@ -13,6 +14,8 @@ export interface Definition {
 	automation: (name: string) => DefinitionFile<AutomationMeta>;
 	worker: (name: string) => DefinitionFile<WorkerMeta>;
 	prompt: (stage: Stage) => string;
+	/** The blueprint's review stages by name, read in full when the job starts. */
+	reviews?: Record<string, ReviewDefinition>;
 }
 
 /** `{stage, when}` with `when` filled in. */
