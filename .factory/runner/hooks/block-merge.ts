@@ -4,6 +4,8 @@
 // block it; Claude Code gives the model the reason. It blocks `gh pr merge`, `gh api` calls to a
 // `/merge` or `/merges` endpoint (and the GraphQL merge mutations), and `git push` to the default
 // branch. The check after each run (merge-check.ts) catches anything that gets past it.
+// During a review (`FEANOR_REVIEW=1`, specs/review-stage.md) it blocks every push and every `gh`
+// command: that run only reads.
 //
 //   FEANOR_DEFAULT_BRANCH  the default branch; else origin/HEAD in the hook's working directory, else `main`
 import { spawnSync } from "node:child_process";
@@ -15,6 +17,8 @@ import type { PushContext } from "../types/gates.ts";
 
 export const BLOCKED =
 	"Blocked by Feanor: the factory never merges, and never pushes to the default branch. Merging is the requester's job. Leave the pull request open (as a draft unless the stage says otherwise) and say in your message that it is ready to merge.";
+
+export const BLOCKED_REVIEW = "Blocked by Feanor: a review only reads, so it can't push or use `gh`. What you need is in the review's input folder and the checked-out head. Write your report there; the runner posts it.";
 
 /**
  * Splits a shell command into simple commands, each a list of words with quotes removed.
@@ -64,7 +68,7 @@ export function commands(line: string): string[][] {
 	return out;
 }
 
-const WRAPPERS = new Set(["sudo", "env", "command", "exec", "time", "nohup", "nice", "xargs", "builtin"]);
+const WRAPPERS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "sudo", "env", "command", "exec", "time", "nohup", "nice", "xargs", "builtin"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
 const name = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 
@@ -101,10 +105,20 @@ function ghReason(args: string[]): boolean {
 	return false;
 }
 
+/** Git's own options that take the next word as their value. */
+const GIT_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env", "--attr-source"]);
+
+/** True for any git command that can send commits somewhere, an alias made on the spot included. */
+function gitSends(args: string[]): boolean {
+	const [cmd, sub] = positionals(args, GIT_VALUE);
+	const alias = args.some((a, i) => args[i - 1] === "-c" && /^alias\./i.test(a));
+	return alias || cmd === "push" || cmd === "send-pack" || cmd === "http-push" || (sub === "push" && (cmd === "subtree" || cmd === "lfs"));
+}
+
 const PUSH_VALUE = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
 
 function gitPushBlocked(args: string[], ctx: PushContext): boolean {
-	const pos = positionals(args, new Set(["-C", "-c"]));
+	const pos = positionals(args, GIT_VALUE);
 	if (pos[0] !== "push") return false;
 	const rest = args.slice(args.indexOf("push") + 1);
 	if (rest.some((a) => a === "--all" || a === "--mirror" || a === "--branches")) return true;
@@ -120,18 +134,20 @@ function gitPushBlocked(args: string[], ctx: PushContext): boolean {
 	});
 }
 
-/** True when `command` would merge a pull request or push to the default branch. */
-export function blocks(command: string, ctx: PushContext): boolean {
+/** True when `command` would merge a pull request or push to the default branch, or in a `review`, push anywhere or run `gh`. */
+export function blocks(command: string, ctx: PushContext, review = false): boolean {
 	return commands(command).some((all) => {
 		const words = unwrap(all);
 		const cmd = name(words[0] ?? "");
 		const args = words.slice(1);
 		if (SHELLS.has(cmd) || cmd === "eval") {
-			const script = cmd === "eval" ? args.join(" ") : args[args.indexOf("-c") + 1];
-			return (cmd === "eval" || args.includes("-c")) && script !== undefined && blocks(script, ctx);
+			// `-c` can be joined to other flags, as in `bash -lc`.
+			const flag = args.findIndex((a) => /^-[a-z]*c$/.test(a));
+			const script = cmd === "eval" ? args.join(" ") : args[flag + 1];
+			return (cmd === "eval" || flag >= 0) && script !== undefined && blocks(script, ctx, review);
 		}
-		if (cmd === "gh") return ghReason(args);
-		if (cmd === "git") return gitPushBlocked(args, ctx);
+		if (cmd === "gh") return review || ghReason(args);
+		if (cmd === "git") return (review && gitSends(args)) || gitPushBlocked(args, ctx);
 		if (cmd === "curl") return args.some((a) => /api\.github\.com\//.test(a) && MERGE_PATH.test(a));
 		return false;
 	});
@@ -158,8 +174,9 @@ export function main(stdin: string, env: Record<string, string | undefined> = pr
 		defaultBranch: defaultBranch(env, input.cwd),
 		currentBranch: () => git(input.cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
 	};
-	if (!blocks(command, ctx)) return 0;
-	process.stderr.write(`${BLOCKED}\n`);
+	const review = env.FEANOR_REVIEW === "1";
+	if (!blocks(command, ctx, review)) return 0;
+	process.stderr.write(`${review ? BLOCKED_REVIEW : BLOCKED}\n`);
 	return 2;
 }
 

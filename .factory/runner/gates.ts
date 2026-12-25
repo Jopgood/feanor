@@ -160,6 +160,9 @@ export const raiseTo = (spent: number, estimate: number): number => Math.floor(s
 export const budgetLeft = (spent: number, budget: number | null): number | null =>
 	budget === null ? null : Math.max(0.01, Math.floor((budget - spent) * 100 + 1e-9) / 100);
 
+/** The limit for one run: the smaller of what's left of the task's budget and the stage's own, or null with neither. */
+export const runLimit = (left: number | null, stage: number | undefined): number | null => (left === null ? (stage ?? null) : Math.min(left, stage ?? left));
+
 const usd = (n: number): string => `$${n.toFixed(2)}`;
 
 /** The options offered with a budget stop. */

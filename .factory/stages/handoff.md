@@ -3,6 +3,13 @@
 Deliver the result to the requester.
 
 - **A pull request:** link it, and say what it does, how it was verified and what is left for them. Nothing is merged; merging is theirs.
+- **Its review:** when `previous_stage_outputs.review` is there, give the number of open bugs (`open_bugs`), how many were found and fixed (`fixed`), and the link to the review (`url`). By `status`:
+  - `clean`: say it has no open bugs.
+  - `open_bugs`: the pull request is ready, but these bugs are still in it. Name each one in a line, with why it wasn't changed when it has a `reason`.
+  - `incomplete`: say it was not fully reviewed, and give the `reason`.
+  - `skipped`: say it was not reviewed, and give the `reason`.
+
+  Without a `url`, the review isn't on GitHub, so list the open bugs here.
 - **An answer:** give it, with its evidence.
 
 ## After a breakdown

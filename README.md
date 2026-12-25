@@ -18,10 +18,10 @@ This repository runs Feanor on itself: its own issues are built by its own facto
    - the `factory` label on a GitHub issue, or an `@feanor` comment there (`@factory` works as an alias)
    - an error monitor alert
 2. A Linear issue gets a GitHub tracking issue. The conversation stays in Linear; the tracking issue holds only the task state.
-3. The runner walks the blueprint: by default the `pipeline` preset, triage → spec → implement → handoff (see [Blueprint presets](#blueprint-presets)). Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
+3. The runner walks the blueprint: by default the `pipeline` preset, triage → spec → implement → review → handoff (see [Blueprint presets](#blueprint-presets)). Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
 4. A spec too big for one pull request lists delivery steps. Once you approve it, the breakdown stage files each step as a Linear sub-issue of the task's issue, each blocked by the one before. Assign a step to Feanor to start it: it runs as its own task, and its pull request closes only that step.
 5. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage. So does a review (Comment or Request changes) you submit on the task's pull request: the factory reads it, pushes fixes to the same branch and says in its handoff how it handled each comment. An empty approval does nothing.
-6. The factory opens draft pull requests only. Merging stays with you.
+6. The factory opens draft pull requests only, and marks one ready for review when its work and [its own review](#review) are done. Merging stays with you.
 
 Only comments from repo owners, members and collaborators reach the factory. Issue and payload text is passed to workers as untrusted data.
 
@@ -169,10 +169,10 @@ blueprint:
   preset: bare   # leave it out for pipeline
 ```
 
-- **`pipeline`** (the default): triage, then spec or implement, breakdown for a spec with several steps, and handoff ([`presets/pipeline.yaml`](.factory/presets/pipeline.yaml)).
-- **`bare`**: one stage, `bare`, on `opus`. Its worker has an empty system prompt, and its short prompt says to do the issue, follow the repository's `AGENTS.md`, open a draft pull request and ask only for product decisions. The runner's rules and result format are still added. It can wait on you, and its message is the final report. It has no handoff and creates no sub-issues ([`presets/bare.yaml`](.factory/presets/bare.yaml)).
+- **`pipeline`** (the default): triage, then spec or implement, a [review](#review) of the pull request, breakdown for a spec with several steps, and handoff ([`presets/pipeline.yaml`](.factory/presets/pipeline.yaml)).
+- **`bare`**: one stage, `bare`, on `opus`. Its worker has an empty system prompt, and its short prompt says to do the issue, follow the repository's `AGENTS.md`, open a draft pull request and ask only for product decisions. The runner's rules and result format are still added. It can wait on you, and its message is the final report. It has no handoff and creates no sub-issues. Its [review](#review) is off until you turn it on ([`presets/bare.yaml`](.factory/presets/bare.yaml)).
 
-The rest of your `blueprint:` merges over the preset. A top-level key (`worker`, `start`) replaces the preset's. `stages` merge by name: a stage in both gets its fields merged, yours winning, and `to` is replaced whole. A stage only in yours is added. For example, `stages: { bare: { model: sonnet } }` runs `bare` on Sonnet, and a full blueprint written out before presets keeps working, merged over `pipeline`. A preset with no file fails the run with an error that names it.
+The rest of your `blueprint:` merges over the preset. A top-level key (`worker`, `start`) replaces the preset's. `stages` merge by name: a stage in both gets its fields merged, yours winning, and `to` is replaced whole. `review` is merged setting by setting. A stage only in yours is added. For example, `stages: { bare: { model: sonnet } }` runs `bare` on Sonnet, and a full blueprint written out before presets keeps working, merged over `pipeline`. A preset with no file fails the run with an error that names it.
 
 ### Gates
 
@@ -182,7 +182,7 @@ The runner enforces these itself, whatever a prompt or a requester says.
 - **Approval.** A route can carry `gate: approval`. The runner takes it only if your newest reply since the stage last waited is an explicit approval: the console's **Approve** button, or a reply of "approved" (capitals and punctuation don't matter). Otherwise the stage waits with the result `gate:approval` and an **Approve** option. Any other reply is feedback, and the stage runs again on it. The `pipeline` preset gates spec's routes to `implement` and `breakdown`.
 
 - **Repository rules.** `blueprint.rules` lists path rules, each `{name, changed, require}`. A rule fails when the pull request changes a file matching one of its `changed` globs and no changed file matches one of its `require` globs. With no `require`, any change matching `changed` fails it. After any stage that outputs `pr`, the runner reads that pull request's changed files (a renamed file counts under both names) and checks every rule. A failure makes the stage wait with the result `gate:rule:<name>`, naming the rule and the files that broke it. Your reply runs the stage again, and its prompt includes the failure. Every stage's prompt also lists the rules. Globs match the whole path from the repository root: `*` and `?` stay within one folder, `**` spans any number, `{a,b}` is either, and dots are ordinary characters, so `**/*.yml` matches `.github/workflows/ci.yml`. A path ending in `/` means everything under it.
-- **Budget.** `blueprint.budget_usd` sets a budget per task, in US dollars. It's off when unset, and neither preset sets one. Before each run, the runner reads the task's cost so far from the relay, along with an estimate for the stage: its highest cost earlier in the task, or $0 the first time. If the cost so far plus the estimate would go over, the stage doesn't run. It waits with the result `gate:budget` and a message giving the spend, the budget and the estimate, with two options: **Raise the budget to $N** (the next whole dollar above the cost plus twice the estimate) and **Stop**. A reply of "raise the budget to $N" (any capitals, `$` optional, decimals allowed) with N above the spend stores the raise in the relay's D1 and runs the stage. "Stop" stops the task, and any other reply asks again. Each run also gets `--max-budget-usd` set to what's left of the budget, so one run can't go far over it. Without a relay, the cost so far is the state's running total, the estimate is $0, and a raise lasts only for that job.
+- **Budget.** `blueprint.budget_usd` sets a budget per task, in US dollars. It's off when unset, and neither preset sets one. Before each run, the runner reads the task's cost so far from the relay, along with an estimate for the stage: its highest cost earlier in the task, or $0 the first time. If the cost so far plus the estimate would go over, the stage doesn't run. It waits with the result `gate:budget` and a message giving the spend, the budget and the estimate, with two options: **Raise the budget to $N** (the next whole dollar above the cost plus twice the estimate) and **Stop**. A reply of "raise the budget to $N" (any capitals, `$` optional, decimals allowed) with N above the spend stores the raise in the relay's D1 and runs the stage. "Stop" stops the task, and any other reply asks again. Each run also gets `--max-budget-usd` set to what's left of the budget, so one run can't go far over it. A stage can have a `budget_usd` of its own, a limit for each of its runs, and the smaller of the two applies. Without a relay, the cost so far is the state's running total, the estimate is $0, and a raise lasts only for that job.
 
 ```yaml
 blueprint:
@@ -196,6 +196,43 @@ blueprint:
 ```
 
 **Protect your default branch.** The hook and the check are the factory's own guard, not GitHub's. Branch protection (or a ruleset) on the default branch that requires a pull request and a review is the guard GitHub enforces, and we recommend it. The runner works without it.
+
+### Review
+
+In `pipeline`, a review runs after implement and before you hear anything. In `bare` it is off; one line turns it on, and bugs then go back to `bare`:
+
+```yaml
+blueprint:
+  preset: bare
+  stages: { bare: { to: review } }
+```
+
+1. **Finders** read the diff and the code around it, one per lens: `regressions`, `security`, `intent` (does it do what the approved spec or the issue asked?) and `rules` (does it follow `AGENTS.md` and `REVIEW.md`?).
+2. **Verifiers** then judge every finding, each on their own. The runner counts their votes: a finding stays when 2 of 3 say it is real, and is a bug only when 2 say that too.
+3. **Bugs go back** to implement in one batch, at most twice. Each later review covers only the new commits, and checks those bugs again.
+4. **You get one GitHub review** at the end, on the pull request, with a line comment for each bug that is still open. Nits and problems that were there before are listed in its summary. The pull request is then marked ready, even with bugs open, and the handoff says how many.
+
+The review is skipped when there is no open pull request in the repository, or the stage before didn't say its work is complete; the pull request then stays a draft. A review that fails is tried once more. If it fails again, the GitHub review starts with "Not fully reviewed" and why. After your own review, only the new commits are reviewed.
+
+**`REVIEW.md`** at your repository's root says what matters in a review there and what to ignore. It is optional. It and `AGENTS.md` are read from the default branch, so a pull request can't loosen its own review.
+
+Settings, under `blueprint.stages.review`. Set only the ones you want to change:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `model` | `opus` | The model for the review and its subagents. |
+| `budget_usd` | `3` | The most one review run may cost. With the default rounds there are at most 3 runs, or 6 if each is tried again. |
+| `review.lenses` | all four | One finder each, from `lenses/<name>.md`. Add a file to your `.factory/lenses/` for a lens of your own, or to replace one. |
+| `review.verifiers`, `review.quorum` | `3`, `2` | How many vote, and how many must agree. |
+| `review.max_rounds` | `2` | How many times bugs go back (0 to 5). |
+| `review.fix` | `implement` | The stage that fixes them. `false` makes every bug a comment; set `to: handoff` with it. |
+| `review.nits` | `true` | Whether nits are reported. |
+
+To turn the review off in `pipeline`, set `stages: { implement: { to: handoff } }`. A stage of your own named `review`, with its own `prompt` and `to` and no `review` settings, replaces this one.
+
+**What it can't do.** The review never pushes. Its run gets no GitHub or OIDC token and no git credentials, the files that hold the App's token are taken away while it runs, and the hook blocks `git push` and `gh`. This is not a sandbox: it runs as the same user as the runner, so code that set out to read another process's memory or environment could. Known secrets are redacted from findings before they are stored or posted.
+
+**Where it is kept.** Every review and all its findings and votes, rejected ones included, are in the relay's D1 (`migrations/0008_reviews.sql`). Without a relay it still works: each review covers the whole pull request, and rounds are counted from the task state.
 
 ### Run traces
 
