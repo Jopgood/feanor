@@ -4,7 +4,7 @@ import { beforeEach, test } from "node:test";
 import { writeState } from "../../runner/state.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { clearCache, handleApi } from "./api.ts";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-session.ts";
 import { clearVisibleCache } from "./data/user-access.ts";
 import { INSERT_ACTIVITY } from "./data/activity.ts";
 import { ACTIVITY_COLUMNS, activityRow } from "./log.ts";

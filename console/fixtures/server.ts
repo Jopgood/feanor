@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.ts";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-session.ts";
 import { d1, fakeR2 } from "../../.factory/relay/src/testing.ts";
 import { writeState } from "../../.factory/runner/state.ts";
 import type { TaskState } from "../../.factory/runner/schemas/state.ts";
@@ -257,7 +257,7 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 // FIXTURE_USER and adds it to every request, so the relay's own checks run.
 const KEY = "fixtures";
 const DB = d1();
-await seedProjects(DB.raw, KEY, !process.env.FIXTURES_NO_REPOS);
+await seedProjects(DB, KEY, !process.env.FIXTURES_NO_REPOS);
 if (!process.env.FIXTURES_EMPTY) seedSteps(DB.raw);
 // The activity log: `/api/activity` runs the relay's SQL (data/activity.ts) over these rows.
 if (!process.env.FIXTURES_EMPTY) {

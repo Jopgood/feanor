@@ -40,7 +40,7 @@ Once, on the GitHub App: add `<worker>/console/auth/callback` as a callback URL,
 
 ## Run it against real data
 
-The console reads the relay's data: a local D1 with your `links` and `installations`, and GitHub App secrets that mint installation tokens. There is no token-only shortcut.
+The console reads the relay's data: a local D1 with your `connections`, `routes` and `installations`, and GitHub App secrets that mint installation tokens. There is no token-only shortcut.
 
 ```bash
 pnpm install --dir .factory/runner --no-lockfile   # the Worker reuses the runner's state and yaml

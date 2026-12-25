@@ -8,7 +8,7 @@ import { parseBody } from "./body.ts";
 import { githubAuth } from "./config.ts";
 import { firstDelivery, forgetDelivery } from "./data/deliveries.ts";
 import { isInstalled } from "./data/installations.ts";
-import { hasSession } from "./data/sessions.ts";
+import { originOf } from "./data/origins.ts";
 import { sendDispatch } from "./dispatch.ts";
 import { errorData, logIn, withIds } from "./log.ts";
 import { SubmittedReviewEvent } from "./schemas/github-webhooks.ts";
@@ -66,8 +66,8 @@ async function taskState(get: GetFn, repo: string, number: number): Promise<Task
 
 /**
  * The tracking issue whose task owns pull request `pr`, or null. A description
- * candidate counts only if the task state names the PR, or a session row exists
- * and a bot opened it; else the newest open issues are scanned for the PR URL.
+ * candidate counts only if the task state names the PR, or its origin is
+ * recorded and a bot opened it; else the newest open issues are scanned for the PR URL.
  */
 export async function taskForPullRequest(
 	env: Env,
@@ -84,7 +84,7 @@ export async function taskForPullRequest(
 		const state = await taskState(get, repo, n);
 		let ok = stateReferences(state, pr.html_url);
 		if (!ok && pr.user?.type === "Bot")
-			ok = await hasSession(access, env.DB, repo, n);
+			ok = (await originOf(access, env.DB, repo, n)) !== null;
 		if (ok) return state?.stopped ? null : n;
 	}
 	const r = await get(`repos/${repo}/issues?state=open&per_page=${SCAN}`);

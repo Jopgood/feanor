@@ -9,39 +9,37 @@ const flag = z.number().transform((n) => n !== 0);
 /** A column of JSON text; pipe it to the schema of what it holds. */
 const json = z.string().transform((s): unknown => JSON.parse(s));
 
-export const WorkspaceRow = z.looseObject({
-	app_token_enc: z.string(),
-	refresh_token_enc: z.string().nullish(),
-	app_user_id: z.string().nullish(),
+/** A `connections` row's credentials. */
+export const ConnectionRow = z.looseObject({
+	secret_enc: z.string(),
+	refresh_enc: z.string().nullish(),
+	bot_user_id: z.string().nullish(),
 	expires_at: z.number().nullish(),
 });
-export type WorkspaceRow = z.infer<typeof WorkspaceRow>;
+export type ConnectionRow = z.infer<typeof ConnectionRow>;
 
 /** `SELECT github_installation_id AS id`. */
 export const InstallationIdRow = z.looseObject({ id: z.number() });
 
 export const RepoRow = z.looseObject({ repo: z.string() });
 
-export const OrgRow = z.looseObject({ linear_org_id: z.string() });
+/** `SELECT account FROM connections`. */
+export const AccountRow = z.looseObject({ account: z.string() });
 
-/** A task's repository and tracking issue. */
-export const SessionRow = z.looseObject({ repo: z.string(), tracking_issue: z.number().nullable() });
-export type SessionRow = z.infer<typeof SessionRow>;
-
-/** The Linear issue and agent session for a tracking issue. */
-export const AgentSessionRow = z.looseObject({
-	linear_issue_id: z.string(),
-	agent_session_id: z.string().nullish(),
-});
-export type AgentSessionRow = z.infer<typeof AgentSessionRow>;
-
-export const LinkRow = z.looseObject({
-	linear_org_id: z.string(),
-	linear_team_id: z.string(),
-	linear_project_id: z.string(),
+/** A `task_origins` row. */
+export const OriginRow = z.looseObject({
+	integration: z.string(),
+	external_ref: z.string(),
 	repo: z.string(),
+	issue: z.number().nullable(),
+	external_session: z.string().nullable(),
+	thread: z.string().nullable(),
 });
-export type LinkRow = z.infer<typeof LinkRow>;
+export type OriginRow = z.infer<typeof OriginRow>;
+
+/** `SELECT scope, repo FROM routes`. */
+export const RouteRow = z.looseObject({ scope: z.string(), repo: z.string() });
+export type RouteRow = z.infer<typeof RouteRow>;
 
 /** `SELECT 1 …`: only whether a row came back. */
 export const AnyRow = z.looseObject({});

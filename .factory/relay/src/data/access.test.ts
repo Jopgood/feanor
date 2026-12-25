@@ -1,7 +1,7 @@
 // Access for each kind (specs/data-access-layer.md, Validation: Relay, access).
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../console-session.ts";
 import { d1, reply } from "../testing.ts";
 import type { FakeD1, TestEnv } from "../testing.ts";
 import type { Access } from "../types/access.ts";

@@ -13,6 +13,10 @@ import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import sodium from "libsodium-wrappers";
 import { encrypt } from "../../.factory/relay/src/crypto.ts";
+import { systemAccess } from "../../.factory/relay/src/data/access.ts";
+import { putConnection, saveRoute } from "../../.factory/relay/src/data/connections.ts";
+import { addInstallations } from "../../.factory/relay/src/data/installations.ts";
+import type { FakeD1 } from "../../.factory/relay/src/testing.ts";
 import type { FixtureInstallation, FixtureProject, ProjectBody } from "./types/fixtures.ts";
 
 export const ORG = "org-jopgood";
@@ -57,17 +61,18 @@ const byRepo = (repo: string) => PROJECTS.find((p) => p.repo.toLowerCase() === r
 /** Whether `repo` is a fixture project, for the task views of a repository linked through the flow. */
 export const isProject = (repo: string): boolean => byRepo(repo) !== undefined;
 
-/** Installations, workspaces and links. FIXTURES_NO_REPOS links nothing. */
-export async function seedProjects(raw: { exec: (sql: string) => void }, key: string, linkRepos: boolean): Promise<void> {
-	const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-	for (const p of PROJECTS) raw.exec(`INSERT INTO installations VALUES (${p.installation}, ${q(p.repo.toLowerCase())})`);
-	raw.exec(`INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES (${q(ORG)}, ${q(await encrypt(key, "fixture-linear"))})`);
-	raw.exec(`INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES (${q(OTHER_ORG)}, ${q(await encrypt(key, "fixture-linear-2"))})`);
+/** Installations, Linear connections and their routes. FIXTURES_NO_REPOS links nothing. */
+export async function seedProjects(db: FakeD1, key: string, linkRepos: boolean): Promise<void> {
+	const access = systemAccess("fixtures");
+	for (const p of PROJECTS) await addInstallations(access, db, p.installation, [p.repo.toLowerCase()]);
+	const linear = (account: string) => ({ integration: "linear", account });
+	for (const [org, token] of [[ORG, "fixture-linear"], [OTHER_ORG, "fixture-linear-2"]] as const)
+		await putConnection(db, { ...linear(org), secretEnc: await encrypt(key, token), refreshEnc: null, botUserId: null, expiresAt: null });
 	if (!linkRepos) return;
-	raw.exec(`INSERT INTO links VALUES (${q(ORG)}, 'team-eng', '', 'Jopgood/feanor')`);
-	raw.exec(`INSERT INTO links VALUES (${q(ORG)}, 'team-eng', 'project-editor', 'Jopgood/marky')`);
-	raw.exec(`INSERT INTO links VALUES (${q(OTHER_ORG)}, 'team-x', '', 'Jopgood/marky')`);
-	raw.exec(`INSERT INTO links VALUES (${q(ORG)}, 'team-api', '', 'acme/api')`);
+	await saveRoute(access, db, linear(ORG), "team-eng", "Jopgood/feanor");
+	await saveRoute(access, db, linear(ORG), "team-eng/project-editor", "Jopgood/marky");
+	await saveRoute(access, db, linear(OTHER_ORG), "team-x", "Jopgood/marky");
+	await saveRoute(access, db, linear(ORG), "team-api", "acme/api");
 }
 
 // ---------- Linear ----------

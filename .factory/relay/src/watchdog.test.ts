@@ -22,6 +22,9 @@ function fake(name: string, fail = false) {
 	const told: { task: IntegrationTask; flag: Flag }[] = [];
 	const integration: Integration = {
 		name,
+		displayName: name,
+		can: { start: false, converse: false, output: false, steps: false, attachments: false, reread: false },
+		post: async () => {},
 		describe: () => null,
 		async notify(_env, _access, task, flag) {
 			told.push({ task, flag });

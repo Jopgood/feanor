@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { saveWorkspace } from "./config.ts";
-import { consoleCookie, readConsoleSession } from "./console-auth.ts";
+import { saveWorkspace } from "./integrations/linear/config.ts";
+import { consoleCookie, readConsoleSession } from "./console-session.ts";
 import relay from "./index.ts";
 import { d1, mockFetch } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
@@ -12,6 +12,7 @@ const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = (): TestEnv => ({
 	DB: d1(),
 	TOKEN_ENCRYPTION_KEY: "k",
+	LINEAR_CLIENT_ID: "lid",
 	LINEAR_AGENT_WEBHOOK_SECRET: "whsec",
 	GITHUB_WEBHOOK_SECRET: "hook",
 	GITHUB_APP_ID: "123",

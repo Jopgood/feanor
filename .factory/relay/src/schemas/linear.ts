@@ -142,9 +142,9 @@ export const Teams = z.looseObject({
 			z.looseObject({
 				id: z.string(),
 				name: z.string(),
+				key: z.string().optional(),
 				projects: z.looseObject({ nodes: z.array(z.looseObject({ id: z.string(), name: z.string() })) }),
 			}),
 		),
 	}),
 });
-export type Team = z.infer<typeof Teams>["teams"]["nodes"][number];

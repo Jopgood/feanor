@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-session.ts";
 import { clearVisibleCache, visibleRepos } from "./data/user-access.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { writeState } from "../../runner/state.ts";
@@ -802,7 +802,7 @@ test("a user who can push only to A sees no B data through any /api route", asyn
 	insert.run("3", 3, "org-b", null, null, "row of B's workspace");
 	insert.run("4", 4, "org-a", null, null, "row of A's workspace");
 	const e: Env = testEnv({ TOKEN_ENCRYPTION_KEY: KEY, DB });
-	const before = ["links", "steps", "budgets", "sessions"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all()));
+	const before = ["links", "routes", "steps", "budgets", "sessions", "task_origins"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all()));
 
 	// GitHub: the user can push to A only; B's push check is the one call that may name B.
 	const touchedB: string[] = [];
@@ -875,5 +875,5 @@ test("a user who can push only to A sees no B data through any /api route", asyn
 
 	assert.deepEqual(touchedB, [], "nothing but the push check asked GitHub about B");
 	assert.deepEqual(minted, [], "no token was minted for B");
-	assert.deepEqual(["links", "steps", "budgets", "sessions"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all())), before, "no B row was written or removed");
+	assert.deepEqual(["links", "routes", "steps", "budgets", "sessions", "task_origins"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all())), before, "no B row was written or removed");
 });
