@@ -9,7 +9,9 @@
 //   /runner/activity  {issue, kind, …}       one activity-log row about the run (runner-activity.ts)
 //   GET /runner/activity?issue=<tracking issue>   the task's recent activity rows (runner-activity.ts)
 //   /runner/state     {issue, stage, status}   a progress note in it
-//   /runner/sub-issues {integration, issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
+//   /runner/steps     {issue, spec?, steps}    the task's delivery steps: a tracking issue each, mirrored in its origin (step-tasks.ts)
+//   /runner/sub-issues {integration, issue, spec?, steps}   only the mirrors, for a runner from before POST /runner/steps
+//   /runner/event     {issue, kind, pr?}       tells the repository's output connections (outputs.ts)
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
 //   GET /runner/attachment?integration=<name>&url=<URL>   a file the origin holds, fetched with its token (`attachment`)
 //   GET /runner/issue?integration=<name>&id=<item id>   the item the task was asked on, now: title, description, status, latest comments (`reread`)
@@ -26,6 +28,7 @@
 // caller template runs on. A valid token from any other workflow gets 403; a missing or bad one 401.
 import { selectOptions } from "../../runner/activity.ts";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
+import { githubClient } from "./api.ts";
 import { parseBody } from "./body.ts";
 import { installationToken } from "./config.ts";
 import { AccessError, runAccess } from "./data/access.ts";
@@ -34,11 +37,14 @@ import { StatusError } from "./errors.ts";
 import { integrations } from "./integrations/index.ts";
 import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
 import { errorData, logIn, withIds } from "./log.ts";
+import { announce } from "./outputs.ts";
 import { handleReview, handleReviews } from "./reviews.ts";
-import { OriginIntegration, RunnerActivity, RunnerBody, RunnerMessage, RunnerState, SubIssuesBody } from "./schemas/runner.ts";
+import { OriginIntegration, RunnerActivity, RunnerBody, RunnerEvent, RunnerMessage, RunnerState, StepsBody, SubIssuesBody } from "./schemas/runner.ts";
 import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
+import { createSteps } from "./step-tasks.ts";
 import { handleBudget, handleSteps, handleTrace } from "./steps.ts";
+import { pullNumber } from "./task-pr.ts";
 import { handleSpans, handleTranscript } from "./traces.ts";
 import type { RunAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
@@ -138,7 +144,30 @@ async function handleSubIssues(call: CallContext, access: RunAccess, body: strin
 	const { integration, origin } = await namedOrigin(call.env, access, p.integration, p.issue);
 	const steps = p.steps.map(({ title, description }) => ({ title, description, spec: p.spec }));
 	const created = await integration.mirrorSteps?.(call, origin, steps);
-	return created ? Response.json(created) : text("not found", 404);
+	return created ? Response.json(created.map(({ ref: _, ...step }) => step)) : text("not found", 404);
+}
+
+async function handleCreateSteps(request: Request, call: CallContext, repo: string, body: string): Promise<Response> {
+	const p = parseBody(StepsBody, jsonOf(body), "runner steps");
+	let token: string;
+	try {
+		token = await installationToken(call.env, call.access, repo);
+	} catch (e) {
+		logIn(call.env, call.scope, { kind: "error", level: "error", outcome: "failed", message: `No installation token for ${repo}`, data: errorData("runner steps", e) });
+		return text("no installation token for this repository", 404);
+	}
+	const at = new URL(request.url).origin;
+	return Response.json(await createSteps({ ...call, scope: withIds(call.scope, { issue: p.issue }) }, githubClient(token), repo, p, at));
+}
+
+/** Answers at once: the connections are told after, and one that can't be is only logged. */
+async function handleEvent(call: CallContext, repo: string, body: string): Promise<Response> {
+	const p = parseBody(RunnerEvent, jsonOf(body), "runner event");
+	const pr = pullNumber(p.pr, repo) === null ? null : (p.pr ?? null);
+	const told = announce(call, repo, p.issue, p.kind, pr);
+	if (call.scope.ctx) call.scope.ctx.waitUntil(told);
+	else await told;
+	return text("ok");
 }
 
 /** What a `message`, `activity` or `state` body tells the origin. */
@@ -193,8 +222,8 @@ async function callerAccess(request: Request, env: Env, scope: LogScope): Promis
 	return runAccess({ repo: claims.repository, runId: claims.run_id === undefined ? null : String(claims.run_id) });
 }
 
-/** The method each read or write route takes; `message`, `activity`, `state` and `reviews` are posts too, and `activity` and `reviews` are also reads. */
-const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", steps: "GET", trace: "POST", spans: "POST", transcript: "PUT", budget: "POST", "sub-issues": "POST", token: "POST" };
+/** The method each read or write route takes; `message`, `activity`, `state`, `steps` and `reviews` are posts too, and `activity`, `steps` and `reviews` are also reads. */
+const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", trace: "POST", spans: "POST", transcript: "PUT", budget: "POST", "sub-issues": "POST", event: "POST", token: "POST" };
 
 /**
  * Every `/runner` route. The token's `run` access is built once, here, and each route reads and
@@ -215,18 +244,20 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
 	let scope: LogScope = { ctx, source: "runner" };
 	const method = METHODS[route];
-	const read = ["activity", "reviews"].includes(route) && request.method === "GET";
-	if (method === undefined && !read && !["message", "activity", "state", "reviews"].includes(route)) return text("not found", 404);
+	const read = ["activity", "reviews", "steps"].includes(route) && request.method === "GET";
+	if (method === undefined && !read && !["message", "activity", "state", "steps", "reviews"].includes(route)) return text("not found", 404);
 	if (method !== undefined && request.method !== method) return text("method not allowed", 405);
 	const access = await callerAccess(request, env, scope);
 	if (access instanceof Response) return access;
 	const repo = access.repo;
+	if (read && route === "steps") return handleSteps(request, env, access);
 	if (read) return route === "reviews" ? handleReviews(request, env, access) : handleRunnerActivity(request, env, access);
 	scope = withIds(scope, { repo });
 	const call: CallContext = { env, access, scope };
 	if (route === "attachment") return handleAttachment(request, call, access);
 	if (route === "issue") return handleIssue(request, call, access);
-	if (route === "steps") return handleSteps(request, env, access);
+	if (route === "steps") return handleCreateSteps(request, call, repo, body);
+	if (route === "event") return handleEvent(call, repo, body);
 	if (route === "trace") return handleTrace(env, access, body);
 	if (route === "spans") return handleSpans(env, scope, access, body);
 	if (route === "transcript") return handleTranscript(request, env, scope, access);

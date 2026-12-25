@@ -7,6 +7,7 @@ import { connectMutation, disconnectMutation } from "./integrations.ts";
 import { createTaskMutation, uploadMutation } from "./new-task.ts";
 import { mergeSetupPrMutation, openSetupPrMutation, putSecretMutation } from "./projects.ts";
 import { sendReviewMutation } from "./pull-requests.ts";
+import { startStepMutation } from "./steps.ts";
 import { taskActionMutation } from "./tasks.ts";
 
 const realFetch = globalThis.fetch;
@@ -52,6 +53,14 @@ for (const action of ["reply", "approve", "retry", "stop"] as const) {
 		assert.deepEqual(sorted(invalidated), sorted(taskKeys("Jopgood/feanor", 9)));
 	});
 }
+
+test("starting a delivery step invalidates its parent task and the task lists", async () => {
+	const calls = answer({ ok: true, issue: 21 });
+	const { client, invalidated } = spyClient();
+	await run(client, startStepMutation(client, "Jopgood/feanor", 9), 2);
+	assert.deepEqual(calls, ["POST /api/repos/Jopgood/feanor/tasks/9/steps/2/start"]);
+	assert.deepEqual(sorted(invalidated), sorted(taskKeys("Jopgood/feanor", 9)));
+});
 
 test("sending a review invalidates the same keys as a task action", async () => {
 	const calls = answer({ ok: true, review: 4 });

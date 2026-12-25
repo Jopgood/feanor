@@ -97,7 +97,7 @@ test("/runner accepts only Feanor's factory workflow, for the events it runs on"
 test("every /runner route refuses another workflow's token with 403", async (t) => {
 	const { env, linear } = await setup(t);
 	const other = token({ job_workflow_ref: "o/r/.github/workflows/ci.yml@refs/heads/main" });
-	for (const route of ["message", "activity", "state", "sub-issues", "token", "trace", "budget"])
+	for (const route of ["message", "activity", "state", "steps", "sub-issues", "event", "token", "trace", "budget"])
 		assert.equal((await post(env, route, { issue: 7, text: "x", type: "thought", body: "x", stage: "s" }, other)).status, 403, route);
 	for (const route of ["attachment?url=https://uploads.linear.app/a/b", "issue?id=lin-issue", "steps?issue=7"]) {
 		const r = await relay.fetch(new Request(`${ORIGIN}/runner/${route}`, { headers: { authorization: `Bearer ${other}` } }), env);
@@ -532,7 +532,7 @@ test("/runner/trace and /runner/steps refuse without a valid token, with the wro
 	assert.equal((await post(env, "trace", record())).status, 401);
 	assert.equal((await post(env, "trace", record(), "junk")).status, 401);
 	assert.equal((await getSteps(env, "?issue=7")).status, 401);
-	assert.equal((await post(env, "steps", {}, token())).status, 405);
+	assert.equal((await post(env, "issue", {}, token())).status, 405);
 	// o/r has no installation in this test.
 	assert.equal((await post(env, "trace", record(), token())).status, 403);
 	assert.equal(env.DB.raw.prepare("SELECT count(*) AS n FROM steps").get()?.n, 0);

@@ -5,7 +5,8 @@
 //
 //   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
 //
-// A task from New task starts after a few seconds, and its triage stage asks a question.
+// A task from New task starts after a few seconds, and its triage stage asks a question. #14 has three
+// delivery steps: the first has merged, the second can start, and the third waits for it.
 //
 // FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 connects no repositories to
 // Linear (they still show: a repository is the user's once the App is installed and they can push),
@@ -20,6 +21,7 @@ import { handleApi } from "../../.factory/relay/src/api.ts";
 import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-session.ts";
 import { systemAccess } from "../../.factory/relay/src/data/access.ts";
 import { saveOrigin } from "../../.factory/relay/src/data/origins.ts";
+import { addStepTask, markStepStarted, setStepMirror } from "../../.factory/relay/src/data/step-tasks.ts";
 import { d1, fakeR2 } from "../../.factory/relay/src/testing.ts";
 import { writeState } from "../../.factory/runner/state.ts";
 import type { TaskOrigin, TaskState } from "../../.factory/runner/schemas/state.ts";
@@ -73,6 +75,26 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 			thread: [{ from: "factory/triage", text: "Reproduced with a failing test." }],
 		}),
 	},
+	{
+		number: 14, title: "Export notes as PDF, with a preview", min: 200,
+		state: state({
+			issue: 14, origin: inLinear("l14"), done: true, next: "end", request: "Requested by James in Linear:\n\nExport a note as PDF.\n\nURL: https://linear.app/jopgood/issue/JOP-14/pdf-export\ntitle: JOP-14 PDF export",
+			outputs: { triage: { goal: "Change" }, spec: { spec_pr: "https://github.com/Jopgood/feanor/pull/19" }, breakdown: { spec: "specs/pdf-export.md" } },
+			runs: [{ url: run(1401), stage: "triage" }, { url: run(1402), stage: "spec" }, { url: run(1403), stage: "breakdown" }],
+			thread: [{ from: "factory/handoff", text: "The spec has three steps. Merge the spec, then start the first one in the console or in Linear." }],
+		}),
+	},
+	{
+		number: 15, title: "Render a note to PDF", min: 120,
+		state: state({
+			issue: 15, origin: inLinear("l15"), done: true, next: "end", request: "Requested by james in console:\n\nStep 1 of 3 of #14.\n\nURL: https://linear.app/jopgood/issue/JOP-15/render-a-note\ntitle: JOP-15 Render a note to PDF",
+			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/20" } }, runs: [{ url: run(1501), stage: "implement" }],
+			thread: [{ from: "factory/handoff", text: "Delivered: **PR #20** renders a note to PDF." }],
+		}),
+	},
+	// The other steps haven't started, so they are only issues.
+	{ number: 16, title: "Add the export dialog with its preview", min: 200, createdAt: ago(200), body: "Step 2 of 3 of #14.\n\nThe spec is approved: `specs/pdf-export.md`. Implement only this step.", state: null },
+	{ number: 17, title: "Export several notes at once", min: 200, createdAt: ago(200), body: "Step 3 of 3 of #14.\n\nThe spec is approved: `specs/pdf-export.md`. Implement only this step.", state: null },
 	{
 		number: 10, title: "Opening a comment thread replaces the note with an error", min: 1440,
 		state: state({
@@ -162,6 +184,8 @@ const at = (min: number): string => ago(min);
 const pulls: Record<string, FixturePull> = {
 	5: { title: "Spec: border gap between tab bar and sidebar", draft: true, state: "open", changed_files: 1, additions: 64, deletions: 0, sha: "s5" },
 	12: { title: "JOP-10 Opening a comment thread keeps the note", draft: false, state: "open", changed_files: 6, additions: 148, deletions: 31, sha: "s12" },
+	19: { title: "Spec: export notes as PDF", draft: false, state: "closed", merged: true, changed_files: 1, additions: 88, deletions: 0, sha: "s19" },
+	20: { title: "JOP-15 Render a note to PDF", draft: false, state: "closed", merged: true, changed_files: 5, additions: 210, deletions: 12, sha: "s20" },
 	13: { title: "Add Copy folder path to sidebar folder menus", draft: false, state: "closed", merged: true, changed_files: 3, additions: 42, deletions: 4, sha: "s13" },
 };
 const checkRuns: Record<string, { name: string; status: string; conclusion: string | null }[]> = {
@@ -199,17 +223,30 @@ function pullRequests(path: string, url: string): Response | null {
 	return null;
 }
 
+/** Each step's tracking issue, with the pull request that closes it (step-tasks.ts). */
+function stepIssues(query: string, issues: FixtureIssue[]): Response {
+	const nodes = [...query.matchAll(/i(\d+):issue/g)].map(([, n]) => {
+		const s = issues.find((i) => i.number === Number(n))?.state;
+		const url = s?.outputs?.implement?.pr;
+		const number = typeof url === "string" ? url.split("/").at(-1) : undefined;
+		const linked = number === undefined ? [] : [{ number: Number(number), url, merged: pulls[number]?.merged ?? false, repository: { nameWithOwner: FEANOR } }];
+		return [`i${n}`, { state: "OPEN", comments: { nodes: s ? [{ databaseId: Number(n), body: writeState(s) }] : [] }, closedByPullRequestsReferences: { nodes: linked } }];
+	});
+	return reply({ data: { repository: Object.fromEntries(nodes) } });
+}
+
 /** The first run of a task from New task: it starts, then triage asks a question, which waits in the console. */
 function started(i: FixtureIssue, runs: FixtureRun[], p: Dispatch["client_payload"], repo: string): void {
 	const r: FixtureRun = { id: 9000 + runs.length, name: `factory #${i.number} factory-event`, status: "in_progress", min: 0 };
 	runs.unshift(r);
+	const { issue: _, ...origin } = p.origin ?? { issue: null, integration: "console", displayName: "Console", ref: `${repo.toLowerCase()}#${i.number}` };
 	setTimeout(() => {
 		r.status = "completed";
 		r.conclusion = "success";
 		i.min = 0;
 		i.state = state({
 			issue: i.number, next: "triage", waiting: "triage", cost_usd: 0.31,
-			origin: { integration: "console", displayName: "Console", can: { converse: true, reread: false, steps: false }, ref: `${repo.toLowerCase()}#${i.number}`, session: null, thread: null },
+			origin,
 			// As the runner writes it (run-stage.ts, eventTask).
 			request: `Requested by ${p.author} in Console:\n\n${p.item?.description ?? ""}\n\nURL: ${p.item?.url}\nGitHub tracking issue: ${p.item?.url}\ntitle: #${i.number} ${i.title}\ndescription:\n${p.item?.description ?? ""}`,
 			runs: [{ url: run(r.id, repo), stage: "triage" }],
@@ -251,6 +288,7 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 	if (process.env.FIXTURES_BROKEN && repo === MARKY) return reply({ message: "Server Error" }, 502);
 	if (path === "/graphql" && body?.query?.includes("reviewThreads"))
 		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: (repo === FEANOR && reviewThreads[String(v?.n)]) || [] } } } } });
+	if (path === "/graphql" && body?.query?.includes("closedByPullRequestsReferences")) return stepIssues(body.query, issues);
 	if (repo === FEANOR) {
 		const pr = pullRequests(path, url);
 		if (pr) return pr;
@@ -300,11 +338,14 @@ for (const [repo, { issues }] of Object.entries(DATA))
 	for (const { number, state: s } of issues)
 		if (s?.origin?.integration === "linear" && s.origin.ref)
 			await saveOrigin(systemAccess("fixtures"), DB, { integration: "linear", repo, issue: number, ref: s.origin.ref, session: s.origin.session ?? null, thread: null, account: ORG });
-if (!process.env.FIXTURES_EMPTY) seedSteps(DB.raw);
+if (!process.env.FIXTURES_EMPTY) {
+	seedSteps(DB.raw);
+	await seedDelivery();
+}
 // The activity log: `/api/activity` runs the relay's SQL (data/activity.ts) over these rows.
 if (!process.env.FIXTURES_EMPTY) {
 	const tasks = Object.entries(DATA).flatMap(([repo, { issues }]) =>
-		issues.map((i) => ({
+		issues.filter((i) => i.state).map((i) => ({
 			repo,
 			issue: i.number,
 			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state?.request ?? "")?.[1] ?? (i.state?.origin?.integration === "linear" ? `JOP-${i.number}` : null),
@@ -317,6 +358,18 @@ if (!process.env.FIXTURES_EMPTY) {
 // Run traces: the relay's own SQL and a bucket in memory (specs/run-traces.md).
 const TRACES = fakeR2();
 if (!process.env.FIXTURES_EMPTY) await seedTraces(DB, TRACES);
+
+/** #14's delivery steps, mirrored as Linear sub-issues. Only the first has started. */
+async function seedDelivery(): Promise<void> {
+	const access = systemAccess("fixtures");
+	for (const [n, issue] of [15, 16, 17].entries()) {
+		const title = feanorIssues.find((i) => i.number === issue)?.title ?? "";
+		await addStepTask(access, DB, FEANOR, { parent_issue: 14, step: n + 1, issue, title, spec: "specs/pdf-export.md" });
+		await saveOrigin(access, DB, { integration: "linear", repo: FEANOR, issue, ref: `l${issue}`, session: null, thread: null, account: ORG, url: `https://linear.app/jopgood/issue/JOP-${issue}/step-${n + 1}` });
+		await setStepMirror(access, DB, FEANOR, issue, `l${issue}`);
+	}
+	await markStepStarted(access, DB, FEANOR, 15, Date.now() - 180 * 60_000);
+}
 
 /** Step traces for the seeded tasks, as the runner would post them to `/runner/trace`. */
 function seedSteps(db: typeof DB.raw): void {

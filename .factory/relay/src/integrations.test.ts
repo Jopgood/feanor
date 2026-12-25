@@ -114,27 +114,33 @@ test("GitHub's post comments on the tracking issue, with a question's choices", 
 	assert.equal(bodies.length, 2);
 });
 
-test("GitHub mirrors steps as sub-issues of the tracking issue, by the new issue's ID", async (t) => {
+test("GitHub mirrors steps by linking their tracking issues as sub-issues, and creates none", async (t) => {
 	const env: TestEnv = { DB: d1(), ...githubApp };
 	env.DB.raw.exec("INSERT INTO installations VALUES (9, 'o/r')");
 	const calls: { path: string; body: Record<string, unknown> }[] = [];
 	let refuse = false;
 	mockFetch(t, (url, init) => {
 		if (url.includes("/access_tokens")) return Response.json({ token: "ghs" }, { status: 201 });
-		calls.push({ path: new URL(url).pathname, body: sentJson(init) });
+		calls.push({ path: `${init.method ?? "GET"} ${new URL(url).pathname}`, body: sentJson(init) });
 		if (refuse) return Response.json({ message: "no" }, { status: 422 });
-		const n = calls.filter((c) => c.path.endsWith("/issues")).length;
-		return Response.json({ id: 9000 + n, number: 10 + n, html_url: `https://github.com/o/r/issues/${10 + n}` }, { status: 201 });
+		return Response.json({ id: 9012, number: 12, html_url: "https://github.com/o/r/issues/12" });
 	});
 	const call: CallContext = { env, access: SYSTEM, scope: { ctx: undefined, source: "runner" } };
-	const steps = [{ title: "First", description: "Ships A.", spec: "specs/x.md" }, { title: "Second" }];
-	assert.deepEqual(await github.mirrorSteps?.(call, origin, steps), [
-		{ step: 1, title: "First", identifier: "#11", url: "https://github.com/o/r/issues/11" },
-		{ step: 2, title: "Second", identifier: "#12", url: "https://github.com/o/r/issues/12" },
+	const url = (n: number) => `https://github.com/o/r/issues/${n}`;
+	const steps = [
+		{ title: "Linked", issue: { id: 9010, number: 10, url: url(10) }, ref: "10" },
+		{ title: "First", issue: { id: 9011, number: 11, url: url(11) } },
+		{ title: "Second", issue: { number: 12, url: url(12) } },
+	];
+	const made: string[] = [];
+	assert.deepEqual(await github.mirrorSteps?.(call, origin, steps, async (s) => void made.push(s.ref)), [
+		{ step: 2, title: "First", ref: "11", identifier: "#11", url: url(11) },
+		{ step: 3, title: "Second", ref: "12", identifier: "#12", url: url(12) },
 	]);
-	assert.deepEqual(calls.map((c) => c.path), ["/repos/o/r/issues", "/repos/o/r/issues/7/sub_issues", "/repos/o/r/issues", "/repos/o/r/issues/7/sub_issues"]);
-	assert.match(String(calls[0]?.body.body), /^Step 1 of 2 of #7\.\n\nThe spec is approved: `specs\/x\.md`.*\n\nShips A\.$/s);
-	assert.deepEqual(calls.filter((c) => c.path.endsWith("sub_issues")).map((c) => c.body), [{ sub_issue_id: 9001 }, { sub_issue_id: 9002 }]);
+	assert.deepEqual(made, ["11", "12"]);
+	// An ID the relay no longer has is read from the issue.
+	assert.deepEqual(calls.map((c) => c.path), ["POST /repos/o/r/issues/7/sub_issues", "GET /repos/o/r/issues/12", "POST /repos/o/r/issues/7/sub_issues"]);
+	assert.deepEqual(calls.filter((c) => c.path.endsWith("sub_issues")).map((c) => c.body), [{ sub_issue_id: 9011 }, { sub_issue_id: 9012 }]);
 	refuse = true;
 	await assert.rejects(async () => github.mirrorSteps?.(call, origin, steps), /github request failed/);
 });

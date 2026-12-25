@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { createStepIssues } from "./sub-issues.ts";
+import { outputEvents } from "./output-events.ts";
 import { legacyEvent, linearRef } from "./legacy.ts";
 import { downloadAttachments, isTrackingIssue, issueSection, itemAttachments, originFor, originName, readCurrentIssue, trackingIssue } from "./origin.ts";
 import { activityFor, MAX_LABEL, MAX_OPTIONS } from "./activity.ts";
@@ -292,7 +293,8 @@ export function eventTask({ issue, kind, origin, via, author, text, attachments,
 		reply: `${actor} (in ${where}): ${said}`,
 		mention: true,
 		// Typed elsewhere, it says nothing new about where the task was asked: the task keeps its origin.
-		...(origin && !via && { origin: { ...origin, ...(item && { description: item.description }), ...(attachments.length && { attachments }) } }),
+		// A new task, such as a step started in the console, comes with its item, and so with its origin.
+		...(origin && (!via || item) && { origin: { ...origin, ...(item && { description: item.description }), ...(attachments.length && { attachments }) } }),
 		...(item && {
 			request: `Requested by ${actor} in ${where}:\n\n${said}\n\nURL: ${item.url}\nGitHub tracking issue: https://github.com/${repo}/issues/${issue}\ntitle: ${item.label} ${item.title}\ndescription:\n${item.description}`,
 		}),
@@ -724,24 +726,25 @@ export function decideStep({
 	return { next, gate: null, stop: false, message, options: null };
 }
 
-// A stage marked `creates: steps` turns its `steps` output into sub-issues of
-// the item the task was asked on, once per task: a rerun keeps the ones it
-// made. A task whose origin can't hold them (a GitHub issue, until delivery step 4 of
-// specs/integrations.md) gets none, and its handoff lists the steps.
+// A stage marked `creates: steps` turns its `steps` output into tasks of their own, whatever the
+// task's origin, and gives the outputs to add. A rerun keeps the ones it made, and only asks again
+// when some are missing in the origin: the relay makes no step twice.
 export async function createSubIssues(
-	{ origin }: Pick<TaskState, "origin">,
+	task: Pick<TaskState, "issue" | "origin">,
 	outputs: StageOutputs | undefined,
-	earlier: unknown,
+	earlier: StageOutputs | undefined,
 	create: CreateStepIssues = createStepIssues,
-): Promise<unknown[] | { error: string } | undefined> {
-	if (Array.isArray(earlier) && earlier.length) return earlier;
+): Promise<StageOutputs> {
+	const { sub_issues, steps_url, mirror_error } = earlier ?? {};
+	const kept = Array.isArray(sub_issues) && sub_issues.length ? { sub_issues, ...(steps_url !== undefined && { steps_url }), ...(mirror_error !== undefined && { mirror_error }) } : null;
+	if (kept && mirror_error === undefined) return kept;
 	const steps = (Array.isArray(outputs?.steps) ? outputs.steps : []).filter(isStep);
-	if (steps.length < 2 || !origin?.ref || !origin.can?.steps || DRY) return undefined;
+	if (steps.length < 2 || DRY) return kept ?? {};
 	try {
-		return await create(origin, steps, outputs?.spec);
+		return { ...(await create(task, steps, outputs?.spec)) };
 	} catch (e) {
-		console.log(`::warning::Creating sub-issues in ${originName(origin)} failed: ${errorText(e)}`);
-		return { error: errorText(e) };
+		console.log(`::warning::Creating the delivery steps failed: ${errorText(e)}`);
+		return kept ?? { sub_issues: { error: errorText(e) } };
 	}
 }
 
@@ -862,6 +865,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		}
 		thread.push({ from: `factory/${name}`, text: message, ...(posted ? {} : { unposted: true }) });
 	};
+	const events = viaRelay ? outputEvents({ repo, gh, send: (event) => report("event", { issue: task.issue, ...event }) }, outputs) : null;
 	const reviewers = new Map<string, Reviewer>();
 	const reviewerOf = (name: string): Reviewer | null => {
 		const review = def.reviews?.[name];
@@ -890,6 +894,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			state.done = state.next === "end";
 		}
 		saved = saveState(task.issue, saved, state);
+		await events?.settled(state);
 		return d.stop || Boolean(state.waiting);
 	};
 	/** A finished review as `settle` takes it. When it ends the task, the last stage's report comes first: there is no handoff to give it. */
@@ -949,6 +954,8 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 				state.next = name;
 			} else state.waiting = name;
 			saved = saveState(task.issue, saved, state);
+			// Ended by the requester, it is nothing to tell anyone.
+			if (!stop.end) await events?.settled(state);
 			break;
 		}
 		await ensureAppToken();
@@ -1007,12 +1014,9 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			if (await settle(name, { ...decision, failed: false, outputs: reviewed?.outputs ?? null, trace: run.trace })) break;
 			continue;
 		}
-		const earlier = outputs[name]?.sub_issues;
+		const earlier = outputs[name];
 		const stageOutputs: StageOutputs = result?.outputs ?? {};
-		if (stage.creates === "steps" && !run.failed) {
-			const sub = await createSubIssues(state, stageOutputs, earlier);
-			if (sub) stageOutputs.sub_issues = sub;
-		}
+		if (stage.creates === "steps" && !run.failed) Object.assign(stageOutputs, await createSubIssues(state, stageOutputs, earlier));
 		if (await settle(name, { next, message, stop: decision.stop, options: decision.options ?? result?.options ?? null, failed: run.failed, outputs: stageOutputs, trace: run.trace })) break;
 	}
 	console.log(

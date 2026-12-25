@@ -2,6 +2,7 @@
 import * as z from "zod";
 import { BudgetUsd } from "../../../runner/schemas/blueprint.ts";
 import { IntegrationName } from "../../../runner/schemas/factory-event.ts";
+import { OUTPUT_EVENTS } from "../types/integration.ts";
 
 export const ACTIVITY_TYPES = ["thought", "elicitation", "response", "error"] as const;
 
@@ -49,6 +50,18 @@ export const SubIssuesBody = z.looseObject({
 });
 export type SubIssuesBody = z.infer<typeof SubIssuesBody>;
 export type Step = SubIssuesBody["steps"][number];
+
+/** `POST /runner/steps`: the delivery steps of the approved spec of the task `issue`, whatever its origin. */
+export const StepsBody = SubIssuesBody.omit({ integration: true }).extend({ issue: z.number().int().positive() });
+export type StepsBody = z.infer<typeof StepsBody>;
+
+/** `/runner/event`: something a repository's output connections may want to hear. The watchdog's flags are the relay's own. */
+export const RunnerEvent = z.looseObject({
+	issue: z.number().int().positive(),
+	kind: z.enum(OUTPUT_EVENTS).exclude(["watchdog"]),
+	/** The pull request, for `pull_request_ready`. */
+	pr: z.string().optional(),
+});
 
 /** The most a task's budget can be raised to, in US dollars. */
 export const MAX_BUDGET_USD = 100_000;

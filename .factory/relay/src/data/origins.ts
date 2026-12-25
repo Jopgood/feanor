@@ -9,7 +9,12 @@ import type { Origin } from "../types/integration.ts";
 import { mustSee, repoWhere } from "./access.ts";
 import * as old from "./old-tables.ts";
 
-const origin = (r: OriginRow): Origin & { ref: string } => ({ integration: r.integration, repo: r.repo, issue: r.issue, ref: r.external_ref, session: r.external_session, thread: r.thread, account: r.account });
+const origin = (r: OriginRow): Origin & { ref: string } => ({ integration: r.integration, repo: r.repo, issue: r.issue, ref: r.external_ref, session: r.external_session, thread: r.thread, account: r.account, url: r.url });
+
+/** The integration of a task from a GitHub issue. */
+export const GITHUB = "github";
+/** Such a task's origin: its tracking issue. */
+export const githubOrigin = (repo: string, issue: number): Origin => ({ integration: GITHUB, repo, issue, ref: String(issue), session: null, thread: null });
 
 /** The task an integration's item started, or null. */
 export async function originOfRef(access: Access, db: D1Database, integration: string, ref: string): Promise<Origin | null> {
@@ -60,10 +65,10 @@ export async function saveOrigin(access: Access, db: D1Database, o: Origin & { r
 	await db.batch([
 		db
 			.prepare(
-				`INSERT INTO task_origins (integration, external_ref, repo, issue, external_session, thread, account) VALUES (?1,?2,?3,?4,?5,?6,?7)
-				 ON CONFLICT(integration, external_ref) DO UPDATE SET issue = ?4, external_session = ?5, thread = COALESCE(?6, thread), account = COALESCE(?7, account)`,
+				`INSERT INTO task_origins (integration, external_ref, repo, issue, external_session, thread, account, url) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+				 ON CONFLICT(integration, external_ref) DO UPDATE SET issue = ?4, external_session = ?5, thread = COALESCE(?6, thread), account = COALESCE(?7, account), url = COALESCE(?8, url)`,
 			)
-			.bind(o.integration, o.ref, o.repo.toLowerCase(), o.issue, o.session, o.thread, o.account ?? null),
+			.bind(o.integration, o.ref, o.repo.toLowerCase(), o.issue, o.session, o.thread, o.account ?? null, o.url ?? null),
 		...old.putSession(db, o),
 	]);
 }

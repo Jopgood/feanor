@@ -6,7 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Item, ItemActions, ItemContent, ItemDescription, ItemFooter, ItemTitle } from "@/components/ui/item";
 import { Spinner } from "@/components/ui/spinner";
 import { type Connection, type Integration, useDisconnect } from "@/data/integrations";
-import { direction, scopeName } from "@/lib/connections";
+import { direction, eventNames, scopeName } from "@/lib/connections";
 import { ConnectForm } from "./ConnectForm";
 
 /** One connection: its scope, what it is connected as and its output events, with Change and Disconnect for those who may. */
@@ -25,7 +25,7 @@ export function ConnectionItem({ repo, integration, connection: c, manage }: { r
 					{name} <Badge variant="secondary">{direction(c)}</Badge>
 				</ItemTitle>
 				<ItemDescription>
-					{account?.name ?? c.account} · Output events: {c.outputEvents.length ? c.outputEvents.join(", ") : "none"}
+					{account?.name ?? c.account} · Output events: {c.outputEvents.length ? eventNames(c.outputEvents) : "none"}
 				</ItemDescription>
 			</ItemContent>
 			{manage && !changing && (
@@ -48,8 +48,13 @@ export function ConnectionItem({ repo, integration, connection: c, manage }: { r
 					<DialogHeader>
 						<DialogTitle>Disconnect {name}?</DialogTitle>
 						<DialogDescription>
-							New requests there stop starting tasks in {repo}. Tasks already started keep running. Once nothing in this {integration.displayName} account is connected to {repo}, their questions are asked and
-							answered only in the console.
+							{c.input && (
+								<>
+									New requests there stop starting tasks in {repo}. Tasks already started keep running. Once nothing in this {integration.displayName} account is connected to {repo}, their questions are asked
+									and answered only in the console.{" "}
+								</>
+							)}
+							{c.outputEvents.length > 0 && <>It gets no more events from {repo}.</>}
 						</DialogDescription>
 					</DialogHeader>
 					{error && <p className="text-sm text-status-red-foreground">{error}</p>}

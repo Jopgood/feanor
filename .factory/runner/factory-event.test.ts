@@ -71,6 +71,10 @@ test("factory-event and console-* resolve to the same task, which keeps the orig
 	// A stop's payload names its issue only in the origin.
 	const { issue: _, ...stop } = event({ kind: "stop", item: null });
 	assert.deepEqual(resolve("factory-event", stop), { issue: 7, stop: true, actor: "Ann" });
+	// A step started in the console is a new task: its item comes with where it talks.
+	const step = resolve("factory-event", event({ via: "console", author: "james", text: "", attachments: [] }));
+	assert.deepEqual(step?.origin, { ...linear, description: item.description });
+	assert.match(step?.request ?? "", /^Requested by james in console:\n\nD /);
 	// Saying nothing, or by nobody, asks for nothing.
 	assert.equal(now("replied", "  "), null);
 	assert.equal(resolve("factory-event", event({ author: " " })), null);

@@ -51,6 +51,31 @@ export const CreatedIssue = z.looseObject({ number: z.number(), html_url: z.stri
 /** `GET /repos/:repo/issues/:n`, for its text. */
 export const IssueText = z.looseObject({ title: z.string(), html_url: z.string(), body: z.string().nullish() });
 
+/** The console's steps of a task: each tracking issue by its alias, null when it is gone. */
+export const StepIssuesQuery = z.looseObject({
+	errors: z.array(z.looseObject({ message: z.string().optional() })).optional(),
+	data: z
+		.looseObject({
+			repository: z
+				.record(
+					z.string(),
+					z
+						.looseObject({
+							state: z.string(),
+							comments: z.looseObject({ nodes: z.array(z.looseObject({ databaseId: z.number(), body: z.string().nullish() })) }),
+							closedByPullRequestsReferences: z
+								.looseObject({
+									nodes: z.array(z.looseObject({ number: z.number(), url: z.string(), merged: z.boolean(), repository: z.looseObject({ nameWithOwner: z.string() }) })),
+								})
+								.nullish(),
+						})
+						.nullable(),
+				)
+				.nullish(),
+		})
+		.nullish(),
+});
+
 /** A created issue, with the ID `POST /repos/:repo/issues/:n/sub_issues` takes. */
 export const CreatedSubIssue = CreatedIssue.extend({ id: z.number() });
 

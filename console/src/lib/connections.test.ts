@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abilities, comeBack, direction, scopeName, splitScope } from "./connections.ts";
+import { abilities, comeBack, direction, eventNames, scopeName, splitScope } from "./connections.ts";
 
 const account = { account: "org", name: "Jopgood", error: null, scopes: [{ id: "t1", name: "Engineering", children: [{ id: "t1/p1", name: "Editor" }] }, { id: "t2", name: "API", children: [] }] };
 
@@ -22,6 +22,8 @@ test("direction and abilities say what a connection does", () => {
 	assert.equal(direction({ input: false, outputEvents: ["done"] }), "Output");
 	assert.equal(direction({ input: true, outputEvents: ["done"] }), "Input and output");
 	assert.deepEqual(abilities({ start: true, converse: true, output: false, steps: false, attachments: false }), ["Starts tasks", "Questions and answers"]);
+	assert.deepEqual(abilities({ start: false, converse: false, output: true, steps: false, attachments: false }), ["Posts events"]);
+	assert.equal(eventNames(["question", "task_done", "new_kind"]), "Question asked, Task done, new_kind");
 });
 
 test("a sign-in page is told where to come back to", () => {

@@ -23,7 +23,8 @@ const MAX_DESCRIPTION = 40_000;
 /** How long a new task's first run may take to show before the task reads as not started. */
 const START_WITHIN_MS = 60_000;
 
-const consoleOrigin = (repo: string, issue: number): Origin & { ref: string } => ({
+/** The origin of a task that is asked and answered only in the console. */
+export const consoleOrigin = (repo: string, issue: number): Origin & { ref: string } => ({
 	integration: CONSOLE, repo, issue, ref: `${repo.toLowerCase()}#${issue}`, session: null, thread: null, account: null,
 });
 
@@ -77,12 +78,12 @@ export async function askAgain(gh: GitHubClient, repo: string, issue: number, au
 	return requested(consoleOrigin(repo, issue), author, found, descriptionIn(found.body ?? ""), at);
 }
 
-/** The state of a task whose first run hasn't saved one: starting for a minute, then not started. `start` is the blueprint's first stage. */
-export function pendingState(issue: { number: number; createdAt?: string | undefined }, active: boolean, start: string, now: number = Date.now()): { state: TaskState; running: boolean } {
+/** The state of a task whose first run hasn't saved one: starting for a minute, then not started. `start` is the blueprint's first stage, and `from` its origin, for a step, whose page there its request names. */
+export function pendingState(issue: { number: number; createdAt?: string | undefined }, active: boolean, start: string, now: number = Date.now(), from: { integration: string; url: string | null } = { integration: CONSOLE, url: null }): { state: TaskState; running: boolean } {
 	const running = active || now - Date.parse(issue.createdAt ?? "") < START_WITHIN_MS;
 	const error = "The task's first run didn't start, or ended before it began the task. Check the repository's factory workflow and its Claude secret, then retry.";
 	return {
-		state: { issue: issue.number, origin: { integration: CONSOLE }, next: start, ...(running ? {} : { failed: { stage: start, error } }) },
+		state: { issue: issue.number, origin: { integration: from.integration }, ...(from.url && { request: `URL: ${from.url}` }), next: start, ...(running ? {} : { failed: { stage: start, error } }) },
 		running,
 	};
 }

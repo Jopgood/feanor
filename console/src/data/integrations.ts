@@ -56,8 +56,11 @@ const invalidateConnections = (client: QueryClient, repo: string) =>
 	Promise.all([client.invalidateQueries({ queryKey: keys.repo(repo).connections(), exact: true }), invalidateProject(client, repo)]);
 
 const Saved = z.looseObject({ connections: z.array(Connection), others: Others, moved: z.string().nullable() });
-/** A scope to connect. `replaces` is the scope of the connection it changes. */
-export type ConnectionSave = { integration: string; account: string; scope: string; replaces?: string; confirm?: boolean };
+/**
+ * A scope to connect, as an input unless `input` is false, and the events it is told about. `replaces`
+ * is the scope of the connection it changes.
+ */
+export type ConnectionSave = { integration: string; account: string; scope: string; input?: boolean; outputEvents?: string[]; replaces?: string; confirm?: boolean };
 
 /**
  * Connects a scope to the repository, or changes a connection's scope. A scope connected to another

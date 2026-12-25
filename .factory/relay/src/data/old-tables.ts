@@ -41,6 +41,10 @@ export const putLink = (db: D1Database, key: ConnectionKey, scope: string, repo:
 			]
 		: [];
 
+/** The link for `scope`, whichever repository it is to. */
+export const deleteLink = (db: D1Database, key: ConnectionKey, scope: string): D1PreparedStatement[] =>
+	isOld(key.integration) ? [db.prepare("DELETE FROM links WHERE linear_org_id = ? AND linear_team_id = ? AND linear_project_id = ?").bind(key.account, ...teamAndProject(scope))] : [];
+
 /** `repo` in lowercase; only the link for `scope` when there is one. */
 export const deleteLinks = (db: D1Database, key: ConnectionKey, repo: string, scope: string | null): D1PreparedStatement[] => {
 	if (!isOld(key.integration)) return [];

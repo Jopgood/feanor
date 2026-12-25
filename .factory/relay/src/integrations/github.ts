@@ -19,22 +19,25 @@ import { badSignature } from "../webhooks.ts";
 const LABEL = "factory";
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-/** POSTs to the repository's API with an installation token; throws GitHub's status when it refuses. */
-async function send(env: Env, access: Access, repo: string, path: string, body: Record<string, unknown>): Promise<Response> {
+/** Calls the repository's API with an installation token, a POST when there is a body; throws GitHub's status when it refuses. */
+async function send(env: Env, access: Access, repo: string, path: string, body?: Record<string, unknown>): Promise<Response> {
 	const token = await installationToken(env, access, repo);
 	const r = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
-		method: "POST",
+		method: body ? "POST" : "GET",
 		headers: {
 			Authorization: `Bearer ${token}`,
 			Accept: "application/vnd.github+json",
 			"Content-Type": "application/json",
 			"User-Agent": "feanor-relay",
 		},
-		body: JSON.stringify(body),
+		...(body && { body: JSON.stringify(body) }),
 	});
 	if (!r.ok) throw new Error(`${path} in ${repo}: ${r.status}`);
 	return r;
 }
+
+const issueId = async (env: Env, access: Access, repo: string, issue: number): Promise<number> =>
+	parse(CreatedSubIssue, await (await send(env, access, repo, `issues/${issue}`)).json(), `GitHub issue #${issue}`).id;
 
 /** The tracking issue `origin` is, or a refusal. */
 function issueOf(origin: Origin): number {
@@ -101,22 +104,25 @@ export const github: Integration = {
 		const choices = options.map((o) => `- ${o.label}`).join("\n");
 		await comment(env, access, origin.repo, issueOf(origin), choices ? `${message.text}\n\n${choices}` : message.text);
 	},
-	/** One sub-issue of the tracking issue per step, in order. It only creates issues, and edits none. */
-	async mirrorSteps({ env, access, scope }: CallContext, origin: Origin, steps: StepTask[]): Promise<StepRef[]> {
+	/** Links each step's tracking issue under the task's as a sub-issue. It creates and edits no issue. */
+	async mirrorSteps({ env, access, scope }: CallContext, origin: Origin, steps: StepTask[], made): Promise<StepRef[]> {
 		const parent = issueOf(origin);
-		const created: StepRef[] = [];
+		const linked: StepRef[] = [];
 		try {
-			for (const [i, step] of steps.entries()) {
-				const body = [`Step ${i + 1} of ${steps.length} of #${parent}.`, step.spec && `The spec is approved: \`${step.spec}\`. Implement only this step, in its own pull request.`, step.description?.trim()];
-				const r = await send(env, access, origin.repo, "issues", { title: step.title, body: body.filter(Boolean).join("\n\n") });
-				const issue = parse(CreatedSubIssue, await r.json(), "GitHub created issue");
+			for (const [i, { title, issue, ref }] of steps.entries()) {
+				if (ref) continue;
+				if (!issue) throw new StatusError(400, "the step has no tracking issue");
 				// GitHub takes the issue's ID here, not its number.
-				await send(env, access, origin.repo, `issues/${parent}/sub_issues`, { sub_issue_id: issue.id });
-				created.push({ step: i + 1, title: step.title, identifier: `#${issue.number}`, url: issue.html_url });
+				const sub_issue_id = issue.id ?? (await issueId(env, access, origin.repo, issue.number));
+				await send(env, access, origin.repo, `issues/${parent}/sub_issues`, { sub_issue_id });
+				const step: StepRef = { step: i + 1, title, ref: String(issue.number), identifier: `#${issue.number}`, url: issue.url };
+				linked.push(step);
+				await made?.(step);
 			}
-			return created;
+			return linked;
 		} catch (e) {
-			logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't create the sub-issues on GitHub", data: errorData("github sub-issues", e) });
+			if (e instanceof StatusError) throw e;
+			logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't link the sub-issues on GitHub", data: errorData("github sub-issues", e) });
 			throw new StatusError(502, "github request failed");
 		}
 	},

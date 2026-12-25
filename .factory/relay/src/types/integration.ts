@@ -55,6 +55,8 @@ export interface Origin {
 	thread: string | null;
 	/** The integration's account it was asked from, such as a Linear workspace; null when it has none, or from before it was kept. */
 	account?: string | null | undefined;
+	/** The item's page in the integration, such as a Linear issue's; null when it has none, or from before it was kept. */
+	url?: string | null | undefined;
 }
 
 /** The item a request was made on, as the integration shows it. */
@@ -125,14 +127,23 @@ export type OutboundMessage =
 	/** A comment on the item itself, in one of its threads when `thread` is set, not in the conversation. */
 	| { kind: "comment"; text: string; thread?: string | undefined };
 
-/** What a repository's output-only connection can be told (delivery step 4). */
+/** The events a connection can be told about, in the order the console lists them. */
+export const OUTPUT_EVENTS = ["question", "pull_request_ready", "task_done", "task_failed", "watchdog"] as const;
+export type OutputKind = (typeof OUTPUT_EVENTS)[number];
+
+/** What a connection with output events is told (src/outputs.ts): a short message, with links. */
 export interface OutputEvent {
-	kind: "question" | "pull_request_ready" | "task_done" | "task_failed" | "watchdog";
+	kind: OutputKind;
 	repo: string;
 	issue: number;
+	/** Feanor's own words, from a template: never the task's text. */
 	text: string;
 	/** The task in the console. */
 	url: string;
+	/** The task in its origin; null when there is nothing to name or link. */
+	origin: RowLink | null;
+	/** The pull request, for `pull_request_ready`. */
+	pullRequest: string | null;
 }
 
 /** One delivery step of a spec, in order. */
@@ -141,6 +152,18 @@ export interface StepTask {
 	description?: string | undefined;
 	/** The spec's path, for the step's own run. */
 	spec?: string | undefined;
+	/** The step's own tracking issue. A runner from before `/runner/steps` asks for mirrors without one. */
+	issue?: TrackingIssue | undefined;
+	/** Its mirror's ID in the origin, when an earlier call made it: it isn't made again. */
+	ref?: string | null | undefined;
+}
+
+/** A tracking issue on GitHub. */
+export interface TrackingIssue {
+	number: number;
+	url: string;
+	/** GitHub's own ID for it, when it was just created. */
+	id?: number | undefined;
 }
 
 /** A step's mirror in the origin, such as a Linear sub-issue. */
@@ -148,6 +171,8 @@ export interface StepRef {
 	/** 1 is the first. */
 	step: number;
 	title: string;
+	/** Its own ID in the integration, as an origin's `ref`. */
+	ref: string;
 	/** Its name for people, such as JOP-131. */
 	identifier: string;
 	url?: string | undefined;
@@ -201,7 +226,7 @@ export interface Capabilities {
 	start: boolean;
 	/** Questions and replies go back and forth there. */
 	converse: boolean;
-	/** It can be connected only to hear about tasks (`announce`). */
+	/** It can be connected to hear about tasks (`announce`). */
 	output: boolean;
 	/** A task's delivery steps can be mirrored there (`mirrorSteps`). */
 	steps: boolean;
@@ -248,10 +273,13 @@ export interface Integration {
 	accountName?(env: Env, connection: Connection): Promise<string>;
 	/** Tells the origin something. */
 	post(call: CallContext, origin: Origin, message: OutboundMessage): Promise<void>;
-	/** Tells an output-only connection something. */
-	announce?(env: Env, connection: Connection, event: OutputEvent): Promise<void>;
-	/** Creates the origin's own items for a task's steps, in order. */
-	mirrorSteps?(call: CallContext, origin: Origin, steps: StepTask[]): Promise<StepRef[]>;
+	/** Posts an event in `scope`, such as a channel, of a connection. It takes no replies. */
+	announce?(env: Env, connection: Connection, scope: string, event: OutputEvent): Promise<void>;
+	/**
+	 * Mirrors a task's steps in the origin, in order, and returns the mirrors it made. `made` is
+	 * told of each before the next, so a failure part way loses none.
+	 */
+	mirrorSteps?(call: CallContext, origin: Origin, steps: StepTask[], made?: (ref: StepRef) => Promise<void>): Promise<StepRef[]>;
 	/** Fetches a file the origin holds, with the connection's token. */
 	attachment?(call: CallContext, origin: Origin, url: string): Promise<Response>;
 	/** Reads the request `origin.ref` names again. */

@@ -35,12 +35,32 @@ export const OriginRow = z.looseObject({
 	external_session: z.string().nullable(),
 	thread: z.string().nullable(),
 	account: z.string().nullable(),
+	url: z.string().nullable(),
 });
 export type OriginRow = z.infer<typeof OriginRow>;
 
 /** A `routes` row. */
 export const RouteRow = z.looseObject({ scope: z.string(), repo: z.string(), input: flag, output_events: z.string() });
 export type RouteRow = z.infer<typeof RouteRow>;
+
+/** A route that has output events, with its account. */
+export const OutputRow = z.looseObject({ integration: z.string(), account: z.string(), scope: z.string(), console: z.string().nullable() });
+export type OutputRow = z.infer<typeof OutputRow>;
+
+/** A `step_tasks` row. */
+export const StepTaskRow = z.looseObject({
+	parent_issue: z.number(),
+	step: z.number(),
+	issue: z.number(),
+	title: z.string(),
+	external_ref: z.string().nullable(),
+	spec: z.string().nullable(),
+	started_at: z.number().nullable(),
+	/** The step's own origin, when it has a row: the integration and the item's page there. */
+	origin: z.string().nullable(),
+	origin_url: z.string().nullable(),
+});
+export type StepTaskRow = z.infer<typeof StepTaskRow>;
 
 /** `SELECT issue FROM task_origins`. */
 export const IssueRow = z.looseObject({ issue: z.number() });

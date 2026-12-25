@@ -3,7 +3,7 @@
 import * as z from "zod";
 import { IntegrationName, OriginCan } from "./factory-event.ts";
 
-/** One stage's outputs, as the worker returned them, plus `sub_issues` added by the runner. */
+/** One stage's outputs, as the worker returned them, plus `sub_issues`, `steps_url` and `mirror_error` added by the runner (`StepIssues`). */
 export const StageOutputs = z.record(z.string(), z.unknown());
 export type StageOutputs = z.infer<typeof StageOutputs>;
 

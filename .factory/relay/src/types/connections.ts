@@ -1,5 +1,5 @@
 // What src/data/connections.ts stores, and what the console reads of it.
-import type { Capabilities, ConnectionKey, Scope, ScopeNames } from "./integration.ts";
+import type { Capabilities, ConnectionKey, OutputKind, Scope, ScopeNames } from "./integration.ts";
 
 /** A connection's credentials to store, already encrypted. */
 export interface NewConnection extends ConnectionKey {
@@ -9,6 +9,16 @@ export interface NewConnection extends ConnectionKey {
 	botUserId: string | null;
 	/** Epoch ms, or null when the token doesn't expire. */
 	expiresAt: number | null;
+}
+
+/** What a route is for. */
+export interface RouteUse {
+	/** Requests in its scope start tasks. */
+	input: boolean;
+	/** The events posted there, in `OUTPUT_EVENTS` order. */
+	outputEvents: OutputKind[];
+	/** The console's address, for the events' links; null without events. */
+	console: string | null;
 }
 
 // ---------- what the Integrations page reads (connections-api.ts) ----------

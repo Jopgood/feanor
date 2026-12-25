@@ -9,6 +9,7 @@
 import { pruneActivity, watchdogRows } from "./data/activity.ts";
 import { integrations } from "./integrations/index.ts";
 import { errorData, log } from "./log.ts";
+import { announce } from "./outputs.ts";
 import { days, expiry } from "./retention.ts";
 import type { ActivityRow } from "./schemas/activity.ts";
 import { pruneTraces } from "./traces.ts";
@@ -114,6 +115,7 @@ export async function runWatchdog(env: Env, access: Access, ctx: ExecutionContex
 			const { flag, message } = describeFlag(cause, row, conclusion);
 			log(env, ctx, { ...task, level: "error", source: "watchdog", kind: "watchdog.flagged", outcome: "failed", message, data: { cause, ...(conclusion ? { conclusion } : {}) } }, now);
 			result.flagged++;
+			if (row.repo && row.issue) await announce({ env, access, scope: { ctx, source: "watchdog", ids: task } }, row.repo, row.issue, "watchdog", null, registry);
 			const integration = row.integration ? registry.get(row.integration) : undefined;
 			if (!integration) continue;
 			try {

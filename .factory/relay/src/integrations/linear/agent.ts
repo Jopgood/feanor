@@ -22,7 +22,7 @@ import type { Emit, Origin, WebhookCall } from "../../types/integration.ts";
 import type { AgentConfig } from "../../types/linear.ts";
 import { badSignature } from "../../webhooks.ts";
 import { uploadsIn } from "./attachment.ts";
-import { gql, postActivity } from "./client.ts";
+import { attachIssue, gql, postActivity } from "./client.ts";
 import { agentConfig, LINEAR, workspace } from "./config.ts";
 import { scopeId } from "./scopes.ts";
 
@@ -107,9 +107,7 @@ async function trackingIssue(cfg: AgentConfig, issue: SessionIssue, { repo, toke
 	});
 	if (!r.ok) throw new Error(`create tracking issue: ${r.status}`);
 	const created = parse(CreatedIssue, await r.json(), "GitHub created issue");
-	await gql(cfg.appToken, "mutation($i:AttachmentCreateInput!){attachmentCreate(input:$i){success}}", {
-		i: { issueId: issue.id, url: created.html_url, title: `GitHub #${created.number}` },
-	});
+	await attachIssue(cfg.appToken, issue.id, { number: created.number, url: created.html_url });
 	return created.number;
 }
 
@@ -372,7 +370,7 @@ async function handleEvent(
 		const auth = await githubAuth(env, access, repo);
 		const number = known?.issue ?? (await trackingIssue(cfg, issue, auth));
 		scope = withIds(scope, { issue: number });
-		const from: Origin & { ref: string } = { integration: LINEAR, repo, issue: number, ref: issue.id, session: s.id, thread: null, account: p.organizationId };
+		const from: Origin & { ref: string } = { integration: LINEAR, repo, issue: number, ref: issue.id, session: s.id, thread: null, account: p.organizationId, url: issue.url };
 		await saveOrigin(access, env.DB, from);
 		// Picked up again after being finished: a closed tracking issue reopens.
 		await fetch(`https://api.github.com/repos/${repo}/issues/${number}`, {

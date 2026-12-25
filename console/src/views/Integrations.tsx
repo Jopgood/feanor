@@ -1,6 +1,6 @@
 // The Integrations page (specs/integrations.md, behavior 7): what this relay can connect a repository
 // to, what it is connected to, and connecting, changing and disconnecting. The console and GitHub are
-// always on. Output events are shown but not chosen here yet: nothing sends them until step 4.
+// always on. An integration that can post events also has them chosen here (behavior 6).
 import { useQuery } from "@tanstack/react-query";
 import { SectionHeader } from "@feanor/section-header";
 import { StatusBadge } from "@feanor/status-badge";
@@ -26,7 +26,7 @@ export function Integrations({ repo }: { repo: string }) {
 	return (
 		<div className="max-w-4xl space-y-4 p-6">
 			<SectionHeader n={1} title="Integrations">
-				Where people ask for work in this repository, and answer
+				Where people ask for work in this repository, answer, and hear about it
 			</SectionHeader>
 			{error && <StepError error={error.message} onRetry={() => Promise.all([available.refetch(), connected.refetch()])} />}
 			{!error && (!d || !c) && <Loading />}

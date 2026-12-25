@@ -21,6 +21,18 @@ export function splitScope(account: Account | undefined, id: string): { scope: s
 export const direction = (c: Pick<Connection, "input" | "outputEvents">): string =>
 	c.input ? (c.outputEvents.length ? "Input and output" : "Input") : "Output";
 
+/** The events an output connection can be told about, in the relay's names, and how they read. */
+export const OUTPUT_EVENTS = [
+	{ id: "question", label: "Question asked" },
+	{ id: "pull_request_ready", label: "Pull request ready" },
+	{ id: "task_done", label: "Task done" },
+	{ id: "task_failed", label: "Task failed" },
+	{ id: "watchdog", label: "Task may be stuck" },
+] as const;
+
+/** A connection's chosen events in words. */
+export const eventNames = (ids: readonly string[]): string => ids.map((id) => OUTPUT_EVENTS.find((e) => e.id === id)?.label ?? id).join(", ");
+
 /** What an integration does here, in words. */
 export function abilities(can: Integration["can"]): string[] {
 	const all: [boolean, string][] = [
@@ -28,6 +40,7 @@ export function abilities(can: Integration["can"]): string[] {
 		[can.converse, "Questions and answers"],
 		[can.attachments, "Images"],
 		[can.steps, "Steps as sub-issues"],
+		[can.output, "Posts events"],
 	];
 	return all.filter(([on]) => on).map(([, label]) => label);
 }

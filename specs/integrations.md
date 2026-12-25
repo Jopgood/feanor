@@ -45,8 +45,9 @@ interface Integration {
 	// Outbound to the origin: a question with options, a progress note, a result, an error, a comment on the item.
 	post(call: { env; access; scope }, origin: Origin, message: OutboundMessage): Promise<void>;
 	// Outbound to an output-only connection.
-	announce?(env, connection, event: OutputEvent): Promise<void>;
-	mirrorSteps?(call, origin, steps: StepTask[]): Promise<StepRef[]>;
+	announce?(env, connection, scope: string, event: OutputEvent): Promise<void>;
+	// `made` is called after each mirror, so a failure halfway keeps the ones before it.
+	mirrorSteps?(call, origin, steps: StepTask[], made?): Promise<StepRef[]>;
 	attachment?(call, origin, url: string): Promise<Response>;
 	reread?(call, origin): Promise<CurrentRequest>;
 	describe(row: IntegrationTask): { label: string; url: string | null } | null;

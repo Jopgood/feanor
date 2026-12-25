@@ -18,7 +18,8 @@ import { BodyError, parseBody } from "./body.ts";
 import { readConsoleSession } from "./console-session.ts";
 import { appJwt, githubAuth } from "./config.ts";
 import { userAccess } from "./data/user-access.ts";
-import { issuesFrom, originOf } from "./data/origins.ts";
+import { GITHUB, githubOrigin, issuesFrom, originOf } from "./data/origins.ts";
+import { markStepStarted, repoStepTasks, stepTaskOf, stepTasks, unmarkStepStarted } from "./data/step-tasks.ts";
 import { stepsFor } from "./data/tasks.ts";
 import { listIntegrations } from "./connections-api.ts";
 import { dispatchFor, dispatchRow } from "./dispatch.ts";
@@ -38,6 +39,8 @@ import {
 	ThreadsQuery,
 	WorkflowRuns,
 } from "./schemas/github.ts";
+import { stepRequest, stepTaskViews } from "./step-tasks.ts";
+import { taskPullRequest } from "./task-pr.ts";
 import { tracesApi, withTraces } from "./traces.ts";
 import type { CheckRun, Review, TaskIssue, WorkflowRun } from "./schemas/github.ts";
 import type {
@@ -50,11 +53,13 @@ import type {
 	PullRequestPanel,
 	RunView,
 	StageSegment,
+	StepTaskView,
 	TaskDetail,
 	TaskOriginView,
 	TaskStatus,
 	TaskView,
 } from "./types/api.ts";
+import type { StepTaskRow } from "./schemas/d1.ts";
 import type { Access, UserAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { AuthFn } from "./types/config.ts";
@@ -133,14 +138,14 @@ const askedIn = (request: string): string | null => /^Requested by [^\n]+:\n\n([
 
 /** Where a task was asked from. Its request names the item's address, which the integration checks before it is a link. */
 function originView(registry: ReadonlyMap<string, Integration>, repo: string, issue: number, state: TaskState): TaskOriginView {
-	const integration = state.origin?.integration ?? "github";
+	const integration = state.origin?.integration ?? GITHUB;
 	const known = registry.get(integration);
 	const row = known?.describe({ integration, repo, issue, url: field(state.request, "URL") ?? null });
 	return { integration, name: known?.displayName ?? state.origin?.displayName ?? integration, label: row?.label ?? null, url: row?.url ?? null };
 }
 
 /** Integrations whose tasks are their tracking issue, with no ID of their own; there the requester is a GitHub login. */
-const ON_GITHUB = new Set(["github", CONSOLE]);
+const ON_GITHUB = new Set([GITHUB, CONSOLE]);
 
 export function taskView(registry: ReadonlyMap<string, Integration>, repo: string, issue: IssueSummary, state: TaskState, activeRun: boolean, stages: string[] = [], pending = false): TaskView {
 	const { status, error } = deriveStatus(state, activeRun);
@@ -337,6 +342,9 @@ export async function cancelRuns(gh: GitHubClient, repo: string, issue: number |
 	return cancelled;
 }
 
+/** A client with a bare token, for the hosted relay. */
+export const githubClient = (token: string, fetchImpl: FetchFn = fetch): GitHubClient => client(token, fetchImpl);
+
 /** Cancels runs with a bare token, for the hosted relay. */
 export const cancelRunsWith = (token: string, repo: string, issue: number | null, fetchImpl: FetchFn = fetch): Promise<number> =>
 	cancelRuns(client(token, fetchImpl), repo, issue);
@@ -392,7 +400,7 @@ async function loadAutomations(gh: GitHubClient, repo: string): Promise<Automati
 
 async function loadTasks(env: Env, access: Access, gh: GitHubClient, repo: string): Promise<TaskView[]> {
 	const [owner, name] = repo.split("/");
-	const [data, runs, blueprint, asked] = await Promise.all([
+	const [data, runs, blueprint, asked, steps] = await Promise.all([
 		gh.json("/graphql", { method: "POST", body: { query: TASKS_QUERY, variables: { owner, name } } }).then((d) =>
 			parse(TasksQuery, d, "GitHub tasks query"),
 		),
@@ -405,6 +413,10 @@ async function loadTasks(env: Env, access: Access, gh: GitHubClient, repo: strin
 		// Tasks from New task show before their first run saves a state.
 		issuesFrom(access, env.DB, CONSOLE, repo).catch((e: unknown): number[] => {
 			gh.report?.("the tasks asked in the console", e);
+			return [];
+		}),
+		repoStepTasks(access, env.DB, repo).catch((e: unknown): StepTaskRow[] => {
+			gh.report?.("the steps", e);
 			return [];
 		}),
 	]);
@@ -426,8 +438,13 @@ async function loadTasks(env: Env, access: Access, gh: GitHubClient, repo: strin
 		);
 		if (saved) tasks.push(taskView(registry, repo, issue, saved.state, active.has(issue.number), stages));
 		// Closing the issue drops a task that never started.
-		else if (asked.includes(issue.number) && issue.state !== "CLOSED") {
-			const { state, running } = pendingState(issue, active.has(issue.number), blueprint?.start ?? stages[0] ?? "first");
+		else if (issue.state !== "CLOSED") {
+			const step = steps.find((s) => s.issue === issue.number);
+			// A step shows only under its parent (stepTaskViews) until it is started.
+			if (step ? step.started_at === null : !asked.includes(issue.number)) continue;
+			const since = step?.started_at ? { number: issue.number, createdAt: new Date(step.started_at).toISOString() } : issue;
+			const from = step && { integration: step.origin ?? GITHUB, url: step.origin_url };
+			const { state, running } = pendingState(since, active.has(issue.number), blueprint?.start ?? stages[0] ?? "first", Date.now(), from);
 			tasks.push(taskView(registry, repo, issue, state, running, stages, true));
 		}
 	}
@@ -524,6 +541,39 @@ async function startTask(gh: GitHubClient, repo: string, access: UserAccess, bod
 	return { ok: true, issue, started };
 }
 
+/**
+ * Start step: the first run of a delivery step of the task `parent`, once the step before has merged.
+ * Of two starts at once only one is dispatched, and a start that couldn't be is taken back.
+ */
+async function startStep(gh: GitHubClient, repo: string, parent: number, step: number, actor: string, trace: ActionTrace): Promise<{ ok: true; issue: number }> {
+	const { env, access, scope } = trace;
+	const row = (await stepTasks(access, env.DB, repo, parent)).find((s) => s.step === step);
+	if (!row) throw new ApiError(404, `#${parent} has no step ${step}.`);
+	const { issue } = row;
+	// Read fresh, never from the cache: a step can have started a moment ago.
+	const [tasks, runs] = await Promise.all([loadTasks(env, access, gh, repo), listRuns(gh, repo)]);
+	const view = (await stepTaskViews(env, access, gh, repo, parent, tasks, savedStatus)).find((v) => v.step === step);
+	if (view?.blocked) throw new ApiError(409, view.blocked);
+	const running = runs.some((r) => ACTIVE.has(r.status ?? "") && parseRunName(r.name)?.issue === issue);
+	if (!view?.startable || running) throw new ApiError(409, `Step ${step} has already started.`);
+	const event = await stepRequest(env, access, gh, repo, row, actor);
+	scope.ids = { ...scope.ids, issue, integration: event.origin.integration };
+	if (!(await markStepStarted(access, env.DB, repo, issue, Date.now()))) throw new ApiError(409, `Step ${step} has already started.`);
+	const { event_type, client_payload } = dispatchFor(env, event);
+	try {
+		await consoleDispatch(gh, repo, issue, event_type, client_payload, trace, event.kind);
+	} catch (e) {
+		await unmarkStepStarted(access, env.DB, repo, issue);
+		throw e;
+	}
+	cache.delete(`${repo}:tasks`);
+	cache.delete(`${repo}:delivery:${parent}`);
+	return { ok: true, issue };
+}
+
+/** The status of a task too old for the list, from its saved state: no run of it is active. */
+const savedStatus = (state: TaskState): TaskStatus => deriveStatus(state, false).status;
+
 async function act(
 	gh: GitHubClient,
 	repo: string,
@@ -555,14 +605,15 @@ async function act(
 	if (task.pending && action !== "stop") {
 		if (action !== "retry") throw new ApiError(409, `#${issue} hasn't started yet.`);
 		// There is no saved task to resume, so it is asked for again.
-		const again = dispatchFor(trace.env, await askAgain(gh, repo, issue, actor, at));
+		const step = await stepTaskOf(trace.access, trace.env.DB, repo, issue);
+		const again = dispatchFor(trace.env, await (step ? stepRequest(trace.env, trace.access, gh, repo, step, actor) : askAgain(gh, repo, issue, actor, at)));
 		await consoleDispatch(gh, repo, issue, again.event_type, again.client_payload, trace, "requested");
 		cache.delete(`${repo}:tasks`);
 		return { ok: true, cancelled: 0 };
 	}
 
 	// The task keeps the origin it has; the console is only where this was typed.
-	const origin: Origin = (await originOf(trace.access, trace.env.DB, repo, issue)) ?? { integration: "github", repo, issue, ref: String(issue), session: null, thread: null };
+	const origin: Origin = (await originOf(trace.access, trace.env.DB, repo, issue)) ?? githubOrigin(repo, issue);
 	const { event_type, client_payload } = dispatchFor(trace.env, { kind, origin, via: "console", author: actor, text: action === "reply" ? text : "", attachments: [], item: null });
 	await consoleDispatch(gh, repo, issue, event_type, client_payload, trace, kind);
 	// Without a row for a task from elsewhere, there is nowhere to post it.
@@ -581,21 +632,11 @@ async function act(
 
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const PR_TTL_MS = 8_000;
-const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/;
 const THREADS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
 pullRequest(number:$n){reviewThreads(first:50){nodes{isResolved comments(first:20){nodes{
 author{login} body path line originalLine url createdAt pullRequestReview{databaseId}}}}}}}}`;
 
-/** The pull request a task produced, as `{ n, url }`, if it is in `repo`. Implement's PR wins over the spec's. */
-export function taskPullRequest(task: Pick<TaskView, "outputs">, repo: string): { n: number; url: string } | null {
-	const outs = task.outputs ?? {};
-	const urls = [outs.implement?.pr, ...Object.values(outs).map((o) => o?.pr), ...Object.values(outs).map((o) => o?.spec_pr)];
-	for (const url of urls) {
-		const m = typeof url === "string" ? PR_URL.exec(url) : null;
-		if (m && typeof url === "string" && m[1]?.toLowerCase() === repo.toLowerCase()) return { n: Number(m[2]), url };
-	}
-	return null;
-}
+export { taskPullRequest };
 
 /**
  * The review "Send review to factory" sends: a human with write access (not a
@@ -859,8 +900,15 @@ export async function handleApi(
 				const t = (await tasksOf(env, access, gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
 				// Only the detail reads the task's steps and traces from D1; the list stays GitHub-only.
-				const steps = await stepsFor(access, env.DB, repo, t.issue);
-				const detail: TaskDetail = { ...t, ...(await withTraces(env, access, repo, t.issue, steps)) };
+				const [steps, delivery] = await Promise.all([
+					stepsFor(access, env.DB, repo, t.issue),
+					cached(`${repo}:delivery:${t.issue}`, TASK_TTL_MS, async () => stepTaskViews(env, access, gh, repo, t.issue, await tasksOf(env, access, gh, repo), savedStatus)).catch((e: unknown): StepTaskView[] => {
+						// The rest of the task still shows without them.
+						gh.report?.("the delivery steps", e);
+						return [];
+					}),
+				]);
+				const detail: TaskDetail = { ...t, delivery, ...(await withTraces(env, access, repo, t.issue, steps)) };
 				return json(detail);
 			}
 			if (rest[0] === "runs" && rest.length === 1) return json({ runs: await listRunViews(env, access, gh, repo) });
@@ -876,6 +924,13 @@ export async function handleApi(
 			sameOrigin(request);
 			const trace: ActionTrace = { env, access, scope: { ctx, source: "console", ids: { repo } } };
 			return json(await logged(trace, "new task", async () => startTask(gh, repo, access, parseBody(NewTaskBody, await readBody(), "request body"), at, trace)));
+		}
+		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 5 && rest[2] === "steps" && rest[4] === "start") {
+			sameOrigin(request);
+			const [parent, step] = [Number(rest[1]), Number(rest[3])];
+			if (!Number.isInteger(parent) || parent < 1 || !Number.isInteger(step) || step < 1) throw new ApiError(400, "Bad step.");
+			const trace: ActionTrace = { env, access, scope: { ctx, source: "console", ids: { repo, issue: parent } } };
+			return json(await logged(trace, "start step", () => startStep(gh, repo, parent, step, login, trace)));
 		}
 		const action = rest[2] ?? "";
 		const kind = ACTIONS[action];
