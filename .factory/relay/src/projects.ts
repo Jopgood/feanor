@@ -5,27 +5,27 @@
 //
 //   GET    /api/projects                              the user's installations and their repositories
 //   GET    /api/projects/:owner/:repo                 the state of every step
-//   PUT    /api/projects/:owner/:repo/link            {team, project?, confirm?}
-//   DELETE /api/projects/:owner/:repo/link            every link in the session's Linear workspace
 //   POST   /api/projects/:owner/:repo/setup-pr        opens the setup pull request
 //   POST   /api/projects/:owner/:repo/setup-pr/merge  {number}
 //   GET    /api/projects/:owner/:repo/secret-key      {key, key_id}
 //   PUT    /api/projects/:owner/:repo/secret          {name, encrypted_value, key_id}: sealed in the browser
-//   GET    /api/linear/teams                          the session workspace's teams and projects
+//
+// `/api/repos/:owner/:repo/connections` (connections-api.ts) comes through here too, for the same checks:
+// Add a project uses it on a repository the cached list doesn't have yet.
 //
 // The secret's body is never logged and nothing about it is stored.
 import { parse } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
+import { changeConnections, readConnections } from "./connections-api.ts";
 import { decrypt } from "./crypto.ts";
 import { canSee } from "./data/access.ts";
 import { withInstalledRepo } from "./data/user-access.ts";
 import { installationId } from "./data/installations.ts";
-import { deleteRoutes, findConnection, otherAccountRoutes, repoForScope, routedRepos, routesOf, saveRoute } from "./data/connections.ts";
+import { routedRepos } from "./data/connections.ts";
 import { errorText, signInAgain, StatusError } from "./errors.ts";
 import { errorData, log } from "./log.ts";
 import { installationInfo, installationSettingsUrl, permissionGaps } from "./github-app.ts";
-import { integrations } from "./integrations/index.ts";
-import { LinkBody, MergeBody, SECRET_NAMES, SecretBody } from "./schemas/api.ts";
+import { MergeBody, SECRET_NAMES, SecretBody } from "./schemas/api.ts";
 import type { ConsoleSession } from "./schemas/cookies.ts";
 import {
 	ErrorBody,
@@ -38,7 +38,6 @@ import {
 import { mergeSetupPr, openTemplatePr, setupPrState } from "./setup-pr.ts";
 import type { UserAccess } from "./types/access.ts";
 import type { Env } from "./types/env.ts";
-import type { ConnectionKey, Scope } from "./types/integration.ts";
 import type { PermissionGaps } from "./types/permissions.ts";
 import type { ProjectDeps, ProjectInstallation, ProjectRepo, ProjectState, Step } from "./types/projects.ts";
 
@@ -52,6 +51,12 @@ const json = (data: unknown, status = 200) =>
 		headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
 	});
 const notFound = () => new StatusError(404, "Not found.");
+
+/** Refuses a write another site sent. SameSite=Lax already keeps the cookie off those; this checks the origin as well. */
+export function sameOrigin(request: Request): void {
+	const origin = request.headers.get("origin");
+	if (origin && origin !== new URL(request.url).origin) throw new StatusError(403, "Bad origin.");
+}
 
 /**
  * A GET to the GitHub API with `token`, checked with `schema`; a failure is a StatusError with GitHub's
@@ -171,25 +176,20 @@ async function step<T>(name: string, load: () => Promise<T>, report: (name: stri
 }
 const failed = <T,>(s: Step<T>): s is { error: string } => typeof s === "object" && s !== null && "error" in s;
 
-async function projectState(env: Env, session: ConsoleSession, access: UserAccess, repo: string, installationId: number, origin: string, deps: ProjectDeps): Promise<ProjectState> {
+async function projectState(env: Env, access: UserAccess, repo: string, installationId: number, origin: string, deps: ProjectDeps): Promise<ProjectState> {
 	const report = (name: string, e: unknown) =>
 		log(env, deps.ctx, { level: "warn", source: "console", kind: "error", outcome: "failed", repo, message: `Couldn't load ${name} for ${repo}`, data: errorData("project state", e) });
 	const permissions = await step("the permissions", async () =>
 		permissionGaps(await installationInfo(env, installationId, deps.fetch, deps.jwt)),
 	report);
-	const [setup, secret, links, others] = await Promise.all([
+	const [setup, secret] = await Promise.all([
 		step("the setup pull request", () => setupPrState(env, access, repo, origin, deps.auth), report),
 		step("the secret", () => secretState(env, access, repo, permissions, deps), report),
-		session.org ? linksOf(env, access, session.org, repo) : Promise.resolve([]),
-		otherAccountRoutes(access, env.DB, LINKED, session.org, repo),
 	]);
 	return {
 		repo,
 		installationId,
 		permissions,
-		linear: { org: session.org ?? null },
-		links,
-		otherOrgLinks: others,
 		setup,
 		secret,
 	};
@@ -204,54 +204,6 @@ async function secretState(env: Env, access: UserAccess, repo: string, permissio
 	const names: readonly string[] = SECRET_NAMES;
 	const present = list.secrets.map((s) => s.name).filter((n) => names.includes(n));
 	return { readable: true, writable: secrets.write, present, done: present.length > 0 };
-}
-
-// ---------- link and unlink (behaviors 5 and 11) ----------
-
-/**
- * The integration these routes link, by its team and project. They name one until the Integrations
- * page replaces them (specs/integrations.md, step 3).
- */
-const LINKED = "linear";
-const account = (org: string): ConnectionKey => ({ integration: LINKED, account: org });
-
-/** `repo`'s routes from workspace `org`, as these routes show them: a scope is `<team>` or `<team>/<project>`. */
-async function linksOf(env: Env, access: UserAccess, org: string, repo: string): Promise<{ team: string; project: string }[]> {
-	return (await routesOf(access, env.DB, account(org), repo)).map(({ scope }) => {
-		const [team = "", project = ""] = scope.split("/");
-		return { team, project };
-	});
-}
-
-/** What workspace `org` can route, or null when it hasn't added Feanor. */
-async function scopesOf(env: Env, org: string): Promise<Scope[] | null> {
-	const connection = await findConnection(env.DB, account(org));
-	return connection && ((await integrations(env).get(LINKED)?.scopes?.(env, connection)) ?? null);
-}
-
-async function link(env: Env, session: ConsoleSession, access: UserAccess, repo: string, body: unknown): Promise<Response> {
-	const b = parseBody(LinkBody, body, "request body");
-	const org = session.org;
-	if (!org) throw new StatusError(409, "Connect Linear first.");
-	const teams = await scopesOf(env, org);
-	if (!teams) throw new StatusError(409, "Add Feanor to this Linear workspace first.");
-	const project = b.project ?? "";
-	const team = teams.find((t) => t.id === b.team);
-	const scope = project ? team?.children.find((c) => c.id === `${b.team}/${project}`) : team;
-	if (!scope) throw new StatusError(400, "Unknown team or project.");
-	const linkedTo = await repoForScope(access, env.DB, account(org), [scope.id]);
-	const moves = linkedTo !== null && linkedTo.toLowerCase() !== repo;
-	// One repository per team or project: moving a link needs the user's say-so.
-	if (moves && b.confirm !== true) return json({ error: `This is linked to ${linkedTo}. Move the link from ${linkedTo} to ${repo}?`, linkedTo }, 409);
-	await saveRoute(access, env.DB, account(org), scope.id, repo);
-	return json({ links: await linksOf(env, access, org, repo), moved: moves ? linkedTo : null });
-}
-
-async function unlink(env: Env, session: ConsoleSession, access: UserAccess, repo: string): Promise<Response> {
-	const org = session.org;
-	if (!org) throw new StatusError(409, "Connect Linear first.");
-	const deleted = await deleteRoutes(access, env.DB, account(org), repo);
-	return json({ deleted, otherOrgLinks: await otherAccountRoutes(access, env.DB, LINKED, org, repo) });
 }
 
 // ---------- the Claude secret (behavior 7) ----------
@@ -275,21 +227,6 @@ async function setSecret(env: Env, access: UserAccess, repo: string, body: unkno
 	return json({ ok: true, name: b.name });
 }
 
-// ---------- Linear teams ----------
-
-async function linearTeams(env: Env, session: ConsoleSession, ctx: ExecutionContext | undefined): Promise<Response> {
-	if (!session.org) return json({ org: null, installed: false, teams: [] });
-	const teams = await scopesOf(env, session.org).catch((e: unknown) => {
-		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", integration: "linear", account: session.org, message: "Couldn't read the Linear teams", data: errorData("linear teams", e) });
-		throw new StatusError(502, "Couldn't read the Linear teams.");
-	});
-	return json({
-		org: session.org,
-		installed: teams !== null,
-		teams: (teams ?? []).map((t) => ({ id: t.id, name: t.name, key: t.key, projects: t.children.map((p) => ({ id: p.id.slice(t.id.length + 1), name: p.name })) })),
-	});
-}
-
 // ---------- routes ----------
 
 /** The request's JSON body, or undefined (which every body schema refuses with a 400). */
@@ -297,8 +234,8 @@ const bodyOf = (request: Request): Promise<unknown> => request.json().catch(() =
 
 /** The changes a project takes, by method and route, and the action each is logged as. */
 const PROJECT_ACTIONS: Record<string, string> = {
-	"PUT link": "project link",
-	"DELETE link": "project unlink",
+	"PUT connections": "connection save",
+	"DELETE connections": "connection delete",
 	"POST setup-pr": "project setup-pr",
 	"POST setup-pr/merge": "project setup-pr merge",
 	"PUT secret": "project secret",
@@ -308,13 +245,7 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 	const url = new URL(request.url);
 	const method = request.method;
 	if (method !== "GET" && method !== "HEAD") {
-		// SameSite=Lax already keeps the cookie off cross-site writes; check the origin as well.
-		const origin = request.headers.get("origin");
-		if (origin && origin !== url.origin) throw new StatusError(403, "Bad origin.");
-	}
-	if (parts[0] === "linear") {
-		if (method === "GET") return linearTeams(env, session, deps.ctx);
-		throw notFound();
+		sameOrigin(request);
 	}
 	if (parts.length === 1) {
 		if (method === "GET") return json(await listProjects(env, session, access, deps));
@@ -326,17 +257,26 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 	// A repository the App was just installed on isn't in the cached list yet: check it once more.
 	const seen = await withInstalledRepo(env, session, access, named, deps.fetch, Date.now(), deps.ctx);
 	if (!canSee(seen, named)) throw notFound();
-	const { repo, installationId } = await canManage(env, seen, session, named, deps);
 	const rest = parts.slice(3).join("/");
+	if ((rest === "connections") !== (parts[0] === "repos")) throw notFound();
+	// The repository's connections (`/api/repos/…/connections`) are read by anyone who sees it.
+	if (rest === "connections" && method === "GET") {
+		const manage = await canManage(env, seen, session, named, deps).then(() => true, (e: unknown) => {
+			if (e instanceof StatusError && e.status === 404) return false;
+			throw e;
+		});
+		return readConnections(env, seen, named, manage);
+	}
+	const { repo, installationId } = await canManage(env, seen, session, named, deps);
 
-	if (method === "GET" && rest === "") return json(await projectState(env, session, seen, repo, installationId, url.origin, deps));
+	if (method === "GET" && rest === "") return json(await projectState(env, seen, repo, installationId, url.origin, deps));
 	if (method === "GET" && rest === "secret-key") return secretKey(env, seen, repo, deps);
 	if (method === "GET") throw notFound();
 	// A change to the project: each is a console action, with its outcome. The secret's value is never logged.
 	const action = PROJECT_ACTIONS[`${method} ${rest}`];
 	if (!action) throw notFound();
 	try {
-		const r = await changeProject(request, env, session, seen, repo, rest, deps);
+		const r = await changeProject(request, env, seen, repo, rest, deps);
 		log(env, deps.ctx, { level: "info", source: "console", kind: "console.action", outcome: "ok", repo, message: `Console ${action} on ${repo}`, data: { action, status: r.status } });
 		return r;
 	} catch (e) {
@@ -351,11 +291,10 @@ export async function handleProjects(request: Request, env: Env, session: Consol
 	}
 }
 
-async function changeProject(request: Request, env: Env, session: ConsoleSession, access: UserAccess, repo: string, rest: string, deps: ProjectDeps): Promise<Response> {
+async function changeProject(request: Request, env: Env, access: UserAccess, repo: string, rest: string, deps: ProjectDeps): Promise<Response> {
 	const url = new URL(request.url);
 	const method = request.method;
-	if (method === "PUT" && rest === "link") return link(env, session, access, repo, await bodyOf(request));
-	if (method === "DELETE" && rest === "link") return unlink(env, session, access, repo);
+	if (rest === "connections") return (await changeConnections(request, env, access, repo)) ?? Promise.reject(notFound());
 	if (method === "POST" && rest === "setup-pr") {
 		try {
 			return json({ pr: await openTemplatePr(env, access, repo, url.origin, deps.auth) });

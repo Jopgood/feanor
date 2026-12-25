@@ -1,34 +1,26 @@
-import { useQuery } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { linearTeamsQuery, type ProjectState } from "@/data/projects";
 import { Link } from "@tanstack/react-router";
+import { Button } from "@/components/ui/button";
 import { repoParams } from "@/lib/routes";
 
-/** Step 5 (behavior 8): the ready state, and where to mention Feanor. */
-export function DoneStep({ repo, state, ready }: { repo: string; state: ProjectState; ready: boolean }) {
-	const teams = useQuery({ ...linearTeamsQuery(), enabled: ready && state.linear.org !== null });
-	if (!ready) return <p className="text-sm text-muted-foreground">Finish the steps above, and {repo} is ready.</p>;
-	const where = state.links.map((l) => {
-		const tm = teams.data?.teams.find((x) => x.id === l.team);
-		const pj = tm?.projects.find((p) => p.id === l.project);
-		return pj ? pj.name : (tm?.name ?? "your Linear team");
-	});
+/** The last step: the ready state, and where to ask for the first task. `connected` names the integrations the repository has. */
+export function DoneStep({ repo, connected, ready }: { repo: string; connected: string[]; ready: boolean }) {
+	if (!ready) return <p className="text-sm text-muted-foreground">Finish the setup pull request and the Claude secret, and {repo} is ready.</p>;
 	return (
 		<div className="space-y-2 text-sm">
 			<p className="font-medium">{repo} is ready.</p>
 			<p className="text-muted-foreground">
-				Mention or assign Feanor on an issue in <span className="text-foreground">{where.join(", ") || "your Linear team"}</span>.
+				Ask for the first task with New task in the console, or put the <code>factory</code> label on a GitHub issue
+				{connected.length > 0 && `, or mention or assign Feanor on an issue in ${connected.join(" or ")}`}.
 			</p>
 			<div className="flex gap-2">
 				<Button asChild size="sm">
-					<a href="https://linear.app" target="_blank" rel="noreferrer">
-						Open Linear <ExternalLink className="size-3.5" />
-					</a>
-				</Button>
-				<Button asChild size="sm" variant="outline">
 					<Link to="/r/$owner/$name/tasks" params={repoParams(repo)}>
 						Open {repo} in the console
+					</Link>
+				</Button>
+				<Button asChild size="sm" variant="outline">
+					<Link to="/r/$owner/$name/integrations" params={repoParams(repo)}>
+						Integrations
 					</Link>
 				</Button>
 			</div>

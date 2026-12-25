@@ -1,20 +1,22 @@
-import { Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { NewTask } from "@/components/new-task/NewTask";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Search_ } from "@/views/Tasks";
 
-/** The header: the breadcrumb, the offline note, the task search (Tasks only), and New task. */
+/** The header: the breadcrumb, the offline note, the task search (Tasks only), and New task (a repository's pages only). */
 export function AppHeader({
 	where,
 	crumb,
 	offline,
 	search,
+	repo,
 }: {
 	where: string;
 	crumb: string | null | undefined;
 	offline: boolean;
 	/** The task search, on the Tasks view only. */
 	search: { query: string; setQuery: (q: string) => void } | null;
+	/** The repository a new task goes to, on its pages only. */
+	repo: string | null;
 }) {
 	return (
 		<>
@@ -35,9 +37,7 @@ export function AppHeader({
 				</div>
 				<div className="flex shrink-0 items-center gap-3">
 					{search && <Search_ className="hidden w-[220px] md:block" value={search.query} onChange={search.setQuery} />}
-					<Button disabled title="Not available yet" aria-label="New task">
-						<Plus className="size-4" /> <span className="hidden md:inline">New task</span>
-					</Button>
+					{repo && <NewTask key={repo} repo={repo} />}
 				</div>
 			</header>
 			{search && (

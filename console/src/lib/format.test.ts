@@ -14,5 +14,7 @@ test("ago and duration", () => {
 test("speaker names who wrote a thread entry", () => {
 	assert.deepEqual(speaker("factory/spec", "Hi"), { name: "Factory · spec", text: "Hi" });
 	assert.deepEqual(speaker("requester", "James (in Linear): ok"), { name: "James", text: "ok" });
+	assert.deepEqual(speaker("requester", "james (in Console): a (in b): c"), { name: "james", text: "a (in b): c" });
+	assert.deepEqual(speaker("requester", "@ann: Bob (in Slack): ok"), { name: "ann", text: "Bob (in Slack): ok" });
 	assert.deepEqual(speaker("requester", "@jopgood: yes"), { name: "jopgood", text: "yes" });
 });

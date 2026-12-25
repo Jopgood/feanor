@@ -3,7 +3,7 @@
 import { StatusError } from "../../errors.ts";
 import { errorData, logIn } from "../../log.ts";
 import type { CallContext, Origin } from "../../types/integration.ts";
-import { linkedConfig } from "./config.ts";
+import { linkedConfigs } from "./config.ts";
 
 const UPLOADS = "https://uploads.linear.app/";
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -20,11 +20,18 @@ export async function attachment({ env, access, scope }: CallContext, origin: Or
 	}
 	if (!url.startsWith(UPLOADS) || u.origin !== "https://uploads.linear.app" || u.username || u.password)
 		throw new StatusError(400, "only Linear upload URLs are fetched");
-	const cfg = await linkedConfig(env, access, origin.repo);
-	if (!cfg?.appToken) throw new StatusError(403, "repository is not linked to a Linear workspace");
+	const [first, ...others] = await linkedConfigs(env, access, origin);
+	if (!first) throw new StatusError(403, "repository is not linked to a Linear workspace");
+	const get = (token: string) => fetch(u, { headers: { Authorization: `Bearer ${token}` } });
 	let r: Response;
 	try {
-		r = await fetch(u, { headers: { Authorization: `Bearer ${cfg.appToken}` } });
+		r = await get(first.appToken);
+		// The address doesn't say which workspace holds the file, so each connected one is asked.
+		for (const cfg of others) {
+			if (r.ok) break;
+			await r.body?.cancel();
+			r = await get(cfg.appToken);
+		}
 	} catch (e) {
 		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't fetch a Linear attachment for the runner", data: errorData("runner attachment", e) });
 		throw new StatusError(502, "linear fetch failed");

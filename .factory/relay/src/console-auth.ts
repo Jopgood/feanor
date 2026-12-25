@@ -9,7 +9,7 @@
 // The cookie is in console-session.ts.
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { consoleCookie, COOKIE, readConsoleSession } from "./console-session.ts";
-import { ADD_PROJECT, safeNext } from "./github-install.ts";
+import { safeNext } from "./github-install.ts";
 import { integrations } from "./integrations/index.ts";
 import { errorData, log } from "./log.ts";
 import { OAuthToken, User } from "./schemas/github.ts";
@@ -54,7 +54,7 @@ export async function handleConsoleAuth(request: Request, env: Env, fetchImpl: F
 	const identify = integrations(env).get(name)?.identify;
 	if (identify) {
 		const session = readConsoleSession(env, request);
-		if (!session) return redirect(`/console/auth/start?next=${encodeURIComponent(ADD_PROJECT)}`);
+		if (!session) return redirect(`/console/auth/start?next=${encodeURIComponent(safeNext(url.searchParams.get("next")))}`);
 		return back ? identify.callback(request, env, session, ctx) : identify.start(request, env, session);
 	}
 	if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_CLIENT_SECRET || !env.TOKEN_ENCRYPTION_KEY)

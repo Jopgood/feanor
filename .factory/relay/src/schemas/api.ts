@@ -5,6 +5,26 @@ import * as z from "zod";
 export const ActionBody = z.looseObject({ text: z.string().optional() });
 export type ActionBody = z.infer<typeof ActionBody>;
 
+/** `POST /api/repos/:owner/:repo/tasks`: New task. The description is markdown. */
+export const NewTaskBody = z.looseObject({ title: z.string(), description: z.string().optional() });
+export type NewTaskBody = z.infer<typeof NewTaskBody>;
+
+// ---------- integrations (connections-api.ts) ----------
+
+/** `PUT /api/repos/:owner/:repo/connections`: a scope of one of the user's accounts, and the scope it takes the place of. */
+export const ConnectionBody = z.looseObject({
+	integration: z.string().min(1),
+	account: z.string().min(1),
+	scope: z.string().min(1),
+	replaces: z.string().optional(),
+	confirm: z.boolean().optional(),
+});
+
+/** `DELETE /api/repos/:owner/:repo/connections`: one connection by all three, or every one with none. Strict, so a misspelt filter never deletes more. */
+export const ConnectionQuery = z
+	.strictObject({ integration: z.string().min(1).optional(), account: z.string().min(1).optional(), scope: z.string().min(1).optional() })
+	.refine((q) => !q.scope || (q.integration && q.account), { message: "a scope needs its integration and account" });
+
 // ---------- definition files the console API reads from the repository ----------
 
 /** `workers/<name>/worker.md` frontmatter, as the console shows it. */
@@ -21,13 +41,6 @@ export const AutomationFrontmatter = z.looseObject({
 export const Trigger = z.looseObject({ provider: z.string().optional(), event: z.string().optional() });
 
 // ---------- Add a project (projects.ts) ----------
-
-/** `PUT /api/projects/:owner/:repo/link`: a Linear team, or one of its projects. */
-export const LinkBody = z.looseObject({
-	team: z.string().min(1),
-	project: z.string().optional(),
-	confirm: z.boolean().optional(),
-});
 
 /** `POST /api/projects/:owner/:repo/setup-pr/merge`. */
 export const MergeBody = z.looseObject({ number: z.number().int().positive() });

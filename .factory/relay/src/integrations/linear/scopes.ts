@@ -1,6 +1,6 @@
 // What a Linear workspace can route: its teams and their projects, read with its app token.
 import { parse } from "../../../../runner/schemas/parse.ts";
-import { Teams } from "../../schemas/linear.ts";
+import { Organization, Teams } from "../../schemas/linear.ts";
 import type { Env } from "../../types/env.ts";
 import type { Connection, Scope } from "../../types/integration.ts";
 import { gql } from "./client.ts";
@@ -19,4 +19,12 @@ export async function scopes(env: Env, connection: Connection): Promise<Scope[]>
 		key: t.key,
 		children: t.projects.nodes.map((p) => ({ id: scopeId(t.id, p.id), name: p.name, children: [] })),
 	}));
+}
+
+/** The workspace's name. */
+export async function accountName(env: Env, connection: Connection): Promise<string> {
+	const cfg = await agentConfig(env, connection.account);
+	if (!cfg) throw new Error("the workspace hasn't added Feanor");
+	const { organization } = parse(Organization, await gql(cfg.appToken, "{ organization { id name } }"), "Linear organization");
+	return organization.name ?? organization.id;
 }

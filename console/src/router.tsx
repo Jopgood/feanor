@@ -17,7 +17,7 @@ import { queryClient } from "@/lib/query-client";
 import { fromHash, githubNames, issueNumber, parseSearch, repoKey, type Scope, stringifySearch, traceId, type View } from "@/lib/routes";
 import { ActivitySearch, QuerySearch } from "@/lib/schemas/search";
 import { AllRepos, NoAccess, NoRepos } from "@/views/AllRepos";
-import { RepoActivity, RepoAutomations, RepoBlueprint, RepoLayout, RepoRuns, RepoTasks, RepoTrace } from "@/views/Repo";
+import { RepoActivity, RepoAutomations, RepoBlueprint, RepoIntegrations, RepoLayout, RepoRuns, RepoTasks, RepoTrace } from "@/views/Repo";
 
 // Add a project loads on its own, with libsodium, so the other views' bundle doesn't grow.
 const AddProject = lazy(() => import("@/views/AddProject"));
@@ -181,6 +181,8 @@ const automationsRoute = createRoute({ getParentRoute: () => repoRoute, path: "a
 
 const runsRoute = createRoute({ getParentRoute: () => repoRoute, path: "runs", staticData: { scope: "repo", view: "runs" }, component: RepoRuns });
 
+const integrationsRoute = createRoute({ getParentRoute: () => repoRoute, path: "integrations", staticData: { scope: "repo", view: "integrations" }, component: RepoIntegrations });
+
 const repoActivityRoute = createRoute({
 	getParentRoute: () => repoRoute,
 	path: "activity",
@@ -213,6 +215,7 @@ const routeTree = rootRoute.addChildren([
 		blueprintRoute,
 		automationsRoute,
 		runsRoute,
+		integrationsRoute,
 		traceRoute,
 	]),
 ]);

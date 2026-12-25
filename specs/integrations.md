@@ -82,7 +82,10 @@ The migration copies every `workspaces`, `links` and `sessions` row across (a Li
 ### The console
 - `GET /api/integrations` lists what is registered, and `/api/repos/:owner/:repo/connections` reads and changes connections and routes. They replace `/api/linear/teams` and the link routes in `projects.ts`.
 - The Integrations page (behavior 7) and "New task" (behavior 2) use shadcn `dialog`, `select` and `switch`.
-- Add a project's Linear step becomes optional, with "Recommended" and "Skip".
+- Add a project's Linear step becomes optional, with "Recommended" and "Skip". It is the last step before Done, so skipping it finishes the setup.
+- **New task** (`new-task.ts`): `POST /api/repos/:owner/:repo/tasks` creates the tracking issue, writes the `task_origins` row and dispatches `requested`. Until the first run saves a state, that row is what shows the task, and a retry asks again from the issue's text.
+- **Its images** (`uploads.ts`) are private: a row in `uploads` and an object in the optional R2 bucket, read by a signed-in user who can push to the repository, and by the repository's runs through `/runner/attachment`. The tracking issue links to them, since GitHub can't load them. The alternative, committing them or hosting them at public addresses so GitHub shows them, would publish screenshots of private work.
+- **Disconnected** means no route from that account to the repository. `task_origins.account` says which account a task was asked in, so with two Linear workspaces on one repository each task answers in its own.
 - Task detail shows the origin with its link (from `describe`), and a Steps list for a parent task.
 
 ## Decisions

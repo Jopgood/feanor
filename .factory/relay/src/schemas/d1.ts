@@ -34,12 +34,28 @@ export const OriginRow = z.looseObject({
 	issue: z.number().nullable(),
 	external_session: z.string().nullable(),
 	thread: z.string().nullable(),
+	account: z.string().nullable(),
 });
 export type OriginRow = z.infer<typeof OriginRow>;
 
-/** `SELECT scope, repo FROM routes`. */
-export const RouteRow = z.looseObject({ scope: z.string(), repo: z.string() });
+/** A `routes` row. */
+export const RouteRow = z.looseObject({ scope: z.string(), repo: z.string(), input: flag, output_events: z.string() });
 export type RouteRow = z.infer<typeof RouteRow>;
+
+/** `SELECT issue FROM task_origins`. */
+export const IssueRow = z.looseObject({ issue: z.number() });
+
+/** An `uploads` row. */
+export const UploadRow = z.looseObject({
+	id: z.string(),
+	repo: z.string(),
+	issue: z.number().nullable(),
+	type: z.string(),
+	bytes: z.number(),
+	created_by: z.string(),
+	created_at: z.number(),
+});
+export type UploadRow = z.infer<typeof UploadRow>;
 
 /** `SELECT 1 …`: only whether a row came back. */
 export const AnyRow = z.looseObject({});

@@ -49,6 +49,21 @@ test("the Linear install ends at Add a project and connects the console session"
 	assert.deepEqual(bare.headers.getSetCookie(), []);
 });
 
+test("the Linear install returns to the page that started it, and never to another site", async (t) => {
+	const e = env();
+	mockFetch(t, async (url) =>
+		url.includes("graphql") ? Response.json({ data: { organization: { id: "org1", name: "O" }, viewer: { id: "app1" } } })
+			: Response.json({ access_token: "lin_tok" }));
+	const roundTrip = async (next: string) => {
+		const start = await relay.fetch(new Request(`https://x/install/linear?next=${encodeURIComponent(next)}`), e);
+		const state = new URL(start.headers.get("location") ?? "").searchParams.get("state");
+		const cookie = start.headers.get("set-cookie")?.split(";")[0] ?? "";
+		return (await relay.fetch(new Request(`https://x/install/linear/callback?code=c&state=${state}`, { headers: { cookie } }), e)).headers.get("location");
+	};
+	assert.equal(await roundTrip("/r/o/r/integrations"), "/r/o/r/integrations");
+	for (const bad of ["https://evil.example", "//evil.example", "/\\evil.example"]) assert.equal(await roundTrip(bad), "/add", bad);
+});
+
 test("uninstalling the GitHub App deletes the links for its repositories", async () => {
 	const e = await ready();
 	e.DB.raw.exec("INSERT INTO installations VALUES (10, 'p/q'); INSERT INTO links VALUES ('org1','t1','','o/r'), ('org1','t2','','o/two'), ('org1','t1','p1','p/q')");

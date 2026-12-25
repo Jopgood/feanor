@@ -21,6 +21,7 @@ const { privateKey, token, jwks } = fakeOidc(ORIGIN);
 async function setup(t: TestContext, reply: (q: Gql) => Response = () => Response.json({ data: { ok: true } })) {
 	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", LINEAR_CLIENT_ID: "lid" };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
+	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 'team0', '', 'o/r')");
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear: Gql[] = [];
 	mockFetch(t, async (url, init) => {
@@ -319,11 +320,10 @@ test("the runner's reads go to the integration they name, and an older runner's 
 	assert.deepEqual((await named.json<{ attachments: string[] }>()).attachments, [file]);
 	assert.equal((await get("issue?id=lin-issue")).status, 200, "a runner from before origins names none");
 	assert.notEqual((await get(`attachment?integration=linear&url=${file}`)).status, 404);
-	// GitHub and the console have nothing to read again, and hold no files.
-	for (const name of ["github", "console"]) {
-		assert.equal((await get(`issue?integration=${name}&id=7`)).status, 404);
-		assert.equal((await get(`attachment?integration=${name}&url=${file}`)).status, 404);
-	}
+	// GitHub and the console have nothing to read again, GitHub holds no files, and the console only its own.
+	for (const name of ["github", "console"]) assert.equal((await get(`issue?integration=${name}&id=7`)).status, 404);
+	assert.equal((await get(`attachment?integration=github&url=${file}`)).status, 404);
+	assert.equal((await get(`attachment?integration=console&url=${file}`)).status, 400);
 	assert.equal((await get("issue?integration=slack&id=x")).status, 403);
 	assert.equal((await get("issue?integration=../x&id=x")).status, 400);
 	assert.equal((await post(env, "sub-issues", { integration: "slack", issue: "x", steps: [{ title: "s" }] }, token())).status, 403);

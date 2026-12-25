@@ -3,11 +3,11 @@
 // `/api/projects/*` routes. Opening, merging and sealing change this in-memory world, so a new
 // repository can be walked through every step.
 //
-//   Jopgood/feanor, Jopgood/marky   linked and set up (marky in the other Linear workspace too)
+//   Jopgood/feanor, Jopgood/marky   connected and set up (marky in the other Linear workspace too)
 //   Jopgood/notes                   new: nothing done yet
 //   Jopgood/website                 already has `.factory/factory.yaml`, so the PR adds only the caller
 //   Jopgood/archive                 no admin: shown disabled
-//   acme/api                        half done: linked, its setup PR blocked by a required check, and
+//   acme/api                        half done: connected, its setup PR blocked by a required check, and
 //                                   an installation without the Secrets permission
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -83,8 +83,12 @@ const TEAMS = [
 	{ id: "team-web", name: "Website", key: "WEB", projects: { nodes: [{ id: "project-launch", name: "Launch" }] } },
 ];
 
-export function linear(): Response {
-	return Response.json({ data: { teams: { nodes: TEAMS } } });
+/** Linear's GraphQL API: the workspace, its teams, and a yes to every post. */
+export function linear(query: string): Response {
+	if (query.includes("teams")) return Response.json({ data: { teams: { nodes: TEAMS } } });
+	if (query.includes("organization")) return Response.json({ data: { organization: { id: ORG, name: "Jopgood" } } });
+	console.log(`fixtures: posted to Linear: ${query.slice(0, 400)}`);
+	return Response.json({ data: { agentActivityCreate: { success: true }, commentCreate: { success: true } } });
 }
 
 // ---------- GitHub ----------
@@ -113,6 +117,8 @@ export function projectsGitHub(url: string, init: RequestInit, body: ProjectBody
 		const i = INSTALLATIONS.find((x) => x.id === Number(m?.[1]));
 		return i ? json(i) : json({ message: "Not Found" }, 404);
 	}
+
+	if (/^\/app\/installations\/\d+\/access_tokens$/.test(path)) return json({ token: "fixture" }, 201);
 
 	// The template, read from this checkout.
 	if (path === "/repos/Jopgood/feanor/git/trees/main")

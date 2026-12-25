@@ -29,7 +29,7 @@ import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { parseBody } from "./body.ts";
 import { installationToken } from "./config.ts";
 import { AccessError, runAccess } from "./data/access.ts";
-import { originOf } from "./data/origins.ts";
+import { originOf, originOfRef } from "./data/origins.ts";
 import { StatusError } from "./errors.ts";
 import { integrations } from "./integrations/index.ts";
 import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
@@ -107,11 +107,12 @@ function jsonOf(body: string): unknown {
 
 // ---------- the task's integration ----------
 
-/** The integration a call names, and an origin in the calling repository for its item `ref`, or a 403. */
-function namedOrigin(env: Env, access: RunAccess, name: string, ref: string | null): { integration: Integration; origin: Origin } {
+/** The integration a call names, and an origin in the calling repository for its item `ref`: the task's own when it started one. Or a 403. */
+async function namedOrigin(env: Env, access: RunAccess, name: string, ref: string | null): Promise<{ integration: Integration; origin: Origin }> {
 	const integration = integrations(env).get(name);
 	if (!integration) throw new StatusError(403, `${name} is not set up on this relay`);
-	return { integration, origin: { integration: name, repo: access.repo, issue: null, ref, session: null, thread: null } };
+	const known = ref === null ? null : await originOfRef(access, env.DB, name, ref);
+	return { integration, origin: known ?? { integration: name, repo: access.repo, issue: null, ref, session: null, thread: null } };
 }
 
 /** The `integration` a read's query names. */
@@ -119,7 +120,7 @@ const integrationOf = (query: URLSearchParams): string => parseBody(OriginIntegr
 
 async function handleAttachment(request: Request, call: CallContext, access: RunAccess): Promise<Response> {
 	const query = new URL(request.url).searchParams;
-	const { integration, origin } = namedOrigin(call.env, access, integrationOf(query), null);
+	const { integration, origin } = await namedOrigin(call.env, access, integrationOf(query), null);
 	return (await integration.attachment?.(call, origin, query.get("url") ?? "")) ?? text("not found", 404);
 }
 
@@ -127,14 +128,14 @@ async function handleIssue(request: Request, call: CallContext, access: RunAcces
 	const query = new URL(request.url).searchParams;
 	const id = query.get("id")?.trim() ?? "";
 	if (!id || id.length > 100) return text("bad request", 400);
-	const { integration, origin } = namedOrigin(call.env, access, integrationOf(query), id);
+	const { integration, origin } = await namedOrigin(call.env, access, integrationOf(query), id);
 	const found = await integration.reread?.(call, origin);
 	return found ? Response.json(found, { headers: { "cache-control": "no-store" } }) : text("not found", 404);
 }
 
 async function handleSubIssues(call: CallContext, access: RunAccess, body: string): Promise<Response> {
 	const p = parseBody(SubIssuesBody, jsonOf(body), "runner sub-issues");
-	const { integration, origin } = namedOrigin(call.env, access, p.integration, p.issue);
+	const { integration, origin } = await namedOrigin(call.env, access, p.integration, p.issue);
 	const steps = p.steps.map(({ title, description }) => ({ title, description, spec: p.spec }));
 	const created = await integration.mirrorSteps?.(call, origin, steps);
 	return created ? Response.json(created) : text("not found", 404);

@@ -17,7 +17,9 @@
 		// Days of activity rows to keep; the watchdog's cron prunes older ones. 0 keeps every row.
 		"ACTIVITY_RETENTION_DAYS": "30",
 		// Days of run traces to keep, in D1 and R2; the same cron deletes older ones. 0 keeps every trace.
-		"TRACE_RETENTION_DAYS": "30"
+		"TRACE_RETENTION_DAYS": "30",
+		// Days to keep the images of tasks asked in the console; the same cron deletes older ones. 0 keeps them.
+		"UPLOAD_RETENTION_DAYS": "90"
 	},
 	// The watchdog (src/watchdog.ts): every 5 minutes it flags work that started and never finished,
 	// tells the task's integration, and prunes old activity rows and run traces.
@@ -34,11 +36,13 @@
 			"migrations_dir": "migrations"
 		}
 	],
-	// R2, for the full transcripts of run traces (src/traces.ts). It names no bucket, so `wrangler deploy`
+	// R2, for the full transcripts of run traces (src/traces.ts) and the images of tasks asked in the
+	// console (src/uploads.ts). It names no bucket, so `wrangler deploy`
 	// creates one the first time, named after the Worker, and later deploys keep it. R2 has to be turned on
 	// for the Cloudflare account first (dashboard: R2 object storage), and an API token that deploys needs
 	// Account → Workers R2 Storage → Edit; without either the deploy fails. The binding is optional: delete
-	// this block, and the relay stores traces without their transcripts, which stay in the Actions artifact.
+	// this block, and the relay stores traces without their transcripts, which stay in the Actions artifact,
+	// and New task takes no images.
 	"r2_buckets": [{ "binding": "TRACES" }],
 	"observability": { "enabled": true },
 	// Pull request builds run `npx wrangler preview`, which needs this block. It is empty on purpose:

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { MutationObserver, type MutationOptions, QueryClient, type QueryKey } from "@tanstack/react-query";
 import { keys } from "./keys.ts";
-import { mergeSetupPrMutation, openSetupPrMutation, putSecretMutation, removeLinksMutation, saveLinkMutation } from "./projects.ts";
+import { connectMutation, disconnectMutation } from "./integrations.ts";
+import { createTaskMutation, uploadMutation } from "./new-task.ts";
+import { mergeSetupPrMutation, openSetupPrMutation, putSecretMutation } from "./projects.ts";
 import { sendReviewMutation } from "./pull-requests.ts";
 import { taskActionMutation } from "./tasks.ts";
 
@@ -68,8 +70,6 @@ test("a failed task action invalidates nothing", async () => {
 
 const repo = "Jopgood/marky";
 const projectMutations: [string, unknown, (c: QueryClient) => Promise<unknown>, string][] = [
-	["saving a link", { links: [], moved: null }, (c) => run(c, saveLinkMutation(c, repo), { team: "t" }), `PUT /api/projects/${repo}/link`],
-	["removing the links", { deleted: 1, otherOrgLinks: 0 }, (c) => run(c, removeLinksMutation(c, repo), undefined), `DELETE /api/projects/${repo}/link`],
 	["opening the setup pull request", { pr: { url: "u", number: 3 } }, (c) => run(c, openSetupPrMutation(c, repo), undefined), `POST /api/projects/${repo}/setup-pr`],
 	["merging the setup pull request", { merged: true, sha: null }, (c) => run(c, mergeSetupPrMutation(c, repo), 3), `POST /api/projects/${repo}/setup-pr/merge`],
 	[
@@ -90,8 +90,56 @@ for (const [name, body, mutate, call] of projectMutations) {
 	});
 }
 
-test("a link that would move comes back as linkedTo, not a failure", async () => {
-	answer({ error: "Linked elsewhere.", linkedTo: "a/other" }, 409);
+const connection = { integration: "linear", account: "org", scope: "t1/p1" };
+
+test("connecting and disconnecting invalidate the repository's connections and its project state", async () => {
+	const changed = sorted([keys.repo(repo).connections(), ...projectKeys(repo)]);
+	let calls = answer({ connections: [], others: {}, moved: null });
+	let spy = spyClient();
+	assert.deepEqual(await run(spy.client, connectMutation(spy.client, repo), connection), { linkedTo: null, moved: null });
+	assert.deepEqual(calls, [`PUT /api/repos/${repo}/connections`]);
+	assert.deepEqual(sorted(spy.invalidated), changed);
+
+	calls = answer({ deleted: 1, others: {} });
+	spy = spyClient();
+	await run(spy.client, disconnectMutation(spy.client, repo), connection);
+	await run(spy.client, disconnectMutation(spy.client, repo), null);
+	assert.deepEqual(calls, [`DELETE /api/repos/${repo}/connections?integration=linear&account=org&scope=t1%2Fp1`, `DELETE /api/repos/${repo}/connections`]);
+	assert.deepEqual(sorted(spy.invalidated), sorted([...spy.invalidated.slice(0, 4), ...spy.invalidated.slice(0, 4)]));
+	assert.deepEqual(sorted(spy.invalidated.slice(0, 4)), changed);
+});
+
+test("a scope that would move comes back as linkedTo and changes nothing; once moved, the other repository reads again too", async () => {
+	answer({ error: "Connected elsewhere.", linkedTo: "a/other" }, 409);
+	let spy = spyClient();
+	assert.deepEqual(await run(spy.client, connectMutation(spy.client, repo), connection), { linkedTo: "a/other", moved: null });
+	assert.deepEqual(spy.invalidated, []);
+	answer({ connections: [], others: {}, moved: "a/other" });
+	spy = spyClient();
+	await run(spy.client, connectMutation(spy.client, repo), { ...connection, confirm: true });
+	assert.deepEqual(sorted(spy.invalidated), sorted([keys.repo(repo).connections(), keys.repo("a/other").connections(), ...projectKeys(repo)]));
+	answer({ error: "Connect Linear first." }, 409);
+	await assert.rejects(run(spy.client, connectMutation(spy.client, repo), connection), { message: "Connect Linear first." });
+});
+
+test("New task creates the task and invalidates the repository's tasks and all tasks", async () => {
+	const calls = answer({ ok: true, issue: 20, started: true });
+	const { client, invalidated } = spyClient();
+	const made = await run(client, createTaskMutation(client, repo), { title: "Fix it", description: "" });
+	assert.equal(made.issue, 20);
+	assert.deepEqual(calls, [`POST /api/repos/${repo}/tasks`]);
+	assert.deepEqual(sorted(invalidated), sorted([keys.repo(repo).tasks(), keys.tasks.all()]));
+});
+
+test("an image is sent as its own bytes", async () => {
+	const file = new Blob(["png"], { type: "image/png" });
+	let sent: RequestInit | undefined;
+	globalThis.fetch = async (_input, init) => {
+		sent = init;
+		return new Response(JSON.stringify({ id: "1", url: "https://c/1" }));
+	};
 	const { client } = spyClient();
-	assert.deepEqual(await run(client, saveLinkMutation(client, repo), { team: "t" }), { linkedTo: "a/other" });
+	assert.equal((await run(client, uploadMutation(repo), file)).url, "https://c/1");
+	assert.equal(sent?.body, file);
+	assert.equal(new Headers(sent?.headers).get("content-type"), "image/png");
 });

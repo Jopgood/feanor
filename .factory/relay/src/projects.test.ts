@@ -66,10 +66,6 @@ interface Fake {
 }
 
 const FULL = { contents: "write", pull_requests: "write", issues: "write", workflows: "write", actions: "write", metadata: "read", secrets: "write" };
-const TEAMS = { data: { teams: { nodes: [
-	{ id: "t1", name: "Core", key: "COR", projects: { nodes: [{ id: "p1", name: "App" }] } },
-	{ id: "t2", name: "Web", key: "WEB", projects: { nodes: [] } },
-] } } };
 
 /** A fake GitHub and Linear for the user, the App and o/r. Every call is recorded. */
 function fake(t: TestContext, f: Fake = {}): Seen[] {
@@ -77,7 +73,6 @@ function fake(t: TestContext, f: Fake = {}): Seen[] {
 	mockFetch(t, (u, init) => {
 		const method = init.method ?? "GET";
 		seen.push({ method, url: u, auth: header(init, "Authorization"), body: typeof init.body === "string" ? init.body : undefined });
-		if (u === "https://api.linear.app/graphql") return Response.json(TEAMS);
 		const path = u.replace("https://api.github.com", "");
 		if (f.expired && header(init, "Authorization") === "Bearer user-token") return Response.json({ message: "Bad credentials" }, { status: 401 });
 		if (path.startsWith("/user/installations?"))
@@ -107,11 +102,6 @@ function fake(t: TestContext, f: Fake = {}): Seen[] {
 /** What the routes answer, for the fields the tests read. */
 interface Answer {
 	error: string;
-	linkedTo: string;
-	moved: string | null;
-	links: { team: string; project: string }[];
-	org: string | null;
-	teams: { id: string; name: string; key: string; projects: { id: string; name: string }[] }[];
 	repos: { repo: string; installationId: number; admin: boolean; linked: boolean }[];
 	installations: { id: number; account: string | null; settingsUrl: string }[];
 	installUrl: string | null;
@@ -129,8 +119,6 @@ async function api(e: TestEnv, method: string, path: string, c: string, body?: u
 /** Every row the tests could have written, to check a route wrote nothing. */
 const dump = (e: TestEnv) =>
 	["workspaces", "installations", "links", "sessions", "events", "connections", "routes", "task_origins"].map((t) => JSON.stringify(e.DB.raw.prepare(`SELECT * FROM ${t}`).all()));
-const links = (e: TestEnv) =>
-	e.DB.raw.prepare("SELECT linear_org_id o, linear_team_id t, linear_project_id p, repo FROM links ORDER BY o, t, p").all().map((r) => ({ ...r }));
 
 // ---------- canManage ----------
 
@@ -224,15 +212,11 @@ test("the state reports missing Issues write and a missing Pull request review e
 	assert.equal(s.setup.pr, null);
 });
 
-test("the state shows the secret as done when either name exists, and links in this and other workspaces", async (t) => {
+test("the state shows the secret as done when either name exists", async (t) => {
 	const e = await env();
-	e.DB.raw.exec("INSERT INTO links VALUES ('org1','t1','','o/r'), ('org2','t9','','o/r')");
 	fake(t, { secrets: ["OTHER", "ANTHROPIC_API_KEY"] });
 	const s: ProjectState = await (await api(e, "GET", "/projects/o/r", await cookie(e, "org1"))).json();
 	assert.deepEqual(s.secret, { readable: true, writable: true, present: ["ANTHROPIC_API_KEY"], done: true });
-	assert.deepEqual(s.links, [{ team: "t1", project: "" }]);
-	assert.equal(s.otherOrgLinks, 1);
-	assert.deepEqual(s.linear, { org: "org1" });
 });
 
 test("a step that fails to load is that step's error, and the others still load", async (t) => {
@@ -260,86 +244,17 @@ function fakeOnce(u: string, init: RequestInit): Response {
 	return new Response("unexpected", { status: 599 });
 }
 
-// ---------- link ----------
-
-test("linking upserts one row per team or project in the session's workspace", async (t) => {
-	const e = await env();
-	fake(t);
-	const c = await cookie(e, "org1");
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", c, { team: "t1" })).status, 200);
-	const r = await api(e, "PUT", "/projects/o/r/link", c, { team: "t1", project: "p1" });
-	assert.deepEqual((await read(r)).links, [{ team: "t1", project: "" }, { team: "t1", project: "p1" }]);
-	// The same link again changes nothing.
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", c, { team: "t1" })).status, 200);
-	assert.deepEqual(links(e), [
-		{ o: "org1", t: "t1", p: "", repo: "o/r" },
-		{ o: "org1", t: "t1", p: "p1", repo: "o/r" },
-	]);
-});
-
-test("moving a link without confirm is a 409 naming the other repository, and with confirm it moves", async (t) => {
-	const e = await env();
-	e.DB.raw.exec("INSERT INTO links VALUES ('org1','t2','','o/other')");
-	fake(t);
-	const c = await cookie(e, "org1");
-	const refused = await api(e, "PUT", "/projects/o/r/link", c, { team: "t2" });
-	assert.equal(refused.status, 409);
-	const body = await read(refused);
-	assert.equal(body.linkedTo, "o/other");
-	assert.match(body.error, /o\/other/);
-	assert.deepEqual(links(e), [{ o: "org1", t: "t2", p: "", repo: "o/other" }]);
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", c, { team: "t2", confirm: false })).status, 409);
-
-	const moved = await api(e, "PUT", "/projects/o/r/link", c, { team: "t2", confirm: true });
-	assert.equal(moved.status, 200);
-	assert.equal((await read(moved)).moved, "o/other");
-	assert.deepEqual(links(e), [{ o: "org1", t: "t2", p: "", repo: "o/r" }]);
-});
-
-test("linking needs Connect Linear, a known team or project, and a valid body", async (t) => {
-	const e = await env();
-	fake(t);
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", await cookie(e), { team: "t1" })).status, 409);
-	const c = await cookie(e, "org1");
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", c, { team: "nope" })).status, 400);
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", c, { team: "t2", project: "p1" })).status, 400);
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", c, { project: "p1" })).status, 400);
-	assert.equal((await api(e, "PUT", "/projects/o/r/link", c, "not json")).status, 400);
-	assert.deepEqual(links(e), []);
-});
-
-test("unlinking deletes only the session workspace's links to the repository", async (t) => {
-	const e = await env();
-	e.DB.raw.exec("INSERT INTO links VALUES ('org1','t1','','o/r'), ('org1','t1','p1','O/R'), ('org1','t2','','o/other'), ('org2','t9','','o/r')");
-	fake(t);
-	const r = await api(e, "DELETE", "/projects/o/r/link", await cookie(e, "org1"));
-	assert.deepEqual(await r.json(), { deleted: 2, otherOrgLinks: 1 });
-	assert.deepEqual(links(e), [
-		{ o: "org1", t: "t2", p: "", repo: "o/other" },
-		{ o: "org2", t: "t9", p: "", repo: "o/r" },
-	]);
-});
-
 test("a write from another origin is refused", async (t) => {
 	const e = await env();
-	fake(t);
+	const seen = fake(t);
 	const r = await handleApi(
-		new Request("https://w.example/api/projects/o/r/link", { method: "PUT", body: JSON.stringify({ team: "t1" }), headers: { cookie: await cookie(e, "org1"), origin: "https://evil.example" } }),
+		new Request("https://w.example/api/projects/o/r/setup-pr", { method: "POST", headers: { cookie: await cookie(e, "org1"), origin: "https://evil.example" } }),
 		e,
 		fetch,
 		auth,
 	);
 	assert.equal(r.status, 403);
-	assert.deepEqual(links(e), []);
-});
-
-test("the Linear teams route lists the session workspace's teams and projects", async (t) => {
-	const e = await env();
-	fake(t);
-	const r = await read(await api(e, "GET", "/linear/teams", await cookie(e, "org1")));
-	assert.equal(r.org, "org1");
-	assert.deepEqual(r.teams[0], { id: "t1", name: "Core", key: "COR", projects: [{ id: "p1", name: "App" }] });
-	assert.deepEqual(await (await api(e, "GET", "/linear/teams", await cookie(e))).json(), { org: null, installed: false, teams: [] });
+	assert.ok(seen.every((x) => x.method === "GET"));
 });
 
 // ---------- setup pull request ----------

@@ -160,13 +160,13 @@ const run = (id: number, name: string, status = "in_progress") => ({ id, name, s
 
 test("GET /api/tasks derives status from state and runs", async () => {
 	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment")] });
-	const r = await handleApi(req("/api/repos/o/r/tasks"), env, gh.fetchImpl, devAuth);
+	const r = await handleApi(req("/api/repos/o/r/tasks"), { ...env, LINEAR_CLIENT_ID: "c" }, gh.fetchImpl, devAuth);
 	const { tasks } = await r.json<{ tasks: TaskView[] }>();
 	const by = Object.fromEntries(tasks.map((t) => [t.issue, t]));
 	assert.equal(by[9]?.status, "waiting");
 	assert.equal(by[9]?.question, "Q?");
-	assert.equal(by[9]?.source, "Linear");
-	assert.equal(by[9]?.linearUrl, "https://linear.app/x/issue/JOP-1/t");
+	assert.deepEqual(by[9]?.origin, { integration: "linear", name: "Linear", label: "JOP-1", url: "https://linear.app/x/issue/JOP-1/t" });
+	assert.deepEqual(by[8]?.origin, { integration: "github", name: "GitHub", label: "o/r#8", url: "https://github.com/o/r/issues/8" });
 	assert.equal(by[8]?.status, "running");
 	assert.equal(by[7]?.status, "done");
 	assert.equal(by[9]?.progress[1]?.status, "waiting");

@@ -2,14 +2,14 @@
 // issue: the integration, the item's own ID there and its conversation. A task from a GitHub issue has
 // no row: its tracking issue is its origin. `sessions`, which this replaced, is still written for one
 // release (old-tables.ts).
-import { first } from "../db.ts";
-import { AnyRow, OriginRow } from "../schemas/d1.ts";
+import { all, first } from "../db.ts";
+import { AnyRow, IssueRow, OriginRow } from "../schemas/d1.ts";
 import type { Access } from "../types/access.ts";
 import type { Origin } from "../types/integration.ts";
 import { mustSee, repoWhere } from "./access.ts";
 import * as old from "./old-tables.ts";
 
-const origin = (r: OriginRow): Origin & { ref: string } => ({ integration: r.integration, repo: r.repo, issue: r.issue, ref: r.external_ref, session: r.external_session, thread: r.thread });
+const origin = (r: OriginRow): Origin & { ref: string } => ({ integration: r.integration, repo: r.repo, issue: r.issue, ref: r.external_ref, session: r.external_session, thread: r.thread, account: r.account });
 
 /** The task an integration's item started, or null. */
 export async function originOfRef(access: Access, db: D1Database, integration: string, ref: string): Promise<Origin | null> {
@@ -28,6 +28,17 @@ export async function originOf(access: Access, db: D1Database, repo: string, iss
 		"task origins",
 	);
 	return row && origin(row);
+}
+
+/** The tracking issues in `repo` of the tasks asked in `integration`. */
+export async function issuesFrom(access: Access, db: D1Database, integration: string, repo: string): Promise<number[]> {
+	const scope = repoWhere(access);
+	const rows = await all(
+		IssueRow,
+		db.prepare(`SELECT issue FROM task_origins WHERE integration = ? AND repo = ? AND issue IS NOT NULL AND (${scope.sql})`).bind(integration, repo.toLowerCase(), ...scope.params),
+		"task origins",
+	);
+	return rows.map((r) => r.issue);
 }
 
 /** Whether any of an integration's items `refs` started a task in `repo`. */
@@ -49,10 +60,10 @@ export async function saveOrigin(access: Access, db: D1Database, o: Origin & { r
 	await db.batch([
 		db
 			.prepare(
-				`INSERT INTO task_origins (integration, external_ref, repo, issue, external_session, thread) VALUES (?1,?2,?3,?4,?5,?6)
-				 ON CONFLICT(integration, external_ref) DO UPDATE SET issue = ?4, external_session = ?5, thread = COALESCE(?6, thread)`,
+				`INSERT INTO task_origins (integration, external_ref, repo, issue, external_session, thread, account) VALUES (?1,?2,?3,?4,?5,?6,?7)
+				 ON CONFLICT(integration, external_ref) DO UPDATE SET issue = ?4, external_session = ?5, thread = COALESCE(?6, thread), account = COALESCE(?7, account)`,
 			)
-			.bind(o.integration, o.ref, o.repo.toLowerCase(), o.issue, o.session, o.thread),
+			.bind(o.integration, o.ref, o.repo.toLowerCase(), o.issue, o.session, o.thread, o.account ?? null),
 		...old.putSession(db, o),
 	]);
 }

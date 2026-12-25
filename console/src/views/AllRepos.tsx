@@ -15,7 +15,7 @@ import { repoParams } from "@/lib/routes";
 export function NoRepos() {
 	return (
 		<EmptyState className="h-48 flex-col gap-2">
-			<span>No repositories you can write to are linked yet.</span>
+			<span>The Feanor App isn't installed on a repository you can write to yet.</span>
 			<Link className="text-link hover:underline" to="/add">
 				Add a project
 			</Link>
@@ -81,7 +81,7 @@ export function AllRepos({ data, repos, refresh }: { data: AllTasks; repos: stri
 						</div>
 						<div className="font-medium leading-snug">{t.title}</div>
 						<div className="mt-1.5 text-xs text-muted-foreground">
-							{t.source} · {t.stage} stage
+							{t.origin.name} · {t.stage} stage
 							{t.status === "failed" && t.error && <> · {t.error.split("\n")[0]}</>}
 						</div>
 					</Link>
@@ -100,7 +100,7 @@ export function NoAccess({ repo }: { repo: string | null }) {
 				<span>
 					{repo ? (
 						<>
-							<span className="font-mono">{repo}</span> isn't a linked repository you can write to.
+							<span className="font-mono">{repo}</span> isn't a repository you can write to with the Feanor App installed.
 						</>
 					) : (
 						"This address isn't a page of the console."

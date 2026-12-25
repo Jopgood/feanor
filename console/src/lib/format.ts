@@ -19,9 +19,9 @@ export function duration(sec: number): string {
 /** Splits a thread entry's text into who said it and what. */
 export function speaker(from: string, text: string): { name: string; text: string } {
 	if (from.startsWith("factory/")) return { name: `Factory · ${from.slice(8)}`, text };
-	const m = /^(.+?) \(in (Linear|console)\): ([\s\S]*)$/.exec(text) ?? /^@(\S+?): ([\s\S]*)$/.exec(text);
-	if (!m) return { name: "Requester", text };
-	return m.length === 4 ? { name: m[1], text: m[3] } : { name: m[1], text: m[2] };
+	// "Ann (in Linear): …" from any origin, or "@ann: …" from a GitHub comment.
+	const m = /^([^@\n][^\n]*?) \(in [^()\n]{1,40}\): ([\s\S]*)$/.exec(text) ?? /^@(\S+?): ([\s\S]*)$/.exec(text);
+	return m ? { name: m[1], text: m[2] } : { name: "Requester", text };
 }
 
 /** 950 → "950", 1234 → "1.2k", 2_500_000 → "2.5M". The data-table blocks' facet counts read it. */

@@ -32,18 +32,16 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
 | Definition   | `.factory/`: `factory.yaml`, workers, stages, skills, automations         |
 | Task state   | One hidden comment on the tracking issue                                 |
 | Webhooks     | `.factory/relay/`: a Cloudflare Worker that verifies webhooks and dispatches |
-| Linear       | The relay's `/linear-agent` route: agent sessions from mentions and assignments |
-| Console      | `console/`: a local web console for tasks, the blueprint, automations and runs |
+| Console      | `console/`: a web console to ask for tasks, answer them, and see the blueprint, automations and runs |
+| Integrations | Optional: Linear, through the relay's `/linear-agent` route (agent sessions from mentions and assignments) |
 
 ## Use the hosted Feanor
 
 The hosted control plane needs no token from you except the Claude secret, and adding a repository happens in one place: **Add a project** in the console (`/add`).
 
-1. **Add to Linear, once per workspace.** Install the `feanor` app from the control plane's `/install/linear` page. It then shows up in the `@` picker, and you can mention it or assign issues to it. The install ends on Add a project.
-2. **Open Add a project** in the console and sign in with GitHub. It lists the repositories of every GitHub App installation you can reach, marked linked or not linked. **Add repositories on GitHub** opens GitHub's page for installing the App or adding repositories to it, and GitHub sends you back to Add a project. You need admin on a repository to add it.
-3. **Pick the repository** and work through its steps. Each step shows done, to do or blocked, from live data, so you can leave and pick it up again:
+1. **Open Add a project** in the console and sign in with GitHub. It lists the repositories of every GitHub App installation you can reach, marked connected or with no integration. **Add repositories on GitHub** opens GitHub's page for installing the App or adding repositories to it, and GitHub sends you back to Add a project. You need admin on a repository to add it.
+2. **Pick the repository** and work through its steps. Each step shows done, to do or blocked, from live data, so you can leave and pick it up again:
    - **Permissions.** The console checks what the installation granted and lists anything missing, with a link to accept it on GitHub.
-   - **Link Linear.** Link a Linear team or project to the repository. **Connect Linear** first if the console doesn't know your workspace yet. Moving a team or project from another repository asks first.
    - **Setup pull request.** **Open the setup pull request** adds the caller `.github/workflows/factory.yml` (with your control plane's URL as its `relay-url` input) and a starter `.factory/factory.yaml`. It adds only the files the repository doesn't have and never overwrites one; a file you already have is shown as "kept as is". **Merge** merges it when nothing blocks it, and otherwise says what does (a required check or review) and links to the pull request.
    - **Claude secret.** `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`. With the App's optional Secrets permission you paste it in the console: your browser encrypts it with the repository's public key, so the control plane only ever sees ciphertext and stores nothing. Without that permission, or if you prefer, run the command and choose **Mark done**:
 
@@ -52,11 +50,24 @@ claude setup-token                                          # then:
 gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<name> # or: ANTHROPIC_API_KEY
 ```
 
-4. **Mention Feanor.** When every step is done, the repository joins the console's switcher. Mention `@feanor` on a Linear issue in the linked team or project (or assign it to Feanor) to start a run. Feanor opens draft pull requests only, and the runs use your own GitHub Actions minutes.
+3. **Connect Linear** (optional, recommended). Pick the Linear team or project whose issues go to the repository, or choose **Skip**: without it, the repository works from the console and GitHub issues. **Connect Linear** first if the console doesn't know your workspace yet; an admin adds Feanor to the workspace once (`/install/linear`), and it then shows up in the `@` picker. Moving a team or project from another repository asks first.
+4. **Ask for a task.** Use **New task** on the repository's pages in the console, put the `factory` label on a GitHub issue, or, with Linear connected, mention `@feanor` on an issue in the connected team or project (or assign it to Feanor). Feanor opens draft pull requests only, and the runs use your own GitHub Actions minutes. `@feanor` is the documented mention; `@factory` still works as an alias.
 
-**Remove project** on the same page deletes the repository's Linear links in your workspace and links to the installation's settings on GitHub, where you remove the repository from the App. It doesn't touch the repository: `.factory/`, the workflow and the secret stay.
+**Remove project** on the same page disconnects the repository from your integration accounts and links to the installation's settings on GitHub, where you remove the repository from the App. It doesn't touch the repository: `.factory/`, the workflow and the secret stay, and until the App is removed it still takes tasks from the console and GitHub.
 
-`@feanor` is the documented mention. `@factory` still works as an alias.
+### Tasks from the console
+
+**New task** takes a title and a markdown description. It creates the tracking issue, as Feanor's GitHub App, and starts the task. The task's questions wait in the console, and so do its approvals. If the first run doesn't start within a minute, the task says so and offers **Try again**.
+
+**Images** in the description are private: they are stored in the relay's R2 bucket (the `TRACES` binding), and only people who can push to the repository, signed in to the console, and the repository's own runs can open them. GitHub can't show them, so the tracking issue links to them instead. PNG, JPEG, GIF and WebP, up to 10 MB each. An image no task uses is deleted after a day, and the others after `UPLOAD_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `90`; `0` keeps them). Without the bucket, New task takes text only.
+
+**Answering.** Any task can be answered in the console, wherever it was asked. The answer is also posted where the task was asked, in the Linear session or on the GitHub issue, as "ann (in console): …".
+
+### Integrations
+
+Each repository has an **Integrations** page in the console (`/r/<owner>/<name>/integrations`): what can be connected, what is, and as what. The console and GitHub are always on. People who can push to the repository see it, and those with admin connect, change and disconnect there. You connect only your own accounts; of connections from other accounts, the page says only how many there are.
+
+Disconnecting stops new tasks from there. Tasks already started keep running, and once nothing in that account is connected to the repository, they talk only in the console: nothing more is posted to it, and a reply there is answered with a link to the task in the console.
 
 ### What the GitHub App asks for
 

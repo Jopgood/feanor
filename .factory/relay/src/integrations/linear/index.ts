@@ -11,11 +11,12 @@ import { agentConfig, LINEAR, workspaceFor } from "./config.ts";
 import { finishIdentify, finishInstall, startIdentify, startInstall } from "./connect.ts";
 import { reread } from "./issue.ts";
 import { post } from "./post.ts";
-import { scopes } from "./scopes.ts";
+import { accountName, scopes } from "./scopes.ts";
 import { mirrorSteps } from "./sub-issues.ts";
 
 /** A Linear issue identifier, such as JOP-121. */
 const IDENTIFIER = /^[A-Z][A-Z0-9]*-\d+$/;
+const ISSUE_URL = /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Z][A-Z0-9]*-\d+)(?:[/?#]\S*)?$/;
 
 export const linear: Integration = {
 	name: LINEAR,
@@ -26,11 +27,16 @@ export const linear: Integration = {
 	connect: { start: startInstall, callback: finishInstall },
 	identify: { start: startIdentify, callback: finishIdentify },
 	scopes,
+	scopeNames: { scope: "Team", child: "Project", whole: "The whole team" },
+	accountName,
 	post,
 	mirrorSteps,
 	attachment,
 	reread,
 	describe(row) {
+		const url = row.url ?? "";
+		const linked = ISSUE_URL.exec(url)?.[1];
+		if (linked) return { label: linked, url };
 		const ref = row.external_ref;
 		if (!ref || !IDENTIFIER.test(ref)) return null;
 		// A Linear issue URL names the workspace's URL key, which a row doesn't carry.
@@ -40,7 +46,8 @@ export const linear: Integration = {
 	async notify(env: Env, access: Access, task: IntegrationTask, flag: Flag): Promise<void> {
 		const session = task.external_session;
 		if (!session) throw new Error("the task has no Linear agent session");
-		const org = task.account ?? (task.repo ? await workspaceFor(env, access, task.repo) : null);
+		// A task whose repository was disconnected from its workspace is told only in the console.
+		const org = task.repo ? await workspaceFor(env, access, { repo: task.repo, account: task.account }) : (task.account ?? null);
 		const cfg = org ? await agentConfig(env, org) : null;
 		if (!cfg?.appToken) throw new Error("no Linear workspace token for this task");
 		await postActivity(cfg.appToken, session, { type: "error", body: flag.message });

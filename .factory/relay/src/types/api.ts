@@ -10,6 +10,17 @@ export interface StageSegment {
 	status: "done" | "pending" | "failed" | "running" | "waiting";
 }
 
+/** A task's origin, with the label and link its integration's `describe` gives. */
+export interface TaskOriginView {
+	/** The integration's name, such as "linear". */
+	integration: string;
+	/** Its name for people, such as "Linear". */
+	name: string;
+	/** The item's name there, such as JOP-121. */
+	label: string | null;
+	url: string | null;
+}
+
 export interface TaskView {
 	issue: number;
 	title: string;
@@ -18,9 +29,13 @@ export interface TaskView {
 	status: TaskStatus;
 	error: string | undefined;
 	stage: string | undefined;
-	source: "Linear" | "GitHub";
+	/** Where it was asked from. */
+	origin: TaskOriginView;
 	requester: string | null;
-	linearUrl: string | null;
+	/** What a task from the console asked for: it has no other page that shows it. */
+	request: string | null;
+	/** Its first run hasn't saved a state yet, so it takes no reply or approval. */
+	pending: boolean;
 	thread: ThreadEntry[];
 	question: string | null;
 	outputs: Record<string, StageOutputs>;

@@ -4,7 +4,7 @@
 import type { ActivitySearch } from "./schemas/search";
 
 /** One repository's views, in the order of their routes. */
-export const VIEWS = ["tasks", "activity", "blueprint", "automations", "runs"] as const;
+export const VIEWS = ["tasks", "activity", "blueprint", "automations", "runs", "integrations"] as const;
 export type View = (typeof VIEWS)[number];
 
 /** The views of all repositories: their tasks (`/all`) and their activity. */

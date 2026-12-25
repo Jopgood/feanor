@@ -18,13 +18,16 @@ import { BodyError, parseBody } from "./body.ts";
 import { readConsoleSession } from "./console-session.ts";
 import { appJwt, githubAuth } from "./config.ts";
 import { userAccess } from "./data/user-access.ts";
-import { originOf } from "./data/origins.ts";
+import { issuesFrom, originOf } from "./data/origins.ts";
 import { stepsFor } from "./data/tasks.ts";
+import { listIntegrations } from "./connections-api.ts";
 import { dispatchFor, dispatchRow } from "./dispatch.ts";
 import { errorText, StatusError } from "./errors.ts";
 import { errorData, log, logIn } from "./log.ts";
-import { handleProjects } from "./projects.ts";
-import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
+import { integrations } from "./integrations/index.ts";
+import { askAgain, CONSOLE, createTask, pendingState } from "./new-task.ts";
+import { handleProjects, sameOrigin } from "./projects.ts";
+import { ActionBody, AutomationFrontmatter, NewTaskBody, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import {
 	CheckRuns,
 	ContentsDir,
@@ -48,6 +51,7 @@ import type {
 	RunView,
 	StageSegment,
 	TaskDetail,
+	TaskOriginView,
 	TaskStatus,
 	TaskView,
 } from "./types/api.ts";
@@ -56,7 +60,8 @@ import type { LogScope } from "./types/activity.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
-import type { FactoryEvent, Origin } from "./types/integration.ts";
+import type { FactoryEvent, Integration, Origin } from "./types/integration.ts";
+import { uploadsApi } from "./uploads.ts";
 
 const WORKFLOW_NAME = "factory";
 const ACTIVE = new Set(["queued", "in_progress", "waiting", "pending", "requested"]);
@@ -123,7 +128,21 @@ export function stageProgress(stages: string[], state: TaskState, status: TaskSt
 
 const field = (text: string | undefined, name: string) => new RegExp(`^${name}: (.+)$`, "m").exec(text ?? "")?.[1]?.trim();
 
-export function taskView(issue: IssueSummary, state: TaskState, activeRun: boolean, stages: string[] = []): TaskView {
+/** What a console task asked for: the text in the request the runner saved, before the lines it adds itself. */
+const askedIn = (request: string): string | null => /^Requested by [^\n]+:\n\n([\s\S]*?)\n\nURL: [^\n]*\nGitHub tracking issue: /.exec(request)?.[1]?.trim() || null;
+
+/** Where a task was asked from. Its request names the item's address, which the integration checks before it is a link. */
+function originView(registry: ReadonlyMap<string, Integration>, repo: string, issue: number, state: TaskState): TaskOriginView {
+	const integration = state.origin?.integration ?? "github";
+	const known = registry.get(integration);
+	const row = known?.describe({ integration, repo, issue, url: field(state.request, "URL") ?? null });
+	return { integration, name: known?.displayName ?? state.origin?.displayName ?? integration, label: row?.label ?? null, url: row?.url ?? null };
+}
+
+/** Integrations whose tasks are their tracking issue, with no ID of their own; there the requester is a GitHub login. */
+const ON_GITHUB = new Set(["github", CONSOLE]);
+
+export function taskView(registry: ReadonlyMap<string, Integration>, repo: string, issue: IssueSummary, state: TaskState, activeRun: boolean, stages: string[] = [], pending = false): TaskView {
 	const { status, error } = deriveStatus(state, activeRun);
 	const stage = state.failed?.stage ?? state.waiting ?? state.next;
 	const lastWait = [...(state.thread ?? [])].reverse().find((t) => t.from?.startsWith("factory/"));
@@ -135,9 +154,10 @@ export function taskView(issue: IssueSummary, state: TaskState, activeRun: boole
 		status,
 		error,
 		stage,
-		source: state.origin?.integration === "linear" ? "Linear" : "GitHub",
-		requester: field(state.request, "author")?.replace(/^@/, "") ?? null,
-		linearUrl: /^URL: (https:\/\/linear\.app\/\S+)/m.exec(state.request ?? "")?.[1] ?? null,
+		origin: originView(registry, repo, issue.number, state),
+		requester: /^Requested by (.+?) in /.exec(state.request ?? "")?.[1] ?? field(state.request, "author")?.replace(/^@/, "") ?? null,
+		request: state.origin?.integration === CONSOLE ? askedIn(state.request ?? "") : null,
+		pending,
 		thread: state.thread ?? [],
 		question: status === "waiting" ? (lastWait?.text ?? null) : null,
 		outputs: state.outputs ?? {},
@@ -291,7 +311,7 @@ async function tokenFor(env: Env, access: Access, repo: string, auth: AuthFn): P
 }
 
 const TASKS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
-issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url updatedAt
+issues(first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url updatedAt createdAt state
 comments(first:30){nodes{databaseId body}}}}}}`;
 
 /**
@@ -370,9 +390,9 @@ async function loadAutomations(gh: GitHubClient, repo: string): Promise<Automati
 	);
 }
 
-async function loadTasks(gh: GitHubClient, repo: string): Promise<TaskView[]> {
+async function loadTasks(env: Env, access: Access, gh: GitHubClient, repo: string): Promise<TaskView[]> {
 	const [owner, name] = repo.split("/");
-	const [data, runs, blueprint] = await Promise.all([
+	const [data, runs, blueprint, asked] = await Promise.all([
 		gh.json("/graphql", { method: "POST", body: { query: TASKS_QUERY, variables: { owner, name } } }).then((d) =>
 			parse(TasksQuery, d, "GitHub tasks query"),
 		),
@@ -381,6 +401,11 @@ async function loadTasks(gh: GitHubClient, repo: string): Promise<TaskView[]> {
 		cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)).catch((e: unknown) => {
 			gh.report?.("the blueprint", e);
 			return null;
+		}),
+		// Tasks from New task show before their first run saves a state.
+		issuesFrom(access, env.DB, CONSOLE, repo).catch((e: unknown): number[] => {
+			gh.report?.("the tasks asked in the console", e);
+			return [];
 		}),
 	]);
 	if (data.errors) throw new ApiError(502, `GitHub: ${data.errors[0]?.message ?? "GraphQL error"}`);
@@ -392,21 +417,27 @@ async function loadTasks(gh: GitHubClient, repo: string): Promise<TaskView[]> {
 			.map((n) => n?.issue),
 	);
 	const stages = blueprint?.stages.map((s) => s.name) ?? [];
+	const registry = integrations(env);
 	const tasks: TaskView[] = [];
 	const nodes: TaskIssue[] = data.data?.repository?.issues?.nodes ?? [];
 	for (const issue of nodes) {
 		const saved = readState(
 			issue.comments.nodes.map((c) => ({ id: c.databaseId, body: c.body })),
 		);
-		if (saved) tasks.push(taskView(issue, saved.state, active.has(issue.number), stages));
+		if (saved) tasks.push(taskView(registry, repo, issue, saved.state, active.has(issue.number), stages));
+		// Closing the issue drops a task that never started.
+		else if (asked.includes(issue.number) && issue.state !== "CLOSED") {
+			const { state, running } = pendingState(issue, active.has(issue.number), blueprint?.start ?? stages[0] ?? "first");
+			tasks.push(taskView(registry, repo, issue, state, running, stages, true));
+		}
 	}
 	return tasks;
 }
 
-const tasksOf = (gh: GitHubClient, repo: string): Promise<TaskView[]> => cached(`${repo}:tasks`, TASK_TTL_MS, () => loadTasks(gh, repo));
+const tasksOf = (env: Env, access: Access, gh: GitHubClient, repo: string): Promise<TaskView[]> => cached(`${repo}:tasks`, TASK_TTL_MS, () => loadTasks(env, access, gh, repo));
 
-async function listRunViews(gh: GitHubClient, repo: string): Promise<RunView[]> {
-	const [runs, tasks] = await Promise.all([listRuns(gh, repo), tasksOf(gh, repo)]);
+async function listRunViews(env: Env, access: Access, gh: GitHubClient, repo: string): Promise<RunView[]> {
+	const [runs, tasks] = await Promise.all([listRuns(gh, repo), tasksOf(env, access, gh, repo)]);
 	const stages = new Map<string, string[]>();
 	for (const t of tasks)
 		for (const r of t.runs) {
@@ -447,9 +478,8 @@ interface ActionTrace {
 }
 
 /** The task's integration and its ID there, for its activity rows. */
-function taskIds(task: TaskView): LogScope["ids"] {
-	if (task.source !== "Linear") return { integration: "github" };
-	return { integration: "linear", external_ref: /\/issue\/([A-Z][A-Z0-9]*-\d+)/.exec(task.linearUrl ?? "")?.[1] ?? null };
+function taskIds({ origin }: TaskView): LogScope["ids"] {
+	return ON_GITHUB.has(origin.integration) ? { integration: origin.integration } : { integration: origin.integration, external_ref: origin.label };
 }
 
 /** Sends a console dispatch to `repo`, with its `dispatch.sent` or `dispatch.failed` row. */
@@ -469,6 +499,31 @@ async function consoleDispatch(gh: GitHubClient, repo: string, issue: number, ev
 	logIn(trace.env, trace.scope, { kind: "dispatch.sent", level: "info", outcome: "ok", message: `Dispatched ${name} to ${repo} #${issue}`, data });
 }
 
+/**
+ * Posts what someone answered in the console to the task's origin, so the thread there stays complete.
+ * The answer is already on its way to the task, so a failure is only logged: the origin may have been
+ * disconnected since, and then the task talks only in the console.
+ */
+async function tellOrigin({ env, access, scope }: ActionTrace, origin: Origin, text: string): Promise<void> {
+	const integration = integrations(env).get(origin.integration);
+	try {
+		await integration?.post({ env, access, scope }, origin, { kind: "answer", text });
+	} catch (e) {
+		logIn(env, scope, { kind: "error", level: "warn", outcome: "failed", message: `Couldn't post a console answer to ${integration?.displayName ?? origin.integration}`, data: errorData("console answer", e) });
+	}
+}
+
+/** New task: the tracking issue, then its first run. `started` is false when only the run failed: the task is there to retry. */
+async function startTask(gh: GitHubClient, repo: string, access: UserAccess, body: NewTaskBody, at: string, trace: ActionTrace): Promise<{ ok: true; issue: number; started: boolean }> {
+	const event = await createTask(trace.env, access, gh, repo, body, at);
+	const issue = event.origin.issue ?? 0; // always set by createTask
+	trace.scope.ids = { ...trace.scope.ids, integration: CONSOLE, issue };
+	cache.delete(`${repo}:tasks`);
+	const { event_type, client_payload } = dispatchFor(trace.env, event);
+	const started = await consoleDispatch(gh, repo, issue, event_type, client_payload, trace, event.kind).then(() => true, () => false); // logged there
+	return { ok: true, issue, started };
+}
+
 async function act(
 	gh: GitHubClient,
 	repo: string,
@@ -477,9 +532,10 @@ async function act(
 	kind: FactoryEvent["kind"],
 	body: ActionBody,
 	actor: string,
+	at: string,
 	trace: ActionTrace,
 ): Promise<{ ok: true; cancelled: number }> {
-	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
+	const task = (await tasksOf(trace.env, trace.access, gh, repo)).find((t) => t.issue === issue);
 	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
 	trace.scope.ids = { ...trace.scope.ids, ...taskIds(task) };
 	const text = body.text?.trim() ?? "";
@@ -496,10 +552,25 @@ async function act(
 	if (action === "stop" && task.status !== "running")
 		throw new ApiError(409, `#${issue} is not running.`);
 
+	if (task.pending && action !== "stop") {
+		if (action !== "retry") throw new ApiError(409, `#${issue} hasn't started yet.`);
+		// There is no saved task to resume, so it is asked for again.
+		const again = dispatchFor(trace.env, await askAgain(gh, repo, issue, actor, at));
+		await consoleDispatch(gh, repo, issue, again.event_type, again.client_payload, trace, "requested");
+		cache.delete(`${repo}:tasks`);
+		return { ok: true, cancelled: 0 };
+	}
+
 	// The task keeps the origin it has; the console is only where this was typed.
 	const origin: Origin = (await originOf(trace.access, trace.env.DB, repo, issue)) ?? { integration: "github", repo, issue, ref: String(issue), session: null, thread: null };
 	const { event_type, client_payload } = dispatchFor(trace.env, { kind, origin, via: "console", author: actor, text: action === "reply" ? text : "", attachments: [], item: null });
 	await consoleDispatch(gh, repo, issue, event_type, client_payload, trace, kind);
+	// Without a row for a task from elsewhere, there is nowhere to post it.
+	if ((action === "reply" || action === "approve") && origin.integration === task.origin.integration) {
+		const told = tellOrigin(trace, origin, `${actor} (in console): ${action === "reply" ? text : "approved"}`);
+		if (trace.scope.ctx) trace.scope.ctx.waitUntil(told);
+		else await told;
+	}
 	// Halt spend now; the stop's run marks the state so nothing restarts.
 	const cancelled = action === "stop" ? await cancelRuns(gh, repo, issue) : 0;
 	cache.delete(`${repo}:tasks`);
@@ -625,7 +696,7 @@ const prOf = (gh: GitHubClient, repo: string, task: TaskView): Promise<PullReque
 
 /** Sends the PR's latest trusted review to the factory, as the webhook path would (`github-review`). */
 async function sendReview(gh: GitHubClient, repo: string, issue: number, trace: ActionTrace): Promise<{ ok: true; review: number }> {
-	const task = (await tasksOf(gh, repo)).find((t) => t.issue === issue);
+	const task = (await tasksOf(trace.env, trace.access, gh, repo)).find((t) => t.issue === issue);
 	if (!task) throw new ApiError(404, `#${issue} has no factory task.`);
 	trace.scope.ids = { ...trace.scope.ids, ...taskIds(task) };
 	if (task.status === "failed" && task.error === "Stopped from the console")
@@ -684,9 +755,9 @@ async function tasksForAll(
 		access.repos.map(async (repo) => {
 			try {
 				const gh = await repoClient(env, access, repo, auth, fetchImpl, ctx);
-				for (const t of await withTimeout(tasksOf(gh, repo), timeoutMs)) {
+				for (const t of await withTimeout(tasksOf(env, access, gh, repo), timeoutMs)) {
 					if (!["waiting", "running", "failed"].includes(t.status)) continue;
-					const known = t.source === "GitHub" ? t.requester : null;
+					const known = ON_GITHUB.has(t.origin.integration) ? t.requester : null;
 					if (known && known.toLowerCase() !== access.login.toLowerCase()) continue;
 					tasks.push({ ...t, repo });
 				}
@@ -698,6 +769,26 @@ async function tasksForAll(
 	tasks.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 	errors.sort((a, b) => a.repo.localeCompare(b.repo));
 	return { tasks, errors };
+}
+
+/** Runs a console action and writes its `console.action` row, with how it ended. */
+async function logged<T>(trace: ActionTrace, action: string, run: () => Promise<T>): Promise<T> {
+	const where = () => `${trace.scope.ids?.repo}${trace.scope.ids?.issue ? ` #${trace.scope.ids.issue}` : ""}`;
+	try {
+		const out = await run();
+		logIn(trace.env, trace.scope, { kind: "console.action", level: "info", outcome: "ok", message: `Console ${action} on ${where()}`, data: { action } });
+		return out;
+	} catch (e) {
+		// A refusal (4xx) is the console's own answer, from a template; anything else failed.
+		const status = e instanceof StatusError ? e.status : e instanceof BodyError ? 400 : 500;
+		const refused = status < 500;
+		logIn(trace.env, trace.scope, {
+			kind: "console.action", level: refused ? "info" : "error", outcome: refused ? "blocked" : "failed",
+			message: refused ? `Console ${action} on ${where()} was refused` : `Console ${action} on ${where()} failed`,
+			data: { action, status, ...(e instanceof StatusError && refused ? { reason: e.message.slice(0, 200) } : {}) },
+		});
+		throw e;
+	}
 }
 
 async function tokenOrError(env: Env, access: Access, repo: string, auth: AuthFn, ctx?: ExecutionContext): Promise<string> {
@@ -735,7 +826,8 @@ export async function handleApi(
 		const activity = get ? await activityApi(env, access, parts, searchParams) : null;
 		if (activity) return activity;
 
-		if (parts[0] === "projects" || (parts[0] === "linear" && parts[1] === "teams" && parts.length === 2))
+		if (get && parts[0] === "integrations" && parts.length === 1) return await listIntegrations(env, access, ctx);
+		if (parts[0] === "projects" || (parts[0] === "repos" && parts[3] === "connections" && parts.length === 4))
 			// A wrapper, not fetchImpl itself: projects.ts calls deps.fetch(…), and Workers' fetch called
 			// as a method of another object throws "Illegal invocation".
 			return await handleProjects(request, env, session, access, parts, { fetch: (url, init) => fetchImpl(url, init), auth, jwt: appJwt, ctx });
@@ -748,60 +840,54 @@ export async function handleApi(
 		// A stage run's trace (traces.ts), from the relay's own storage: it needs no GitHub token.
 		const trace = get ? await tracesApi(env, access, repo, rest) : null;
 		if (trace) return trace;
+		if (rest[0] === "uploads") {
+			if (!get) sameOrigin(request);
+			const upload = await uploadsApi(request, env, access, repo, rest);
+			if (upload) return upload;
+			throw new ApiError(404, "Not found.");
+		}
 		const gh = await repoClient(env, access, repo, auth, fetchImpl, ctx);
 
 		if (get) {
-			if (rest[0] === "tasks" && rest.length === 1) return json({ tasks: await tasksOf(gh, repo) });
+			if (rest[0] === "tasks" && rest.length === 1) return json({ tasks: await tasksOf(env, access, gh, repo) });
 			if (rest[0] === "tasks" && rest.length === 3 && rest[2] === "pr") {
-				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === rest[1]);
+				const t = (await tasksOf(env, access, gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
 				return json(await prOf(gh, repo, t));
 			}
 			if (rest[0] === "tasks" && rest.length === 2) {
-				const t = (await tasksOf(gh, repo)).find((t) => String(t.issue) === rest[1]);
+				const t = (await tasksOf(env, access, gh, repo)).find((t) => String(t.issue) === rest[1]);
 				if (!t) throw new ApiError(404, "No such task.");
 				// Only the detail reads the task's steps and traces from D1; the list stays GitHub-only.
 				const steps = await stepsFor(access, env.DB, repo, t.issue);
 				const detail: TaskDetail = { ...t, ...(await withTraces(env, access, repo, t.issue, steps)) };
 				return json(detail);
 			}
-			if (rest[0] === "runs" && rest.length === 1) return json({ runs: await listRunViews(gh, repo) });
+			if (rest[0] === "runs" && rest.length === 1) return json({ runs: await listRunViews(env, access, gh, repo) });
 			if (rest[0] === "blueprint" && rest.length === 1)
 				return json(await cached(`${repo}:blueprint`, FILE_TTL_MS, () => loadBlueprint(gh, repo)));
 			if (rest[0] === "automations" && rest.length === 1)
 				return json({ automations: await cached(`${repo}:automations`, FILE_TTL_MS, () => loadAutomations(gh, repo)) });
 		}
 
+		const at = new URL(request.url).origin;
+		const readBody = () => request.json().catch(() => ({})); // no body, or one that isn't JSON, is an empty one; JSON of the wrong shape is a 400
+		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 1) {
+			sameOrigin(request);
+			const trace: ActionTrace = { env, access, scope: { ctx, source: "console", ids: { repo } } };
+			return json(await logged(trace, "new task", async () => startTask(gh, repo, access, parseBody(NewTaskBody, await readBody(), "request body"), at, trace)));
+		}
 		const action = rest[2] ?? "";
 		const kind = ACTIONS[action];
 		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 3 && (kind || action === "review")) {
 			const issue = Number(rest[1]);
 			if (!Number.isInteger(issue) || issue < 1) throw new ApiError(400, "Bad issue number.");
 			const trace: ActionTrace = { env, access, scope: { ctx, source: "console", ids: { repo, issue } } };
-			try {
-				let out: unknown;
-				if (!kind) out = await sendReview(gh, repo, issue, trace);
-				else {
-					// No body, or one that isn't JSON, is an empty one; JSON of the wrong shape is a 400.
-					let body: unknown = {};
-					try {
-						body = await request.json();
-					} catch {}
-					out = await act(gh, repo, issue, action, kind, parseBody(ActionBody, body, "request body"), login, trace);
-				}
-				logIn(env, trace.scope, { kind: "console.action", level: "info", outcome: "ok", message: `Console ${action} on ${repo} #${issue}`, data: { action } });
-				return json(out);
-			} catch (e) {
-				// A refusal (4xx) is the console's own answer, from a template; anything else failed.
-				const status = e instanceof StatusError ? e.status : e instanceof BodyError ? 400 : 500;
-				const refused = status < 500;
-				logIn(env, trace.scope, {
-					kind: "console.action", level: refused ? "info" : "error", outcome: refused ? "blocked" : "failed",
-					message: refused ? `Console ${action} on ${repo} #${issue} was refused` : `Console ${action} on ${repo} #${issue} failed`,
-					data: { action, status, ...(e instanceof StatusError && refused ? { reason: e.message.slice(0, 200) } : {}) },
-				});
-				throw e;
-			}
+			return json(
+				await logged(trace, action, async () =>
+					kind ? act(gh, repo, issue, action, kind, parseBody(ActionBody, await readBody(), "request body"), login, at, trace) : sendReview(gh, repo, issue, trace),
+				),
+			);
 		}
 		throw new ApiError(404, "Not found.");
 	} catch (e) {

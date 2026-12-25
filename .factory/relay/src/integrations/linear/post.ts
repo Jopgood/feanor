@@ -6,18 +6,19 @@ import type { CallContext, Origin, OutboundMessage } from "../../types/integrati
 import { gql, postActivity } from "./client.ts";
 import { agentConfig, workspaceFor } from "./config.ts";
 
-const TYPES = { question: "elicitation", progress: "thought", result: "response", error: "error" } as const satisfies Record<string, Activity["type"]>;
+const TYPES = { question: "elicitation", progress: "thought", result: "response", error: "error", answer: "thought" } as const satisfies Record<string, Activity["type"]>;
 
 export async function post({ env, access, scope }: CallContext, origin: Origin, message: OutboundMessage): Promise<void> {
-	const cfg = await agentConfig(env, await workspaceFor(env, access, origin.repo));
+	const cfg = await agentConfig(env, await workspaceFor(env, access, origin));
 	if (!cfg?.appToken) throw new StatusError(404, "repository is not linked to a Linear workspace");
-	if (message.kind === "comment") {
+	const session = origin.session;
+	if (message.kind === "comment" || (message.kind === "answer" && !session)) {
+		const thread = message.kind === "comment" ? message.thread : origin.thread;
 		await gql(cfg.appToken, "mutation($i:CommentCreateInput!){commentCreate(input:$i){success}}", {
-			i: { issueId: origin.ref, body: message.text.slice(0, 60000), ...(message.thread && { parentId: message.thread }) },
+			i: { issueId: origin.ref, body: message.text.slice(0, 60000), ...(thread && { parentId: thread }) },
 		});
 		return;
 	}
-	const session = origin.session;
 	if (!session) throw new StatusError(404, "no agent session");
 	const act: Activity = { type: TYPES[message.kind], body: message.text.slice(0, 9500) };
 	const options = message.kind === "question" ? (message.options ?? []) : [];

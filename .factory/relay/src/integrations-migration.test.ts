@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { systemAccess } from "./data/access.ts";
 import {
 	connectionRow, deleteAccountRoutes, deleteConnection, deleteInstallationRoutes, deleteRepoRoutes, deleteRoutes, findConnection,
-	otherAccountRoutes, putConnection, repoForScope, routedAccount, routesOf, saveRoute, someAccounts,
+	otherAccountRoutes, putConnection, repoForScope, routedAccounts, routesOf, saveRoute,
 } from "./data/connections.ts";
 import { originOf, originOfRef, ownsRef, saveOrigin } from "./data/origins.ts";
 import { d1 } from "./testing.ts";
@@ -15,7 +15,9 @@ import type { ConnectionKey, Origin } from "./types/integration.ts";
 
 const SYSTEM = systemAccess("test");
 const BEFORE = ["0001_init.sql", "0002_agent.sql", "0003_steps.sql", "0004_events_done.sql", "0005_budgets.sql", "0006_activity.sql", "0007_traces.sql", "0008_reviews.sql"];
-const migrate = (db: FakeD1) => db.raw.exec(readFileSync(new URL("../migrations/0009_integrations.sql", import.meta.url), "utf8"));
+const run = (db: FakeD1, file: string) => db.raw.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
+/** 0009, and the later one this Worker's statements need. */
+const migrate = (db: FakeD1) => ["0009_integrations.sql", "0010_standalone.sql"].forEach((file) => run(db, file));
 const rows = (db: FakeD1, sql: string) => db.raw.prepare(sql).all().map((r) => ({ ...r }));
 const at = (account: string): ConnectionKey => ({ integration: "linear", account });
 const OLD = {
@@ -54,17 +56,16 @@ test("every workspace, link and session reads back through the new tables", asyn
 		id: "linear:org1", integration: "linear", account: "org1", secret_enc: "tok1", refresh_enc: "ref1", bot_user_id: "app1", expires_at: 1234, created_at: "2026-01-02 03:04:05",
 	});
 	assert.deepEqual(await findConnection(db, at("org2")), { id: "linear:org2", integration: "linear", account: "org2" });
-	assert.deepEqual(await someAccounts(db, "linear"), ["org1", "org2"]);
 	// A link is an input route with no output events.
 	assert.deepEqual(rows(db, "SELECT DISTINCT input, output_events FROM routes"), [{ input: 1, output_events: "" }]);
 	assert.equal(await repoForScope(SYSTEM, db, at("org1"), ["team1/proj1", "team1"]), "o/proj", "the project's link wins");
 	assert.equal(await repoForScope(SYSTEM, db, at("org1"), ["team1/other", "team1"]), "O/R", "else the team's");
 	assert.equal(await repoForScope(SYSTEM, db, at("org1"), ["team9"]), null, "another workspace's team");
 	assert.deepEqual((await routesOf(SYSTEM, db, at("org1"), "o/r")).map((r) => r.scope), ["team1"]);
-	assert.equal(await routedAccount(SYSTEM, db, "linear", "o/r"), "org2");
-	assert.equal(await otherAccountRoutes(SYSTEM, db, "linear", "org1", "o/r"), 1);
+	assert.deepEqual(await routedAccounts(SYSTEM, db, "linear", "o/r"), ["org1", "org2"]);
+	assert.equal(await otherAccountRoutes(SYSTEM, db, "linear", ["org1"], "o/r"), 1);
 
-	assert.deepEqual(await originOfRef(SYSTEM, db, "linear", "iss2"), { integration: "linear", repo: "o/r", issue: 7, ref: "iss2", session: "s2", thread: null });
+	assert.deepEqual(await originOfRef(SYSTEM, db, "linear", "iss2"), { integration: "linear", repo: "o/r", issue: 7, ref: "iss2", session: "s2", thread: null, account: null });
 	assert.equal((await originOfRef(SYSTEM, db, "linear", "iss3"))?.issue, null);
 	assert.equal((await originOf(SYSTEM, db, "o/r", 7))?.ref, "iss1", "the first of two issues that share a tracking issue, as before");
 	assert.equal(await ownsRef(SYSTEM, db, "linear", "o/r", ["x", "iss1"]), true);
@@ -116,6 +117,9 @@ for (const triggers of [false, true])
 		same(db, "after saveRoute");
 		assert.equal(await deleteRoutes(SYSTEM, db, at("org1"), "o/x"), 1, "it counts the routes once");
 		same(db, "after deleteRoutes");
+		await saveRoute(SYSTEM, db, at("org4"), "team7", "o/x");
+		assert.equal(await deleteRoutes(SYSTEM, db, at("org4"), "o/x", "team7"), 1, "only the one scope");
+		same(db, "after deleting one scope");
 		await deleteRepoRoutes(SYSTEM, db, ["o/z"]);
 		await deleteRepoRoutes(SYSTEM, db, []);
 		same(db, "after deleteRepoRoutes");
@@ -123,7 +127,7 @@ for (const triggers of [false, true])
 		same(db, "after deleteInstallationRoutes");
 		assert.deepEqual(rows(db, "SELECT scope FROM routes WHERE connection_id = 'linear:org4'"), [{ scope: "team6" }]);
 
-		const origin: Origin & { ref: string } = { integration: "linear", repo: "O/R", issue: 11, ref: "iss5", session: "s5", thread: null };
+		const origin: Origin & { ref: string } = { integration: "linear", repo: "O/R", issue: 11, ref: "iss5", session: "s5", thread: null, account: "org1" };
 		await saveOrigin(SYSTEM, db, origin);
 		await saveOrigin(SYSTEM, db, { ...origin, repo: "o/else", session: "s6" });
 		assert.deepEqual(await originOfRef(SYSTEM, db, "linear", "iss5"), { ...origin, repo: "o/r", session: "s6" }, "a task stays in the repository it started in");
@@ -137,5 +141,4 @@ for (const triggers of [false, true])
 		await saveRoute(SYSTEM, db, { integration: "slack", account: "T1" }, "C1", "o/r");
 		await saveOrigin(SYSTEM, db, { ...origin, integration: "slack", ref: "t1" });
 		assert.equal(rows(db, "SELECT * FROM workspaces WHERE linear_org_id = 'T1'").length + rows(db, "SELECT * FROM sessions WHERE linear_issue_id = 't1'").length, 0);
-		assert.deepEqual(await someAccounts(db, "linear"), ["org1", "org4"], "the only-workspace fallback counts only Linear");
 	});

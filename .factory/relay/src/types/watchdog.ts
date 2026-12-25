@@ -21,4 +21,6 @@ export interface WatchdogResult {
 	pruned: number;
 	/** Run traces deleted. */
 	traces: number;
+	/** New task's images deleted. */
+	uploads: number;
 }

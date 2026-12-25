@@ -240,6 +240,20 @@ test("an unlinked team gets an answer, and nothing is dispatched or created", as
 	assert.equal(env.DB.raw.prepare("select count(*) n from sessions").get()?.n, 0);
 });
 
+test("a task whose repository was disconnected isn't picked up from Linear: it is answered with where it is", async (t) => {
+	const { env, calls } = await setup(t);
+	assert.equal((await post(env, event())).status, 202);
+	assert.equal(env.DB.raw.prepare("SELECT account FROM task_origins").get()?.account, "org1");
+	// Even when the team is now connected to another repository: the task stays in the one it started in.
+	for (const [n, change] of ["DELETE FROM links", "INSERT INTO links VALUES ('org1', 'team1', '', 'o/new')"].entries()) {
+		env.DB.raw.exec(change);
+		const r = await post(env, event({ action: "prompted", agentActivity: { content: { body: "go on" }, user: { id: "user1", name: "Ann" } } }), { delivery: `later${n}` });
+		assert.equal(await r.text(), "not linked", change);
+		assert.match(activities(calls).at(-1)?.body ?? "", /no longer connected to o\/r.*https:\/\/relay\.test\/r\/o\/r\/tasks\/7\)/);
+	}
+	assert.equal(dispatches(calls).length, 1, "only the first request");
+});
+
 test("a prompted reply is forwarded with its text", async (t) => {
 	const { env, calls } = await setup(t);
 	const p = event({ action: "prompted", agentActivity: { content: { body: "yes, ship it" }, user: { id: "user1", name: "Ann" } } });

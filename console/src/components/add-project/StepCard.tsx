@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { STEP_TONE, type StepStatus } from "./status";
 
 /** One numbered step with its status. The current step is highlighted and scrolled into view. */
-export function StepCard({ n, title, status, current, children }: { n: number; title: string; status: StepStatus; current: boolean; children: ReactNode }) {
+export function StepCard({ n, title, badge, status, current, children }: { n: number; title: string; badge?: ReactNode; status: StepStatus; current: boolean; children: ReactNode }) {
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (current) ref.current?.scrollIntoView?.({ block: "nearest" });
@@ -15,6 +15,7 @@ export function StepCard({ n, title, status, current, children }: { n: number; t
 			<div className="flex items-center gap-3">
 				<span className="font-mono text-xs text-muted-foreground">{String(n).padStart(2, "0")}</span>
 				<h2 className="text-sm font-medium">{title}</h2>
+				{badge}
 				<StatusBadge tone={STEP_TONE[status].tone} className="ml-auto">
 					{STEP_TONE[status].label}
 				</StatusBadge>
