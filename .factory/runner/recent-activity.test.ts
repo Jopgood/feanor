@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { isRetry, MAX_PROBLEMS, problemRows, problemsLog, problemsSection, recentProblems } from "./recent-activity.ts";
 import type { TaskActivityRow } from "./schemas/relay.ts";
 import type { TaskState } from "./schemas/state.ts";
-import { writeState } from "./state.ts";
+import { runStage as runOn } from "./testing.ts";
 
 const row = (over: Partial<TaskActivityRow> = {}): TaskActivityRow => ({
 	at: "2026-12-22T09:00:00.000Z", level: "info", kind: "stage.started", outcome: "ok", stage: null, run_id: null, message: "m", data: null, ...over,
@@ -20,6 +14,8 @@ const STOPPED = [
 	row({ kind: "run.started", message: "Run started for o/r #7", run_id: "2" }),
 	row({ kind: "run.finished", outcome: "stopped", message: "Run for o/r #7 was stopped", run_id: "1", data: { status: "cancelled" } }),
 	row({ kind: "dispatch.sent", message: "Dispatched console-stop to o/r #7", data: { event_type: "console-stop", status: 204 } }),
+	row({ kind: "dispatch.sent", message: "Dispatched factory-event (stop) to o/r #7", data: { event_type: "factory-event", event: "stop" } }),
+	row({ kind: "dispatch.sent", message: "Dispatched factory-event (replied) to o/r #7", data: { event_type: "factory-event", event: "replied" } }),
 	row({ kind: "error", level: "warn", outcome: "failed", message: "Couldn't reopen the tracking issue" }),
 	row({ kind: "stage.started", message: "Started `implement` on o/r #7", run_id: "1" }),
 	row({ kind: "dispatch.sent", message: "Dispatched linear-agent to o/r #7", data: { event_type: "linear-agent" } }),
@@ -43,6 +39,7 @@ test("problemRows keeps warnings, errors and stops, newest first and capped", ()
 	assert.deepEqual(problemRows(STOPPED).map((r) => r.message), [
 		"Run for o/r #7 was stopped",
 		"Dispatched console-stop to o/r #7",
+		"Dispatched factory-event (stop) to o/r #7",
 		"Couldn't reopen the tracking issue",
 	]);
 	const many = Array.from({ length: 50 }, (_, i) => row({ level: "error", message: `e${i}` }));
@@ -76,7 +73,7 @@ test("recentProblems reads the task's rows with the OIDC token; any failure is a
 		};
 	};
 	const ok = answering(() => Response.json({ data: STOPPED }));
-	assert.equal((await recentProblems(7, { env: ENV, fetchFn: ok.fetchFn })).length, 3);
+	assert.equal((await recentProblems(7, { env: ENV, fetchFn: ok.fetchFn })).length, 4);
 	assert.equal(ok.calls[0]?.url, "https://r.example/runner/activity?issue=7&limit=200");
 	assert.equal(new Headers(ok.calls[0]?.init?.headers).get("Authorization"), "Bearer jwt");
 	assert.ok(ok.calls[0]?.init?.signal, "the read has a time limit");
@@ -96,71 +93,9 @@ test("recentProblems reads the task's rows with the OIDC token; any failure is a
 
 // ---------- the runner itself, against a stub relay, `gh` and `claude` ----------
 
-/** Runs run-stage.ts on one event; returns the prompts `claude` got, the relay reads and the run's log. */
-async function runStage(t: TestContext, { action, payload, state, status = 200 }: { action: string; payload: unknown; state: TaskState | null; status?: number }) {
-	const dir = mkdtempSync(join(tmpdir(), "retry-"));
-	const reads: string[] = [];
-	const server = createServer((req, res) => {
-		const url = req.url ?? "";
-		const send = (code: number, body: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
-		if (url.startsWith("/oidc")) return send(200, { value: "jwt" });
-		if (req.method === "GET" && url.startsWith("/runner/activity")) {
-			reads.push(url);
-			return send(status, { data: STOPPED });
-		}
-		if (url.startsWith("/runner/steps")) return send(200, { steps: [] });
-		// No App token: the runner keeps the one it has, and leaves git's config alone.
-		return send(url === "/runner/token" ? 500 : 200, {});
-	});
-	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-	t.after(() => server.close());
-	const { port } = server.address() as AddressInfo; // listening on TCP, so never a pipe's string or null
-
-	const bin = join(dir, "bin");
-	mkdirSync(join(dir, ".factory"), { recursive: true });
-	mkdirSync(bin);
-	writeFileSync(join(dir, ".factory", "factory.yaml"), "name: T\nblueprint:\n  preset: bare\n");
-	const script = (name: string, body: string) => {
-		writeFileSync(join(bin, name), `#!${process.execPath}\n${body}`);
-		chmodSync(join(bin, name), 0o755);
-	};
-	const comments = state ? [{ id: 1, body: writeState(state) }] : [];
-	script("gh", `const a = process.argv.slice(2);
-if (a.includes("--paginate")) console.log(${JSON.stringify(JSON.stringify([comments]))});
-else if (a.includes("PATCH") || a.includes("POST")) console.log('{"id":1}');
-else if (a[0] === "issue") console.log("");
-else process.exit(1);`);
-	const reply = "Done.\n```json\n" + JSON.stringify({ outputs: {}, next: "end", message: "ok" }) + "\n```";
-	const prompts = join(dir, "prompts.jsonl");
-	script("claude", `require("node:fs").appendFileSync(${JSON.stringify(prompts)}, JSON.stringify(process.argv[process.argv.indexOf("-p") + 1]) + "\\n");
-console.log(${JSON.stringify(JSON.stringify({ type: "result", result: reply, total_cost_usd: 0.01 }))});`);
-	const eventPath = join(dir, "event.json");
-	writeFileSync(eventPath, JSON.stringify({ action, client_payload: payload }));
-
-	const child = spawn(process.execPath, [join(import.meta.dirname, "run-stage.ts")], {
-		cwd: dir,
-		env: {
-			PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`,
-			HOME: dir,
-			GITHUB_WORKSPACE: dir,
-			GITHUB_REPOSITORY: "o/r",
-			GITHUB_EVENT_NAME: "repository_dispatch",
-			GITHUB_EVENT_PATH: eventPath,
-			FACTORY_CLAUDE_BIN: join(bin, "claude"),
-			FEANOR_RELAY_URL: `http://127.0.0.1:${port}`,
-			ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/oidc`,
-			ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req",
-		},
-	});
-	let log = "";
-	child.stdout.on("data", (d) => (log += String(d)));
-	child.stderr.on("data", (d) => (log += String(d)));
-	const code = await new Promise<number | null>((r) => child.on("close", r));
-	const read = existsSync(prompts) ? readFileSync(prompts, "utf8").trim().split("\n").map((l) => String(JSON.parse(l))) : [];
-	return { code, log, reads, prompts: read };
-}
-
 const saved: TaskState = { issue: 7, request: "Do it", next: "bare", waiting: null, outputs: {}, thread: [], cost_usd: 0, runs: [], stopped: true };
+/** The stub relay's activity rows for the task are a stopped run's. */
+const runStage = (t: TestContext, o: Omit<Parameters<typeof runOn>[1], "rows">) => runOn(t, { ...o, rows: STOPPED });
 const retry = { action: "console-retry", payload: { issue: 7, actor: "James" } };
 
 test("a retry after a stop has the stop in its prompt and in the run's log", async (t) => {
@@ -170,7 +105,7 @@ test("a retry after a stop has the stop in its prompt and in the run's log", asy
 	assert.equal(r.prompts.length, 1, r.log);
 	assert.match(r.prompts[0] ?? "", /## Why the last attempt ended[\s\S]*Run for o\/r #7 was stopped[\s\S]*Couldn't reopen the tracking issue[\s\S]*## Finish/);
 	assert.doesNotMatch(r.prompts[0] ?? "", /Dispatched linear-agent/);
-	assert.match(r.log, /Retry context: 3 recent[\s\S]*Run for o\/r #7 was stopped/);
+	assert.match(r.log, /Retry context: 4 recent[\s\S]*Run for o\/r #7 was stopped/);
 });
 
 test("a reply that restarts a stopped task gets it too; an answer to a waiting stage doesn't", async (t) => {

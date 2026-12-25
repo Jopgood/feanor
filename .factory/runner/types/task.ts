@@ -2,8 +2,9 @@
 import type { ResultOption } from "../schemas/claude.ts";
 import type { Settings } from "./definition.ts";
 import type { GateName } from "./gates.ts";
-import type { LinearIssue } from "../schemas/relay.ts";
-import type { TaskState } from "../schemas/state.ts";
+import type { FactoryEventPayload } from "../schemas/factory-event.ts";
+import type { OriginItem } from "../schemas/relay.ts";
+import type { TaskOrigin, TaskState } from "../schemas/state.ts";
 
 export interface Task {
 	issue: number;
@@ -14,11 +15,14 @@ export interface Task {
 	retry?: boolean;
 	review?: boolean;
 	actor?: string;
-	linear?: string;
-	agentSession?: string;
-	linearThread?: string | null;
-	/** The Linear issue's description in the event that started the task. */
-	linearDescription?: string;
+	/** Where this event came from. Unset when it was typed elsewhere (the console, a review): the task keeps its own. */
+	origin?: TaskOrigin;
+}
+
+/** A `factory-event`, or an older dispatch read as one (legacy.ts), which may not know the task's origin. */
+export interface TaskEvent extends Pick<FactoryEventPayload, "kind" | "via" | "author" | "text" | "attachments" | "item"> {
+	issue: number;
+	origin?: TaskOrigin;
 }
 
 /** A task's state and the id of the comment holding it. */
@@ -63,7 +67,7 @@ export interface Upload {
 	path: string;
 }
 
-/** What a stage's result maps to in Linear (activity.ts). */
+/** What a stage's result maps to in the origin's conversation (activity.ts). */
 export interface StageReport {
 	failed?: boolean;
 	next?: string;
@@ -73,7 +77,7 @@ export interface StageReport {
 	options?: ResultOption[] | null | undefined;
 }
 
-/** One choice of an elicitation's `select` signal: Linear shows `label` and sends `value` as the reply. */
+/** One choice of an elicitation: the origin shows `label` and sends `value` as the reply. */
 export interface ActivityOption {
 	label: string;
 	value: string;
@@ -97,7 +101,7 @@ export interface StepInput {
 }
 
 /** `createStepIssues`, injectable for tests. */
-export type CreateStepIssues = (parentId: string, steps: StepInput[], spec: unknown) => Promise<unknown[]>;
+export type CreateStepIssues = (origin: TaskOrigin, steps: StepInput[], spec: unknown) => Promise<unknown[]>;
 
 /** What `reviewInput` needs from a `github-review` dispatch. */
 export interface ReviewInputArgs {
@@ -108,8 +112,8 @@ export interface ReviewInputArgs {
 	repo?: string | undefined;
 }
 
-/** The task's Linear issue read at the start of a run: the issue and whether its description changed, or why it couldn't be read. */
-export type CurrentIssue = { issue: LinearIssue; changed: boolean } | { error: string };
+/** The item the task was asked on, read from its origin at the start of a run: the item and whether its description changed, or why it couldn't be read. */
+export type CurrentIssue = { issue: OriginItem; changed: boolean } | { error: string };
 
 /** How `main` posts a stage's message: where the stage went, and what goes with it. */
 export interface PostOptions {

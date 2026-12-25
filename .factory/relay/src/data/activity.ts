@@ -167,11 +167,14 @@ export function taskRef(access: Access, db: D1Database, repo: string, issue: num
 	return first(TaskRefRow, prepare(db, `SELECT external_ref, account FROM activity WHERE ${where.sql} ORDER BY at DESC LIMIT 1`, where.params), "activity task ids");
 }
 
-/** Whether the task was stopped from the console or Linear (a `console-stop` dispatch) since `since`. */
+/** Whether a `dispatch.sent` row's `data` is a stop's. Rows from before `factory-event` name it in their type. */
+const isStop = (data: string) => `(coalesce(json_extract(${data}, '$.event'), '') = 'stop' OR coalesce(json_extract(${data}, '$.event_type'), '') = 'console-stop')`;
+
+/** Whether the task was stopped, from the console or its origin, since `since`. */
 export async function stoppedSince(access: Access, db: D1Database, repo: string, issue: number, since: number): Promise<boolean> {
 	const where = and([
 		accessWhere(access),
-		{ sql: "kind = 'dispatch.sent' AND repo = ? AND issue = ? AND at >= ? AND json_extract(data, '$.event_type') = 'console-stop'", params: [repo.toLowerCase(), issue, since] },
+		{ sql: `kind = 'dispatch.sent' AND repo = ? AND issue = ? AND at >= ? AND ${isStop("data")}`, params: [repo.toLowerCase(), issue, since] },
 	]);
 	return (await first(AnyRow, prepare(db, `SELECT 1 FROM activity WHERE ${where.sql} LIMIT 1`, where.params), "activity stop")) !== null;
 }
@@ -202,7 +205,7 @@ const flaggedSince = (alias: string, cause: string, same: string) => `NOT EXISTS
 export const WATCHDOG_RULES = {
 	run_not_started: `SELECT d.* FROM activity d
 	WHERE d.kind = 'dispatch.sent' AND d.at <= ?1 AND d.at > ?2 AND d.repo IS NOT NULL AND d.issue IS NOT NULL
-	AND coalesce(json_extract(d.data, '$.event_type'), '') <> 'console-stop'
+	AND NOT ${isStop("d.data")}
 	AND NOT EXISTS (SELECT 1 FROM activity r WHERE r.kind = 'run.started' AND r.repo = d.repo AND r.issue = d.issue AND r.at >= d.at)
 	AND NOT EXISTS (SELECT 1 FROM activity r WHERE r.kind = 'run.started' AND r.repo = d.repo AND r.issue = d.issue AND r.at > ?3
 		AND NOT EXISTS (SELECT 1 FROM activity e WHERE e.kind = 'run.finished' AND e.run_id = r.run_id))

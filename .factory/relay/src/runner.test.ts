@@ -302,11 +302,31 @@ test("/runner/issue returns the task's issue as it is now, comments oldest first
 			{ author: "James", createdAt: "2026-12-03T10:00:00.000Z", body: "first" },
 			{ author: "Feanor", createdAt: "2026-12-04T10:00:00.000Z", body: "second" },
 		],
+		attachments: [],
 	});
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0]?.auth, "Bearer lin_tok");
 	assert.match(calls[0]?.query ?? "", /comments\(last:20\)/);
 	assert.deepEqual(calls[0]?.variables, { id: "lin-issue" });
+});
+
+test("the runner's reads go to the integration they name, and an older runner's to Linear", async (t) => {
+	const file = "https://uploads.linear.app/a/b.png";
+	const { env } = await issueSetup(t, { ...ISSUE, description: `see ![x](${file})` });
+	const get = (path: string) => relay.fetch(new Request(`${ORIGIN}/runner/${path}`, { headers: { authorization: `Bearer ${token()}` } }), env);
+	const named = await get("issue?integration=linear&id=lin-issue");
+	assert.equal(named.status, 200);
+	assert.deepEqual((await named.json<{ attachments: string[] }>()).attachments, [file]);
+	assert.equal((await get("issue?id=lin-issue")).status, 200, "a runner from before origins names none");
+	assert.notEqual((await get(`attachment?integration=linear&url=${file}`)).status, 404);
+	// GitHub and the console have nothing to read again, and hold no files.
+	for (const name of ["github", "console"]) {
+		assert.equal((await get(`issue?integration=${name}&id=7`)).status, 404);
+		assert.equal((await get(`attachment?integration=${name}&url=${file}`)).status, 404);
+	}
+	assert.equal((await get("issue?integration=slack&id=x")).status, 403);
+	assert.equal((await get("issue?integration=../x&id=x")).status, 400);
+	assert.equal((await post(env, "sub-issues", { integration: "slack", issue: "x", steps: [{ title: "s" }] }, token())).status, 403);
 });
 
 test("/runner/issue serves the parent and the sub-issues of a task's issue", async (t) => {
@@ -662,14 +682,17 @@ test("run.finished: success is ok, failure failed, and a cancel is stopped only 
 	const timedOut = await finish("3", "cancelled");
 	assert.equal(timedOut?.outcome, "failed", "a cancel with no stop is a timeout or a cancel in GitHub");
 	assert.equal(timedOut?.message, "Run for o/r #7 was cancelled or timed out");
-	// A stop's dispatch after this run started.
-	await post(env, "activity", { kind: "run.started", issue: 7 }, token({ run_id: "4" }));
-	env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, repo, issue, message, data) VALUES ('zz', ${Date.now() + 1}, 'info', 'console', 'dispatch.sent', 'ok', 'o/r', 7, 'Dispatched console-stop', '{"event_type":"console-stop"}')`);
-	await post(env, "activity", { kind: "run.finished", issue: 7, data: { status: "cancelled" } }, token({ run_id: "4" }));
-	const stopped = activityRows(env).find((r) => r.kind === "run.finished" && r.run_id === "4");
-	assert.equal(stopped?.outcome, "stopped");
-	assert.equal(stopped?.message, "Run for o/r #7 was stopped");
-	assert.equal(stopped?.run_id, "4");
+	// A stop's dispatch after this run started, as it is now and as rows from before `factory-event` have it.
+	const sent = [["4", '{"event_type":"factory-event","event":"stop"}'], ["5", '{"event_type":"console-stop"}'], ["6", '{"event_type":"factory-event","event":"replied"}']] as const;
+	for (const [id, data] of sent) {
+		env.DB.raw.exec("DELETE FROM activity WHERE kind = 'dispatch.sent'");
+		await post(env, "activity", { kind: "run.started", issue: 7 }, token({ run_id: id }));
+		env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, repo, issue, message, data) VALUES ('zz${id}', ${Date.now() + 1}, 'info', 'console', 'dispatch.sent', 'ok', 'o/r', 7, 'Dispatched', '${data}')`);
+		await post(env, "activity", { kind: "run.finished", issue: 7, data: { status: "cancelled" } }, token({ run_id: id }));
+		const end = activityRows(env).find((r) => r.kind === "run.finished" && r.run_id === id);
+		assert.equal(end?.outcome, id === "6" ? "failed" : "stopped", data);
+		assert.equal(end?.message, `Run for o/r #7 was ${id === "6" ? "cancelled or timed out" : "stopped"}`);
+	}
 });
 
 test("GET /runner/activity?issue= gives the task's recent rows in the token's repository only, newest first", async (t) => {

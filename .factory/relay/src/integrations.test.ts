@@ -5,7 +5,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { saveWorkspace } from "./integrations/linear/config.ts";
-import { dispatchFor } from "./factory-events.ts";
+import { dispatchFor } from "./dispatch.ts";
+import { FactoryEventPayload } from "../../runner/schemas/factory-event.ts";
 import relay from "./index.ts";
 import { integrations } from "./integrations/index.ts";
 import { console_ } from "./integrations/console.ts";
@@ -139,7 +140,7 @@ const hookComment = (over: Record<string, unknown> = {}) => ({ action: "created"
 test("a labeled issue and a trusted comment become factory events; nothing else does", () => {
 	const labeled = { action: "labeled", label: { name: "factory" }, issue: hookIssue, repository: { full_name: "O/R" } };
 	assert.deepEqual(eventOf("issues", labeled), {
-		kind: "requested", origin, author: "ada", text: "", attachments: [],
+		kind: "requested", origin, via: null, author: "ada", text: "", attachments: [],
 		item: { label: "#7", url: "https://github.com/o/r/issues/7", title: "T", description: "B", author: "ada" },
 	});
 	assert.equal(eventOf("issues", { ...labeled, label: { name: "bug" } }), null);
@@ -167,22 +168,37 @@ test("GitHub's webhook checks the signature, and the App's /github route never s
 	const calls = mockFetch(t, () => Response.json({}));
 	assert.equal(await (await relay.fetch(request("hook"), env)).text(), "ignored");
 	assert.equal(calls.mock.callCount(), 0);
-	const [event] = emitted;
-	assert.ok(event);
-	assert.throws(() => dispatchFor(event), /reads no requested event from github/);
 });
 
-test("a Linear event is dispatched with the payload the runner reads today", () => {
+test("every integration's event is one factory-event dispatch, within what GitHub and the caller workflow take", () => {
+	const env: TestEnv = { DB: d1(), LINEAR_CLIENT_ID: "c" };
 	const event: FactoryEvent = {
 		kind: "requested",
 		origin: { integration: "linear", repo: "o/r", issue: 7, ref: "uuid", session: "s1", thread: null },
-		author: "Ann", text: "hi", attachments: [],
+		via: null,
+		author: "Ann", text: "hi", attachments: ["https://uploads.linear.app/a"],
 		item: { label: "JOP-1", url: "u", title: "T", description: "D", author: "Cy" },
 	};
-	const linearIssue = { id: "uuid", identifier: "JOP-1", url: "u", title: "T", description: "D", creator: "Cy" };
-	assert.deepEqual(dispatchFor(event), { event_type: "linear-agent", client_payload: { issue: 7, session: "s1", action: "created", author: "Ann", reply: "hi", linear: linearIssue } });
-	assert.equal(dispatchFor({ ...event, kind: "replied" }).client_payload.action, "prompted");
-	assert.deepEqual(dispatchFor({ ...event, kind: "stop", item: null }), { event_type: "console-stop", client_payload: { issue: 7, actor: "Ann" } });
+	const { event_type, client_payload } = dispatchFor(env, event);
+	assert.equal(event_type, "factory-event");
+	assert.deepEqual(client_payload, {
+		issue: 7,
+		kind: "requested",
+		origin: { integration: "linear", displayName: "Linear", can: { converse: true, reread: true, steps: true }, issue: 7, ref: "uuid", session: "s1", thread: null },
+		via: null,
+		author: "Ann", text: "hi", attachments: ["https://uploads.linear.app/a"],
+		item: { label: "JOP-1", url: "u", title: "T", description: "D", author: "Cy" },
+	});
+	assert.ok(Object.keys(client_payload).length <= 10, "GitHub's limit on top-level keys");
+	assert.ok(FactoryEventPayload.safeParse(client_payload).success, "what the runner parses");
+	// A stop's run is named after no issue, so it is never taken for one of the task's.
+	const stop = dispatchFor(env, { ...event, kind: "stop", item: null }).client_payload;
+	assert.ok(!("issue" in stop) && stop.origin.issue === 7);
+	assert.ok(FactoryEventPayload.safeParse(stop).success);
+	// An integration that is no longer set up can do nothing, so the runner stays on the tracking issue.
+	assert.deepEqual(dispatchFor({ DB: d1() }, event).client_payload.origin.can, { converse: false, reread: false, steps: false });
+	assert.equal(dispatchFor(env, { ...event, attachments: Array.from({ length: 80 }, (_, i) => `u${i}`) }).client_payload.attachments.length, 50);
+	assert.throws(() => dispatchFor(env, { ...event, origin: { ...event.origin, issue: null } }), /no tracking issue/);
 });
 
 // ---------- the import boundary (specs/integrations.md, The contract) ----------

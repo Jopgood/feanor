@@ -16,7 +16,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { createStepIssues } from "./sub-issues.ts";
-import { downloadLinearUploads, issueSection, linearUploads, readCurrentIssue } from "./linear-issue.ts";
+import { legacyEvent, linearRef } from "./legacy.ts";
+import { downloadAttachments, isTrackingIssue, issueSection, itemAttachments, originFor, originName, readCurrentIssue, trackingIssue } from "./origin.ts";
 import { activityFor, MAX_LABEL, MAX_OPTIONS } from "./activity.ts";
 import { isMention, mentionConfig } from "./mention.ts";
 import { readState, writeState } from "./state.ts";
@@ -49,8 +50,8 @@ import {
 	type Stage,
 } from "./schemas/blueprint.ts";
 import { ResultBlock, ResultLine, StreamLine } from "./schemas/claude.ts";
+import { FACTORY_EVENT, FactoryEventPayload } from "./schemas/factory-event.ts";
 import {
-	ConsolePayload,
 	CreatedComment,
 	ErrorMonitorAlert,
 	GitHubEvent,
@@ -58,24 +59,23 @@ import {
 	IssueCommentEvent,
 	IssueCommentPages,
 	IssuesLabeledEvent,
-	LinearAgentPayload,
 	PullRequest,
 	Review,
 	ReviewCommentPages,
 } from "./schemas/github.ts";
 import { parse, parseOrNull } from "./schemas/parse.ts";
 import type { TaskActivityRow } from "./schemas/relay.ts";
-import type { StageOutputs, TaskState } from "./schemas/state.ts";
+import type { StageOutputs, TaskOrigin, TaskState } from "./schemas/state.ts";
 import type { Definition, ParsedFrontmatter, Settings } from "./types/definition.ts";
 import type { GhFn, Log, UploadOptions } from "./types/io.ts";
 import type { MergeBaseline, MergeFound, RuleCheck, StepDecision } from "./types/gates.ts";
-import type { ClaudeRun, CreateStepIssues, CurrentIssue, PostOptions, ReviewInputArgs, SavedState, StepInput, Task, Upload } from "./types/task.ts";
+import type { ClaudeRun, CreateStepIssues, CurrentIssue, PostOptions, ReviewInputArgs, SavedState, StepInput, Task, TaskEvent, Upload } from "./types/task.ts";
 import type { RunLogEntry } from "./types/run-log.ts";
 import type { Reviewer, ReviewJob, ReviewStep } from "./types/review.ts";
 import type { RunOptions, Telemetry } from "./types/trace.ts";
 import type { TraceHeader } from "./schemas/trace.ts";
 
-export { isMention, linearUploads, readState, routes, writeState };
+export { isMention, readState, routes, writeState };
 
 // Definition files come from two roots: the repository's `.factory/` and
 // Feanor's defaults (the runner's parent directory, at the same version).
@@ -271,25 +271,40 @@ export function isEnabled(meta: { enabled?: unknown } | undefined): boolean {
 	return meta?.enabled !== false;
 }
 
-/** The console's repository_dispatch events: reply, approve, retry, stop. */
-export const CONSOLE_EVENTS = [
-	"console-reply",
-	"console-approve",
-	"console-retry",
-	"console-stop",
-];
-
-export function consoleTask(action: string, payload: ConsolePayload = {}): Task | null {
-	const issue = Number(payload.issue);
-	const actor = String(payload.actor ?? "").trim();
+/**
+ * A `factory-event`, or an older dispatch read as one, as the task it asks for. Null when it names no
+ * task or person, or says nothing.
+ */
+export function eventTask({ issue, kind, origin, via, author, text, attachments, item }: TaskEvent): Task | null {
+	const actor = author.trim();
 	if (!issue || !actor) return null;
-	if (action === "console-stop") return { issue, stop: true, actor };
+	if (kind === "stop") return { issue, stop: true, actor };
 	// A retry re-runs the stage from the saved thread: it isn't a message from the requester.
-	if (action === "console-retry") return { issue, retry: true, actor };
-	const text = action === "console-approve" ? "approved" : String(payload.text ?? "").trim();
-	if (!text) return null;
-	// Console replies are addressed to the factory: no @factory mention needed.
-	return { issue, actor, reply: `${actor} (in console): ${text}`, mention: true };
+	if (kind === "retry") return { issue, retry: true, actor };
+	const said = kind === "approved" ? "approved" : text.trim() || (item?.description ?? "");
+	if (!said && !item) return null;
+	const where = via ?? (origin ? originName(origin) : "Feanor");
+	return {
+		issue,
+		actor,
+		// A reply goes to the waiting stage; with the task finished it starts a follow-up. Whatever comes
+		// this way is addressed to the factory: no @factory mention needed.
+		reply: `${actor} (in ${where}): ${said}`,
+		mention: true,
+		// Typed elsewhere, it says nothing new about where the task was asked: the task keeps its origin.
+		...(origin && !via && { origin: { ...origin, ...(item && { description: item.description }), ...(attachments.length && { attachments }) } }),
+		...(item && {
+			request: `Requested by ${actor} in ${where}:\n\n${said}\n\nURL: ${item.url}\nGitHub tracking issue: https://github.com/${repo}/issues/${issue}\ntitle: ${item.label} ${item.title}\ndescription:\n${item.description}`,
+		}),
+	};
+}
+
+/** The event in a dispatch's payload: a `factory-event`, or one of the types it replaced. Null for any other type. */
+export function dispatchedEvent(action: string, payload: unknown): TaskEvent | null {
+	if (action !== FACTORY_EVENT) return legacyEvent(action, payload);
+	const { issue, origin: from, ...event } = parse(FactoryEventPayload, payload, `repository_dispatch ${action} payload`);
+	const { issue: tracking, ...origin } = from;
+	return { ...event, issue: issue ?? tracking, origin: isTrackingIssue(origin) ? trackingIssue(tracking) : origin };
 }
 
 /**
@@ -374,26 +389,9 @@ export function resolveTask(
 		};
 	}
 
-	if (name === "repository_dispatch" && event.action === "linear-agent") {
-		// An agent session from the relay's /linear-agent route (hosted mode).
-		const { issue, session, author, reply, linear: l } = parse(
-			LinearAgentPayload,
-			event.client_payload,
-			"repository_dispatch linear-agent payload",
-		);
-		const request = `Requested by ${author} in a Linear agent session:\n\n${reply || l.description}`;
-		return {
-			issue,
-			linear: l.id,
-			agentSession: session,
-			// A reply in the session goes to the waiting stage; with the run
-			// finished it starts a follow-up (no @ needed inside a session).
-			// `action` (created/prompted) only matters to the relay.
-			reply: `${author} (in Linear): ${reply || l.description}`,
-			linearDescription: l.description,
-			mention: true,
-			request: `${request}\n\nURL: ${l.url}\nGitHub tracking issue: https://github.com/${repo}/issues/${issue}\ntitle: ${l.identifier} ${l.title}\ndescription:\n${l.description}`,
-		};
+	if (name === "repository_dispatch" && event.action) {
+		const asked = dispatchedEvent(event.action, event.client_payload);
+		if (asked) return eventTask(asked);
 	}
 
 	if (name === "repository_dispatch" && event.action === "github-review") {
@@ -411,12 +409,6 @@ export function resolveTask(
 			request: `Requested by @${p.reviewer} in a review on pull request #${p.pr}:\n\n${reply}`,
 		};
 	}
-
-	if (name === "repository_dispatch" && event.action && CONSOLE_EVENTS.includes(event.action))
-		return consoleTask(
-			event.action,
-			parse(ConsolePayload, event.client_payload ?? {}, `repository_dispatch ${event.action} payload`),
-		);
 
 	if (name === "repository_dispatch") {
 		const { meta, body } = def.automation("error-monitor");
@@ -448,39 +440,39 @@ export function resolveTask(
 
 // ---------- running a stage ----------
 
-// Linear uploads need credentials, so workers can't open them from a link.
-// Download them once per run and tell workers where they are. With a relay the
-// bytes come through it (it holds the app token). Without a relay there is nothing to fetch with.
-export async function fetchLinearUploads(
-	state: Pick<TaskState, "linear" | "request" | "thread">,
+// Files an origin holds need its credentials, so workers can't open them from a link.
+// Download them once per run and tell workers where they are. The bytes come through the relay (it
+// holds the token). Without a relay there is nothing to fetch with.
+export async function fetchAttachments(
+	{ origin }: Pick<TaskState, "origin">,
 	{ env = process.env, fetchFn = fetch, dry = DRY }: UploadOptions = {},
 	current?: CurrentIssue,
 ): Promise<Upload[]> {
-	if (!state.linear || !relayUrl(env) || dry) return [];
-	const now = current && "issue" in current ? [current.issue.description, ...current.issue.comments.map((c) => c.body)] : [];
-	const text = JSON.stringify([state.request, state.thread]) + now.join("\n");
-	return downloadLinearUploads(text, join(env.RUNNER_TEMP ?? tmpdir(), "linear-uploads"), { env, fetchFn });
+	if (!origin || isTrackingIssue(origin) || !relayUrl(env) || dry) return [];
+	const now = current && "issue" in current ? itemAttachments(current.issue) : [];
+	const urls = [...new Set([...(origin.attachments ?? []), ...now])];
+	return downloadAttachments(origin.integration, urls, join(env.RUNNER_TEMP ?? tmpdir(), "attachments"), { env, fetchFn });
 }
 
 /**
- * Reads the task's Linear issue as it is now (any task with a Linear issue,
+ * Reads the item the task was asked on as it is now (any task whose origin can be read again,
  * on every run, replies included), and keeps the description the task started
- * with: the one in the event that started it, else this first read.
+ * with: the first read's, else the one in the event that started it.
  */
 export async function currentIssue(
-	state: TaskState,
-	task: Pick<Task, "linearDescription">,
+	{ origin }: Pick<TaskState, "origin">,
+	task: Pick<Task, "origin">,
 	{ env = process.env, fetchFn = fetch, dry = DRY }: UploadOptions = {},
 ): Promise<CurrentIssue | undefined> {
-	if (!state.linear || !relayUrl(env) || dry) return undefined;
-	const current = await readCurrentIssue(state.linear, state.linearDescription, { env, fetchFn });
-	state.linearDescription ??= "issue" in current ? current.issue.description : task.linearDescription;
+	if (!origin?.ref || !origin.can?.reread || !relayUrl(env) || dry) return undefined;
+	const current = await readCurrentIssue(origin, { env, fetchFn });
+	origin.description ??= "issue" in current ? current.issue.description : task.origin?.description;
 	return current;
 }
 
-/** The command a stage runs to read the task's Linear issue again. */
-export const rereadCommand = (id: string): string =>
-	`node ${join(dirname(fileURLToPath(import.meta.url)), "linear-issue.ts")} ${JSON.stringify(id)}`;
+/** The command a stage runs to read the item the task was asked on again. */
+export const rereadCommand = ({ integration, ref }: Pick<TaskOrigin, "integration" | "ref">): string =>
+	`node ${join(dirname(fileURLToPath(import.meta.url)), "origin.ts")} ${integration} ${JSON.stringify(ref)}`;
 
 /** The prompt's lines on the repository's rules, or empty when it has none. */
 export function rulesSection(rules: readonly Rule[] | undefined): string {
@@ -508,9 +500,11 @@ export function buildPrompt(def: Definition, stageName: string, stage: Stage, st
 		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}${r.gate === "approval" ? " (The runner takes this route only after the requester's explicit approval.)" : ""}`)
 		.join("\n");
 	const review = reviewSections(def, stageName, stage, state);
+	const { origin } = state;
+	const name = origin ? originName(origin) : "";
 	return `You are running stage \`${stageName}\` of the Feanor blueprint, on a GitHub Actions runner for ${repo}.
 
-Factory definition files live in two roots: the repository's \`${repoDir}\` and Feanor's defaults in \`${defaultsDir}\`. Resolve paths like \`skills/merge-risk/SKILL.md\` or \`stages/spec.md\` in the repository's root first; the repository's file wins, and the defaults are the fallback. \`gh\` is authenticated for this repository. The tracking issue is #${state.issue}: this task is already about that issue, so never offer to pick it up.${state.linear ? " The requester follows this task in Linear: your `message` is posted there, so don't mention threads or where it appears. Never comment on the GitHub issue yourself; put findings in `message` or the pull request." : ""}
+Factory definition files live in two roots: the repository's \`${repoDir}\` and Feanor's defaults in \`${defaultsDir}\`. Resolve paths like \`skills/merge-risk/SKILL.md\` or \`stages/spec.md\` in the repository's root first; the repository's file wins, and the defaults are the fallback. \`gh\` is authenticated for this repository. The tracking issue is #${state.issue}: this task is already about that issue, so never offer to pick it up.${origin?.can?.converse ? ` The requester follows this task in ${name}: your \`message\` is posted there, so don't mention threads or where it appears. Never comment on the GitHub issue yourself; put findings in \`message\` or the pull request.` : ""}
 
 Humans cannot chat with you while you run. When you need the requester (clarifying questions, spec approval), put everything for them in \`message\`, set \`next\` to \`"wait"\`, and stop; their reply on the issue resumes this stage with the conversation below. The foreman posts \`message\` on the issue for you.
 
@@ -532,7 +526,7 @@ ${(stage.inputs ?? "request: the requester's ask.").trim()}
 ${JSON.stringify({ request: state.request, ...(state.earlier && { earlier_task: state.earlier }), previous_stage_outputs: state.outputs, conversation: state.thread }, null, 2)}
 \`\`\`
 
-${current && state.linear ? `${issueSection(current, rereadCommand(state.linear))}\n\n` : ""}${uploads.length ? `## Linear attachments\n\nImages and files attached in Linear, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}${problemsSection(problems)}## Finish
+${current && origin ? `${issueSection(current, name, rereadCommand(origin))}\n\n` : ""}${uploads.length ? `## ${name} attachments\n\nImages and files attached in ${name}, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}${problemsSection(problems)}## Finish
 
 End your final reply with exactly one fenced \`json\` block:
 
@@ -730,22 +724,23 @@ export function decideStep({
 	return { next, gate: null, stop: false, message, options: null };
 }
 
-// A stage marked `creates: linear-sub-issues` turns its `steps` output into
-// sub-issues of the task's Linear issue, once per task: a rerun keeps the
-// ones it made. A GitHub-only task gets none, and its handoff lists the steps.
+// A stage marked `creates: steps` turns its `steps` output into sub-issues of
+// the item the task was asked on, once per task: a rerun keeps the ones it
+// made. A task whose origin can't hold them (a GitHub issue, until delivery step 4 of
+// specs/integrations.md) gets none, and its handoff lists the steps.
 export async function createSubIssues(
-	state: Pick<TaskState, "linear">,
+	{ origin }: Pick<TaskState, "origin">,
 	outputs: StageOutputs | undefined,
 	earlier: unknown,
 	create: CreateStepIssues = createStepIssues,
 ): Promise<unknown[] | { error: string } | undefined> {
 	if (Array.isArray(earlier) && earlier.length) return earlier;
 	const steps = (Array.isArray(outputs?.steps) ? outputs.steps : []).filter(isStep);
-	if (steps.length < 2 || !state.linear || DRY) return undefined;
+	if (steps.length < 2 || !origin?.ref || !origin.can?.steps || DRY) return undefined;
 	try {
-		return await create(state.linear, steps, outputs?.spec);
+		return await create(origin, steps, outputs?.spec);
 	} catch (e) {
-		console.log(`::warning::Creating Linear sub-issues failed: ${errorText(e)}`);
+		console.log(`::warning::Creating sub-issues in ${originName(origin)} failed: ${errorText(e)}`);
 		return { error: errorText(e) };
 	}
 }
@@ -754,17 +749,6 @@ const isStep = (s: unknown): s is StepInput =>
 	typeof s === "object" && s !== null && "title" in s && typeof s.title === "string" && Boolean(s.title.trim());
 
 // ---------- main ----------
-
-/**
- * The Linear agent session this run reports to. A run started from a session
- * (mention, delegation or reply) brings its own. Any other run (a GitHub
- * review, a console action) keeps the task's session, so its messages stay in
- * that session instead of becoming plain comments on the issue.
- */
-export const agentSessionFor = (
-	task: Partial<Task>,
-	saved: { state: Pick<TaskState, "agentSession"> } | null | undefined,
-): string | null => task.agentSession ?? saved?.state?.agentSession ?? null;
 
 export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? ""): Promise<void> {
 	const event = parse(GitHubEvent, JSON.parse(readFileSync(eventPath, "utf8")), `GitHub ${process.env.GITHUB_EVENT_NAME} event`);
@@ -805,10 +789,8 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 	} else {
 		state = {
 			issue: task.issue,
-			// A follow-up @factory on a finished task keeps its Linear link and
-			// sees what that task asked for and produced.
-			linear: task.linear ?? saved?.state.linear,
 			request: task.request,
+			// A follow-up on a finished task sees what that task asked for and produced.
 			...(saved && {
 				earlier: { request: saved.state.request, outputs: saved.state.outputs },
 			}),
@@ -822,10 +804,11 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		// Reuse the finished task's comment: readState only reads the first one.
 	}
 	const runUrl = process.env.FACTORY_RUN_URL ?? "local";
-	// Answer in the Linear thread that woke us; a new issue posts top-level.
-	state.linearThread = task.linearThread ?? null;
-	// An agent session gets activities instead of comments.
-	state.agentSession = agentSessionFor(task, saved);
+	// A follow-up on a finished task keeps its origin too, unless it came from another one.
+	const origin = originFor(task, saved?.state);
+	state.origin = origin;
+	/** Whether the requester follows the task in its origin, through the relay, and not on the tracking issue. */
+	const away = Boolean(origin.can?.converse);
 	// Saved before the stage runs: the reply is kept, and the task shows in the console (where it
 	// can be stopped), even if this run is stopped or dies. A task that isn't waiting or done then
 	// reads as a run that died, which the console offers to retry.
@@ -837,15 +820,15 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 	const outputs = (state.outputs ??= {});
 	state.cost_usd ??= 0;
 	const current = await currentIssue(state, task);
-	const uploads = await fetchLinearUploads(state, {}, current);
+	const uploads = await fetchAttachments(state, {}, current);
 	// Why the last attempt ended, for the stage this run retries: the first one only.
 	const problems = retried && !DRY ? await recentProblems(task.issue) : [];
 	if (problems.length) console.log(problemsLog(problems));
-	// Linear output goes through the control plane; with FEANOR_RELAY_URL unset the runner doesn't post.
+	// Output to the origin goes through the control plane; with FEANOR_RELAY_URL unset the runner doesn't post.
 	const viaRelay = Boolean(relayUrl()) && !DRY;
-	if (state.linear && !relayUrl() && !DRY)
+	if (away && !relayUrl() && !DRY)
 		console.log(
-			"::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to Linear for this task: the runner holds no Linear credential and reaches Linear only through the relay. Pass the relay's URL as the caller's relay-url input (the setup pull request from Add a project in the console does this), or set the FEANOR_RELAY_URL repository variable.",
+			`::warning::FEANOR_RELAY_URL is not set, so nothing will be posted to ${originName(origin)} for this task: the runner holds no credential for it and reaches it only through the relay. Pass the relay's URL as the caller's relay-url input (the setup pull request from Add a project in the console does this), or set the FEANOR_RELAY_URL repository variable.`,
 		);
 	const warnRelay = (e: unknown) => console.log(`::warning::Relay report failed: ${causeText(e)}`);
 	const warnMerge = (e: unknown) => console.log(`::warning::Merge check skipped: ${errorText(e)}`);
@@ -862,19 +845,19 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		const review = blueprint.stages[name]?.review;
 		return Boolean(blueprint.stages[next]?.review) || (review !== undefined && review.fix === next);
 	};
-	/** Posts a stage's message (to Linear through the relay, else on the issue) and adds it to the thread. */
+	/** Posts a stage's message (to the origin through the relay, else on the issue) and adds it to the thread. */
 	const post = async (name: string, message: string, { next, failed = false, stop, outputs: out, options }: PostOptions): Promise<void> => {
 		const text = `**Feanor · ${name}**\n\n${message}`;
-		// A Linear task talks only in Linear (no GitHub emails), and only when
+		// A task from elsewhere talks only there (no GitHub emails), and only when
 		// it needs the requester or is done. Other tasks get every stage here.
-		const posted = state.linear ? next === "wait" || next === "end" || stop : stop || !reviewing(name, next);
-		if (!state.linear) {
+		const posted = away ? next === "wait" || next === "end" || stop : stop || !reviewing(name, next);
+		if (!away) {
 			if (posted) comment(task.issue, text);
 		} else if (viaRelay) {
 			const act = activityFor({ failed: failed || stop, next, message, outputs: out, options });
-			await (state.agentSession
+			await (origin.session
 				? report("activity", { issue: task.issue, ...act })
-				: report("message", { issue: task.issue, text, thread: state.linearThread })
+				: report("message", { issue: task.issue, text, thread: origin.thread })
 			).catch(warnRelay);
 		}
 		thread.push({ from: `factory/${name}`, text: message, ...(posted ? {} : { unposted: true }) });
@@ -930,7 +913,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		const stage = blueprint.stages[name];
 		runs.push({ url: runUrl, stage: name });
 		if (!stage) throw new Error(`Blueprint has no stage "${name}"`);
-		if (viaRelay && state.agentSession)
+		if (viaRelay && away && origin.session)
 			await report("state", { issue: task.issue, stage: name, status: "running" }).catch(warnRelay);
 		let review: ReviewJob | null = null;
 		if (reviewer) {
@@ -956,7 +939,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			if (viaRelay)
 				await report(
 					"trace",
-					stepRecord({ issue: task.issue, linear: state.linear, stage: name, runUrl, settings, run: { text: "", cost: 0, failed: false, started_at: now, duration_ms: 0 }, next, gate: "budget" }),
+					stepRecord({ issue: task.issue, linear: linearRef(origin), stage: name, runUrl, settings, run: { text: "", cost: 0, failed: false, started_at: now, duration_ms: 0 }, next, gate: "budget" }),
 				).catch(warnRelay);
 			await post(name, stop.message, { next, stop: false, options: stop.options });
 			state.failed = null;
@@ -1017,7 +1000,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		await logRows(...stageFinished(task.issue, name, run, next, settings.model, decision.gate));
 		// Every finished run is traced, failed and gated ones included.
 		if (viaRelay)
-			await report("trace", stepRecord({ issue: task.issue, linear: state.linear, stage: name, runUrl, settings, run, next, gate: decision.gate })).catch(warnRelay);
+			await report("trace", stepRecord({ issue: task.issue, linear: linearRef(origin), stage: name, runUrl, settings, run, next, gate: decision.gate })).catch(warnRelay);
 
 		if (review) {
 			// A review's own outputs stay as they were when a merge stops it.
@@ -1026,7 +1009,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		}
 		const earlier = outputs[name]?.sub_issues;
 		const stageOutputs: StageOutputs = result?.outputs ?? {};
-		if (stage.creates === "linear-sub-issues" && !run.failed) {
+		if (stage.creates === "steps" && !run.failed) {
 			const sub = await createSubIssues(state, stageOutputs, earlier);
 			if (sub) stageOutputs.sub_issues = sub;
 		}

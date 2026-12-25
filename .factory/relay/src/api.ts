@@ -1,5 +1,5 @@
 // Console API: read task state and runs from GitHub, and send the factory's
-// console-* repository_dispatch events. The GitHub token stays in the Worker.
+// `factory-event` and `github-review` repository_dispatch events. The GitHub token stays in the Worker.
 //
 // Every request needs a console session (console-session.ts), from which `handleApi` builds the
 // request's one `user` access (data/user-access.ts) before any route runs. Repositories live under
@@ -18,7 +18,9 @@ import { BodyError, parseBody } from "./body.ts";
 import { readConsoleSession } from "./console-session.ts";
 import { appJwt, githubAuth } from "./config.ts";
 import { userAccess } from "./data/user-access.ts";
+import { originOf } from "./data/origins.ts";
 import { stepsFor } from "./data/tasks.ts";
+import { dispatchFor, dispatchRow } from "./dispatch.ts";
 import { errorText, StatusError } from "./errors.ts";
 import { errorData, log, logIn } from "./log.ts";
 import { handleProjects } from "./projects.ts";
@@ -54,6 +56,7 @@ import type { LogScope } from "./types/activity.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
 import type { FetchFn } from "./types/fetch.ts";
+import type { FactoryEvent, Origin } from "./types/integration.ts";
 
 const WORKFLOW_NAME = "factory";
 const ACTIVE = new Set(["queued", "in_progress", "waiting", "pending", "requested"]);
@@ -132,7 +135,7 @@ export function taskView(issue: IssueSummary, state: TaskState, activeRun: boole
 		status,
 		error,
 		stage,
-		source: state.linear ? "Linear" : "GitHub",
+		source: state.origin?.integration === "linear" ? "Linear" : "GitHub",
 		requester: field(state.request, "author")?.replace(/^@/, "") ?? null,
 		linearUrl: /^URL: (https:\/\/linear\.app\/\S+)/m.exec(state.request ?? "")?.[1] ?? null,
 		thread: state.thread ?? [],
@@ -301,7 +304,7 @@ async function listRuns(gh: GitHubClient, repo: string): Promise<WorkflowRun[]> 
 	return (d.workflow_runs ?? []).filter((r) => r.name === WORKFLOW_NAME || parseRunName(r.name));
 }
 
-/** Cancels the factory's active runs for `issue` in `repo`, except console-stop runs; returns how many. */
+/** Cancels the factory's active runs for `issue` in `repo`, returns how many. A stop's own run names no issue (`dispatchFor`), or is a `console-stop` from before that. */
 export async function cancelRuns(gh: GitHubClient, repo: string, issue: number | null): Promise<number> {
 	let cancelled = 0;
 	for (const run of await listRuns(gh, repo)) {
@@ -429,16 +432,17 @@ async function listRunViews(gh: GitHubClient, repo: string): Promise<RunView[]> 
 
 // ---------- actions ----------
 
-const ACTIONS: Record<string, string> = {
-	reply: "console-reply",
-	approve: "console-approve",
-	retry: "console-retry",
-	stop: "console-stop",
+const ACTIONS: Record<string, FactoryEvent["kind"]> = {
+	reply: "replied",
+	approve: "approved",
+	retry: "retry",
+	stop: "stop",
 };
 
 /** A console action's activity: where to log, and the IDs its rows get once the task is known. */
 interface ActionTrace {
 	env: Env;
+	access: Access;
 	scope: LogScope;
 }
 
@@ -449,19 +453,20 @@ function taskIds(task: TaskView): LogScope["ids"] {
 }
 
 /** Sends a console dispatch to `repo`, with its `dispatch.sent` or `dispatch.failed` row. */
-async function consoleDispatch(gh: GitHubClient, repo: string, issue: number, event_type: string, client_payload: Record<string, unknown>, trace: ActionTrace): Promise<void> {
+async function consoleDispatch(gh: GitHubClient, repo: string, issue: number, event_type: string, client_payload: Record<string, unknown>, trace: ActionTrace, event?: FactoryEvent["kind"]): Promise<void> {
+	const { name, data } = dispatchRow(event_type, event);
 	try {
 		await gh.send(`/repos/${repo}/dispatches`, { method: "POST", body: { event_type, client_payload } });
 	} catch (e) {
 		const status = e instanceof GitHubError ? e.upstream : undefined;
 		logIn(trace.env, trace.scope, {
 			kind: "dispatch.failed", level: "error", outcome: "failed",
-			message: `Couldn't dispatch ${event_type} to ${repo} #${issue}`,
-			data: { event_type, ...(status === undefined ? {} : { status }), error: errorText(e).slice(0, 300) },
+			message: `Couldn't dispatch ${name} to ${repo} #${issue}`,
+			data: { ...data, ...(status === undefined ? {} : { status }), error: errorText(e).slice(0, 300) },
 		});
 		throw e;
 	}
-	logIn(trace.env, trace.scope, { kind: "dispatch.sent", level: "info", outcome: "ok", message: `Dispatched ${event_type} to ${repo} #${issue}`, data: { event_type } });
+	logIn(trace.env, trace.scope, { kind: "dispatch.sent", level: "info", outcome: "ok", message: `Dispatched ${name} to ${repo} #${issue}`, data });
 }
 
 async function act(
@@ -469,6 +474,7 @@ async function act(
 	repo: string,
 	issue: number,
 	action: string,
+	kind: FactoryEvent["kind"],
 	body: ActionBody,
 	actor: string,
 	trace: ActionTrace,
@@ -490,8 +496,11 @@ async function act(
 	if (action === "stop" && task.status !== "running")
 		throw new ApiError(409, `#${issue} is not running.`);
 
-	await consoleDispatch(gh, repo, issue, ACTIONS[action] ?? action, { issue, actor, ...(action === "reply" ? { text } : {}) }, trace);
-	// Halt spend now; the console-stop run marks the state so nothing restarts.
+	// The task keeps the origin it has; the console is only where this was typed.
+	const origin: Origin = (await originOf(trace.access, trace.env.DB, repo, issue)) ?? { integration: "github", repo, issue, ref: String(issue), session: null, thread: null };
+	const { event_type, client_payload } = dispatchFor(trace.env, { kind, origin, via: "console", author: actor, text: action === "reply" ? text : "", attachments: [], item: null });
+	await consoleDispatch(gh, repo, issue, event_type, client_payload, trace, kind);
+	// Halt spend now; the stop's run marks the state so nothing restarts.
 	const cancelled = action === "stop" ? await cancelRuns(gh, repo, issue) : 0;
 	cache.delete(`${repo}:tasks`);
 	return { ok: true, cancelled };
@@ -764,20 +773,21 @@ export async function handleApi(
 		}
 
 		const action = rest[2] ?? "";
-		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 3 && (ACTIONS[action] || action === "review")) {
+		const kind = ACTIONS[action];
+		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 3 && (kind || action === "review")) {
 			const issue = Number(rest[1]);
 			if (!Number.isInteger(issue) || issue < 1) throw new ApiError(400, "Bad issue number.");
-			const trace: ActionTrace = { env, scope: { ctx, source: "console", ids: { repo, issue } } };
+			const trace: ActionTrace = { env, access, scope: { ctx, source: "console", ids: { repo, issue } } };
 			try {
 				let out: unknown;
-				if (action === "review") out = await sendReview(gh, repo, issue, trace);
+				if (!kind) out = await sendReview(gh, repo, issue, trace);
 				else {
 					// No body, or one that isn't JSON, is an empty one; JSON of the wrong shape is a 400.
 					let body: unknown = {};
 					try {
 						body = await request.json();
 					} catch {}
-					out = await act(gh, repo, issue, action, parseBody(ActionBody, body, "request body"), login, trace);
+					out = await act(gh, repo, issue, action, kind, parseBody(ActionBody, body, "request body"), login, trace);
 				}
 				logIn(env, trace.scope, { kind: "console.action", level: "info", outcome: "ok", message: `Console ${action} on ${repo} #${issue}`, data: { action } });
 				return json(out);

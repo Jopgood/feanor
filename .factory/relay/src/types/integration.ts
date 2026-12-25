@@ -56,10 +56,12 @@ export interface RequestItem {
 	author: string;
 }
 
-/** The one shape every integration's input becomes. `sendEvent` (src/factory-events.ts) dispatches it. */
+/** The one shape every integration's input becomes. `dispatchFor` (src/dispatch.ts) is its `factory-event` dispatch. */
 export interface FactoryEvent {
 	kind: "requested" | "replied" | "approved" | "retry" | "stop";
 	origin: Origin;
+	/** Where it was typed, when that isn't the origin: an integration's name, such as "console". */
+	via: string | null;
 	/** Who asked, by display name. */
 	author: string;
 	/** What they wrote; empty when the item itself is the request. */
@@ -146,6 +148,8 @@ export interface CurrentRequest {
 	url: string;
 	status: string | null;
 	comments: { author: string; createdAt: string; body: string }[];
+	/** The files its description and comments link to, that only the integration can fetch. */
+	attachments: string[];
 }
 
 // ---------- the activity log and the watchdog ----------

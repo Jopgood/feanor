@@ -21,10 +21,14 @@ on:
 jobs:
   # Writes `stopped` into the task state; the console cancels the Actions run itself.
   stop:
-    if: github.event_name == 'repository_dispatch' && github.event.action == 'console-stop'
+    # `console-stop` is what a relay from before `factory-event` sends.
+    if: >-
+      github.event_name == 'repository_dispatch' &&
+      (github.event.action == 'console-stop' ||
+        (github.event.action == 'factory-event' && github.event.client_payload.kind == 'stop'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # console-stop gets its own group so it doesn't queue behind the run it stops.
+    # A stop gets its own group so it doesn't queue behind the run it stops.
     concurrency:
       group: factory-stop-${{ github.run_id }}
       cancel-in-progress: false
@@ -96,7 +100,8 @@ jobs:
         github.event.comment.user.type != 'Bot' &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
       (github.event_name == 'repository_dispatch' &&
-        github.event.action != 'console-stop')
+        github.event.action != 'console-stop' &&
+        !(github.event.action == 'factory-event' && github.event.client_payload.kind == 'stop'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     # One task per issue at a time; queued events run after the current one.
@@ -111,7 +116,7 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       # The control plane's URL: the repository variable, else the caller's relay-url input.
-      # The runner posts to Linear only through it.
+      # The runner reaches a task's origin, such as Linear, only through it.
       FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL || inputs.relay-url }}
       FACTORY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:

@@ -109,7 +109,7 @@ describe("schemas/state.ts", () => {
 		assert.equal(saved?.commentId, 7467838606);
 		assert.equal(saved?.state.issue, 96);
 		assert.equal(saved?.state.next, "implement");
-		assert.equal(saved?.state.agentSession, "1f3f509f-4169-4f3d-b317-a948735ba62f");
+		assert.equal(saved?.state.origin?.session, "1f3f509f-4169-4f3d-b317-a948735ba62f");
 		const extra = parse(TaskState, { ...saved?.state, addedLater: { x: 1 } }, "state");
 		assert.deepEqual(extra.addedLater, { x: 1 });
 	});
@@ -162,7 +162,7 @@ describe("schemas/blueprint.ts", () => {
 		assert.equal(f.blueprint, undefined);
 		const b = parse(RunnableBlueprint, yaml("../presets/pipeline.yaml"), "presets/pipeline.yaml");
 		assert.equal(b.start.to, "triage");
-		assert.equal(b.stages.breakdown?.creates, "linear-sub-issues");
+		assert.equal(b.stages.breakdown?.creates, "steps");
 		assert.equal(parse(RunnableBlueprint, yaml("../presets/bare.yaml"), "presets/bare.yaml").stages.bare?.model, "opus");
 		assert.equal(parse(WorkerMeta, front("../workers/builder/worker.md"), "worker").model, "opus");
 		assert.equal(parse(WorkerMeta, front("../workers/foreman/worker.md"), "worker").agentType, "FOREMAN");

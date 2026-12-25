@@ -17,7 +17,7 @@ import { handleApi } from "../../.factory/relay/src/api.ts";
 import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-session.ts";
 import { d1, fakeR2 } from "../../.factory/relay/src/testing.ts";
 import { writeState } from "../../.factory/runner/state.ts";
-import type { TaskState } from "../../.factory/runner/schemas/state.ts";
+import type { TaskOrigin, TaskState } from "../../.factory/runner/schemas/state.ts";
 import type { Env } from "../../.factory/relay/src/types/env.ts";
 import type { AuthFn } from "../../.factory/relay/src/types/config.ts";
 import { seedActivity } from "./activity.ts";
@@ -31,6 +31,8 @@ const FACTORY: Record<string, string> = { [FEANOR]: join(fileURLToPath(import.me
 const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
 const run = (n: number, repo: string = FEANOR): string => `https://github.com/${repo}/actions/runs/${n}`;
 
+/** A Linear task's origin. */
+const inLinear = (ref: string): TaskOrigin => ({ integration: "linear", displayName: "Linear", can: { converse: true, reread: true, steps: true }, ref, session: `sess-${ref}`, thread: null });
 const state = (o: TaskState): TaskState => ({ outputs: {}, runs: [], thread: [], cost_usd: 1.2, waiting: null, ...o });
 const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
@@ -38,7 +40,7 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 		title: "1px border gap where the tab bar meets the sidebar",
 		min: 4,
 		state: state({
-			issue: 9, linear: "l9", next: "spec", waiting: "spec",
+			issue: 9, origin: inLinear("l9"), next: "spec", waiting: "spec",
 			request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-9/border-gap\ntitle: JOP-9 border gap",
 			outputs: { triage: { goal: "Change", complexity: "Small, one open choice", spec_pr: "https://github.com/Jopgood/feanor/pull/5" } },
 			runs: [{ url: run(901), stage: "triage" }, { url: run(902), stage: "spec" }],
@@ -69,7 +71,7 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 10, title: "Opening a comment thread replaces the note with an error", min: 1440,
 		state: state({
-			issue: 10, linear: "l10", done: true, next: "end", request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-10/x",
+			issue: 10, origin: inLinear("l10"), done: true, next: "end", request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-10/x",
 			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/12" }, handoff: {} },
 			runs: [{ url: run(1001), stage: "triage" }, { url: run(1002), stage: "implement" }],
 			thread: [{ from: "factory/handoff", text: "Delivered: **PR #12** is ready for review." }],
@@ -78,7 +80,7 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 2, title: 'Add "Copy folder path" to sidebar folder menus', min: 2880,
 		state: state({
-			issue: 2, linear: "l2", done: true, next: "end", request: "author: James",
+			issue: 2, origin: inLinear("l2"), done: true, next: "end", request: "author: James",
 			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/13" } }, runs: [{ url: run(201), stage: "triage" }],
 			thread: [{ from: "factory/handoff", text: "Delivered." }],
 		}),
@@ -99,7 +101,7 @@ const markyIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 3, title: "Tables lose their alignment row on export", min: 12,
 		state: state({
-			issue: 3, linear: "l3", next: "implement", waiting: "triage",
+			issue: 3, origin: inLinear("l3"), next: "implement", waiting: "triage",
 			request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-30/tables\ntitle: JOP-30 Tables lose alignment",
 			runs: [{ url: run(301, MARKY), stage: "triage" }],
 			thread: [{ from: "factory/triage", text: "Is the alignment row meant to survive a **copy as HTML** too, or only Markdown export?" }],
@@ -194,15 +196,17 @@ function pullRequests(path: string, url: string): Response | null {
 
 // What the runner would do with each console event, in miniature.
 function dispatched({ issues, runs }: FixtureRepo, { event_type, client_payload: p }: Dispatch): void {
-	const i = issues.find((x) => x.number === p.issue);
-	if (!i) throw new Error(`No fixture issue #${p.issue}`);
+	// A stop names its task only in the origin (dispatch.ts).
+	const number = p.issue ?? p.origin?.issue;
+	const i = issues.find((x) => x.number === number);
+	if (!i) throw new Error(`No fixture issue #${number}`);
 	const s = i.state;
-	if (event_type === "console-stop") { s.stopped = true; return; }
+	if (p.kind === "stop") { s.stopped = true; return; }
 	if (event_type === "github-review") p.text = `review ${p.review} on PR #${p.pr} from ${p.reviewer}`;
-	(s.thread ??= []).push({ from: "requester", text: `${p.actor ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${event_type === "console-approve" ? "approved" : (p.text ?? "retry")}` });
+	(s.thread ??= []).push({ from: "requester", text: `${p.author ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${p.kind === "approved" ? "approved" : p.text || "retry"}` });
 	s.waiting = null; s.failed = null; s.stopped = false;
 	i.min = 0;
-	runs.unshift({ id: 9000 + runs.length, name: `factory #${p.issue} ${event_type}`, status: "in_progress", min: 0 });
+	runs.unshift({ id: 9000 + runs.length, name: `factory #${number} ${event_type}`, status: "in_progress", min: 0 });
 }
 
 async function github(url: string, init: RequestInit = {}): Promise<Response> {
@@ -265,7 +269,7 @@ if (!process.env.FIXTURES_EMPTY) {
 		issues.map((i) => ({
 			repo,
 			issue: i.number,
-			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state.request ?? "")?.[1] ?? (i.state.linear ? `JOP-${i.number}` : null),
+			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state.request ?? "")?.[1] ?? (i.state.origin?.integration === "linear" ? `JOP-${i.number}` : null),
 			org: ORG,
 			running: !i.state.waiting && !i.state.failed && !i.state.done,
 		})),

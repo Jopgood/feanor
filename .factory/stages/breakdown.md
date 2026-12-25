@@ -11,4 +11,4 @@ The requester approved a spec whose Delivery section has more than one step. Tur
 
 The runner creates the sub-issues after you finish, each blocked by the one before, and the handoff tells the requester. Leave `message` empty.
 
-Never create, edit or close issues yourself, in Linear or on GitHub.
+Never create, edit or close issues yourself, on GitHub or where the task was asked.

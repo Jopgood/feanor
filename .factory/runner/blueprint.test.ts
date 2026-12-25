@@ -61,7 +61,10 @@ test("presets: with no blueprint the repository gets today's pipeline", () => {
 	assert.equal(bp?.start?.to, "triage");
 	assert.deepEqual(Object.keys(bp?.stages ?? {}), ["triage", "spec", "implement", "review", "breakdown", "handoff"]);
 	assert.deepEqual(routes(bp?.stages?.spec ?? {}).map((r) => r.stage), ["implement", "breakdown", "spec"]);
-	assert.equal(bp?.stages?.breakdown?.creates, "linear-sub-issues");
+	assert.equal(bp?.stages?.breakdown?.creates, "steps");
+	// A repository's own blueprint may still use the old name.
+	const old = load("name: mine\nblueprint: { stages: { breakdown: { creates: linear-sub-issues } } }\n").factory.blueprint;
+	assert.equal(old?.stages?.breakdown?.creates, "steps");
 });
 
 test("presets: one line switches to bare, a single opus stage that routes only to end", () => {

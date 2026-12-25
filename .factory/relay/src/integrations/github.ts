@@ -52,6 +52,7 @@ export function eventOf(name: string | null, json: unknown): FactoryEvent | null
 	const event = (kind: FactoryEvent["kind"], repo: string, i: IssuesEvent["issue"], author: string, text: string): FactoryEvent => ({
 		kind,
 		origin: { integration: "github", repo: repo.toLowerCase(), issue: i.number, ref: String(i.number), session: null, thread: null },
+		via: null,
 		author,
 		text,
 		attachments: [],
