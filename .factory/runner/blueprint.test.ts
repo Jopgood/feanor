@@ -59,7 +59,7 @@ test("presets: with no blueprint the repository gets today's pipeline", () => {
 	const bp = load("name: mine\n").factory.blueprint;
 	assert.equal(bp?.preset, "pipeline");
 	assert.equal(bp?.start?.to, "triage");
-	assert.deepEqual(Object.keys(bp?.stages ?? {}), ["triage", "spec", "implement", "breakdown", "handoff"]);
+	assert.deepEqual(Object.keys(bp?.stages ?? {}), ["triage", "spec", "implement", "review", "breakdown", "handoff"]);
 	assert.deepEqual(routes(bp?.stages?.spec ?? {}).map((r) => r.stage), ["implement", "breakdown", "spec"]);
 	assert.equal(bp?.stages?.breakdown?.creates, "linear-sub-issues");
 });
@@ -68,7 +68,7 @@ test("presets: one line switches to bare, a single opus stage that routes only t
 	const def = load("name: mine\nblueprint: { preset: bare }\n");
 	const bp = RunnableBlueprint.parse(def.factory.blueprint);
 	assert.equal(bp.start.to, "bare");
-	assert.deepEqual(Object.keys(bp.stages), ["bare"]);
+	assert.deepEqual(Object.keys(bp.stages), ["bare", "review"]);
 	const stage = bp.stages.bare ?? {};
 	assert.deepEqual(routes(stage), [{ stage: "end", when: "" }]);
 	assert.equal(chooseNext(stage, { next: "end" }), "end");

@@ -68,6 +68,12 @@ export async function* readLines(file: string): AsyncGenerator<string> {
 const held = new Set<string>();
 const TOKENS_FILE = "held-tokens";
 
+/** The file the run's tokens are kept in for the final workflow step, or null outside a job that keeps artifacts. */
+export function heldTokensFile(env: Env): string | null {
+	const dir = jobTraceDir(env);
+	return dir && join(dir, TOKENS_FILE);
+}
+
 /** Remembers a GitHub token the run was given, in memory and for the final workflow step. */
 export function holdToken(token: string, env: Env = process.env, log: Log = console.log): void {
 	if (held.has(token)) return;
@@ -82,10 +88,10 @@ export function holdToken(token: string, env: Env = process.env, log: Log = cons
 	}
 }
 
-/** Every GitHub token the run has held: this process's, and those in the trace folder. */
-export function heldTokens(dir: string): string[] {
-	const file = join(dir, TOKENS_FILE);
-	const saved = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+/** Every GitHub token the run has held: this process's, and those in the trace folder when it's given. */
+export function heldTokens(dir?: string): string[] {
+	const file = dir === undefined ? null : join(dir, TOKENS_FILE);
+	const saved = file && existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 	return [...new Set([...held, ...saved])];
 }
 

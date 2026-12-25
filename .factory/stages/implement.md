@@ -21,4 +21,4 @@ Report the "Impact" and "Rollback cost" as sectioned headings in the PR, with a 
 
 After pushing, wait for the pull request's checks with `gh pr checks <pr> --watch`. If none appear, start the repo's CI workflow with `gh workflow run <workflow> --ref <branch>` and watch again. Fix any failure and push until they pass, or say in the pull request why one can't pass.
 
-When the checks pass and the work is complete, mark the pull request ready for review with `gh pr ready <pr>`. Leave it as a draft when anything is unfinished or a check can't pass, and say why in the handoff.
+When the checks pass and the work is complete, mark the pull request ready for review with `gh pr ready <pr>`, unless a review follows this stage: the runner then marks it ready when the review ends. Leave it as a draft when anything is unfinished or a check can't pass, and say why in the handoff.

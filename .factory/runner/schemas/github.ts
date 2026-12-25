@@ -86,6 +86,23 @@ export const PullRequest = z.looseObject({
 	head: z.looseObject({ ref: z.string().optional() }).optional(),
 });
 
+/** `gh api repos/…/pulls/N` for a review stage: what it reviews. */
+export const ReviewedPull = z.looseObject({
+	number: z.number(),
+	state: z.string(),
+	draft: z.boolean().optional(),
+	title: z.string(),
+	body: z.string().nullish(),
+	html_url: z.string(),
+	base: z.looseObject({ ref: z.string().min(1), repo: z.looseObject({ default_branch: z.string().min(1) }) }),
+});
+export type ReviewedPull = z.infer<typeof ReviewedPull>;
+
+/** A pull request's review: the answer to `POST repos/…/pulls/N/reviews`, and one row of the list. */
+export const PostedReview = z.looseObject({ html_url: z.string(), body: z.string().nullish() });
+/** `gh api --paginate --slurp repos/…/pulls/N/reviews`. */
+export const PostedReviewPages = z.array(z.array(PostedReview));
+
 /** `gh api repos/…/pulls/N/reviews/M`. */
 export const Review = z.looseObject({ body: z.string().nullish() });
 
