@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { saveWorkspace } from "./config.ts";
-import { consoleCookie, handleConsoleAuth, readConsoleSession } from "./console-auth.ts";
+import { saveWorkspace } from "./integrations/linear/config.ts";
+import { handleConsoleAuth } from "./console-auth.ts";
+import { consoleCookie, readConsoleSession } from "./console-session.ts";
 import { d1, mockFetch, testEnv } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 import type { FetchFn } from "./types/fetch.ts";

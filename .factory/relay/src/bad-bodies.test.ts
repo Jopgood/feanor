@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { clearCache, handleApi } from "./api.ts";
-import { consoleCookie, readConsoleSession } from "./console-auth.ts";
+import { consoleCookie, readConsoleSession } from "./console-session.ts";
 import { clearVisibleCache } from "./data/user-access.ts";
 import relay from "./index.ts";
 import { d1, reply, rowsDb, testEnv } from "./testing.ts";
@@ -58,7 +58,7 @@ test("/linear-agent: a signed body of the wrong shape is 400 naming the path; un
 	const post = (signature: string) =>
 		relay.fetch(
 			new Request("https://relay.example/linear-agent", { method: "POST", body, headers: { "linear-signature": signature } }),
-			{ ...testEnv({ LINEAR_AGENT_WEBHOOK_SECRET: "whsec" }), DB: d1() },
+			{ ...testEnv({ LINEAR_CLIENT_ID: "lid", LINEAR_AGENT_WEBHOOK_SECRET: "whsec" }), DB: d1() },
 		);
 	const bad = await post(hmacHex("whsec", body));
 	assert.equal(bad.status, 400);

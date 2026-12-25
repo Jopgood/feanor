@@ -240,7 +240,7 @@ test("a review's dispatch is tagged with where its task came from", async (t) =>
 
 	// A lookup that fails is a warning; the review still goes to its task.
 	const broken = env();
-	broken.DB.raw.exec("DROP TABLE sessions");
+	broken.DB.raw.exec("DROP TABLE task_origins");
 	const calls = mockGithub(t, { issues });
 	assert.equal((await post(broken, payload())).status, 202);
 	assert.equal(dispatches(calls).length, 1);

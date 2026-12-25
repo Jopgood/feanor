@@ -48,6 +48,9 @@ export const Issues = z.array(Issue.extend({ number: z.number() }));
 /** `POST /repos/:repo/issues`. */
 export const CreatedIssue = z.looseObject({ number: z.number(), html_url: z.string() });
 
+/** The same, with the ID `POST /repos/:repo/issues/:n/sub_issues` takes. */
+export const CreatedSubIssue = CreatedIssue.extend({ id: z.number() });
+
 /** `GET /repos/:repo/issues/:n/comments`. */
 export const IssueComments = z.array(z.looseObject({ id: z.number(), body: z.string().nullish() }));
 

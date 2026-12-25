@@ -55,7 +55,7 @@ export function accessWhere(access: Access): Sql {
 	};
 }
 
-/** The filter for a table whose rows all have a repository (`steps`, `budgets`, `sessions`, `installations`, `links`), on `column`, without case. */
+/** The filter for a table whose rows all have a repository (`steps`, `budgets`, `installations`, `routes`, `task_origins`), on `column`, without case. */
 export function repoWhere(access: Access, column = "repo"): Sql {
 	if (access.kind === "system") return { sql: "1 = 1", params: [] };
 	if (access.kind === "run") return { sql: `lower(${column}) = ?`, params: [access.repo] };

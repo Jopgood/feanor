@@ -41,8 +41,9 @@ test("a system access is made only by the entry points (index.ts), logging (log.
 	assert.deepEqual(offenders(sources(), (src, f) => !inData(f) && !f.startsWith("types/") && /kind:\s*"system"/.test(src)), []);
 });
 
+const INTEGRATION_TABLES = /\b(links|workspaces|sessions|connections|routes|task_origins|step_tasks)\b/;
 test("deciding access reads no integration's table", () => {
-	assert.deepEqual(offenders(["data/access.ts", "data/user-access.ts"], (src) => /\b(links|workspaces)\b/.test(src)), []);
+	assert.deepEqual(offenders(["data/access.ts", "data/user-access.ts"], (src) => INTEGRATION_TABLES.test(src)), []);
 });
 
 test("the guard catches what it guards against", () => {
@@ -50,5 +51,5 @@ test("the guard catches what it guards against", () => {
 	assert.ok(strip('env.DB.prepare("SELECT 1")').includes("prepare("));
 	assert.ok(!strip("// prepare( in a comment").includes("prepare("));
 	assert.ok(/\bsystemAccess\(/.test(strip('handle(systemAccess("x"))')));
-	assert.ok(/\b(links|workspaces)\b/.test("SELECT * FROM links"));
+	assert.ok(INTEGRATION_TABLES.test("SELECT * FROM links") && INTEGRATION_TABLES.test("SELECT * FROM routes"));
 });

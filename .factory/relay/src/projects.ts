@@ -20,11 +20,11 @@ import { decrypt } from "./crypto.ts";
 import { canSee } from "./data/access.ts";
 import { withInstalledRepo } from "./data/user-access.ts";
 import { installationId } from "./data/installations.ts";
-import { deleteLinks, linkAt, linkedRepos, linksOf, otherOrgLinkCount, saveLink } from "./data/linear.ts";
+import { deleteRoutes, findConnection, otherAccountRoutes, repoForScope, routedRepos, routesOf, saveRoute } from "./data/connections.ts";
 import { errorText, signInAgain, StatusError } from "./errors.ts";
 import { errorData, log } from "./log.ts";
 import { installationInfo, installationSettingsUrl, permissionGaps } from "./github-app.ts";
-import { teamsOf } from "./linear-teams.ts";
+import { integrations } from "./integrations/index.ts";
 import { LinkBody, MergeBody, SECRET_NAMES, SecretBody } from "./schemas/api.ts";
 import type { ConsoleSession } from "./schemas/cookies.ts";
 import {
@@ -38,6 +38,7 @@ import {
 import { mergeSetupPr, openTemplatePr, setupPrState } from "./setup-pr.ts";
 import type { UserAccess } from "./types/access.ts";
 import type { Env } from "./types/env.ts";
+import type { ConnectionKey, Scope } from "./types/integration.ts";
 import type { PermissionGaps } from "./types/permissions.ts";
 import type { ProjectDeps, ProjectInstallation, ProjectRepo, ProjectState, Step } from "./types/projects.ts";
 
@@ -128,7 +129,7 @@ async function checkManage(env: Env, access: UserAccess, user: Pick<ConsoleSessi
 async function listProjects(env: Env, session: ConsoleSession, access: UserAccess, deps: ProjectDeps) {
 	const token = await userToken(env, session);
 	const mine = await ghGet(deps, token, "/user/installations?per_page=100", UserInstallationList, true);
-	const linked = new Set(await linkedRepos(access, env.DB));
+	const linked = new Set(await routedRepos(access, env.DB));
 	const installations: ProjectInstallation[] = mine.installations.map((i) => ({
 		id: i.id,
 		account: i.account?.login ?? null,
@@ -179,15 +180,15 @@ async function projectState(env: Env, session: ConsoleSession, access: UserAcces
 	const [setup, secret, links, others] = await Promise.all([
 		step("the setup pull request", () => setupPrState(env, access, repo, origin, deps.auth), report),
 		step("the secret", () => secretState(env, access, repo, permissions, deps), report),
-		session.org ? linksOf(access, env.DB, session.org, repo) : Promise.resolve([]),
-		otherOrgLinkCount(access, env.DB, session.org, repo),
+		session.org ? linksOf(env, access, session.org, repo) : Promise.resolve([]),
+		otherAccountRoutes(access, env.DB, LINKED, session.org, repo),
 	]);
 	return {
 		repo,
 		installationId,
 		permissions,
 		linear: { org: session.org ?? null },
-		links: links.map((l) => ({ team: l.linear_team_id, project: l.linear_project_id })),
+		links,
 		otherOrgLinks: others,
 		setup,
 		secret,
@@ -207,29 +208,50 @@ async function secretState(env: Env, access: UserAccess, repo: string, permissio
 
 // ---------- link and unlink (behaviors 5 and 11) ----------
 
+/**
+ * The integration these routes link, by its team and project. They name one until the Integrations
+ * page replaces them (specs/integrations.md, step 3).
+ */
+const LINKED = "linear";
+const account = (org: string): ConnectionKey => ({ integration: LINKED, account: org });
+
+/** `repo`'s routes from workspace `org`, as these routes show them: a scope is `<team>` or `<team>/<project>`. */
+async function linksOf(env: Env, access: UserAccess, org: string, repo: string): Promise<{ team: string; project: string }[]> {
+	return (await routesOf(access, env.DB, account(org), repo)).map(({ scope }) => {
+		const [team = "", project = ""] = scope.split("/");
+		return { team, project };
+	});
+}
+
+/** What workspace `org` can route, or null when it hasn't added Feanor. */
+async function scopesOf(env: Env, org: string): Promise<Scope[] | null> {
+	const connection = await findConnection(env.DB, account(org));
+	return connection && ((await integrations(env).get(LINKED)?.scopes?.(env, connection)) ?? null);
+}
+
 async function link(env: Env, session: ConsoleSession, access: UserAccess, repo: string, body: unknown): Promise<Response> {
 	const b = parseBody(LinkBody, body, "request body");
 	const org = session.org;
 	if (!org) throw new StatusError(409, "Connect Linear first.");
-	const teams = await teamsOf(env, org);
+	const teams = await scopesOf(env, org);
 	if (!teams) throw new StatusError(409, "Add Feanor to this Linear workspace first.");
 	const project = b.project ?? "";
 	const team = teams.find((t) => t.id === b.team);
-	if (!team || (project && !team.projects.nodes.some((p) => p.id === project))) throw new StatusError(400, "Unknown team or project.");
-	const current = await linkAt(access, env.DB, org, b.team, project);
+	const scope = project ? team?.children.find((c) => c.id === `${b.team}/${project}`) : team;
+	if (!scope) throw new StatusError(400, "Unknown team or project.");
+	const linkedTo = await repoForScope(access, env.DB, account(org), [scope.id]);
+	const moves = linkedTo !== null && linkedTo.toLowerCase() !== repo;
 	// One repository per team or project: moving a link needs the user's say-so.
-	if (current && current.repo.toLowerCase() !== repo && b.confirm !== true)
-		return json({ error: `This is linked to ${current.repo}. Move the link from ${current.repo} to ${repo}?`, linkedTo: current.repo }, 409);
-	await saveLink(access, env.DB, org, b.team, project, repo);
-	const links = await linksOf(access, env.DB, org, repo);
-	return json({ links: links.map((l) => ({ team: l.linear_team_id, project: l.linear_project_id })), moved: current && current.repo.toLowerCase() !== repo ? current.repo : null });
+	if (moves && b.confirm !== true) return json({ error: `This is linked to ${linkedTo}. Move the link from ${linkedTo} to ${repo}?`, linkedTo }, 409);
+	await saveRoute(access, env.DB, account(org), scope.id, repo);
+	return json({ links: await linksOf(env, access, org, repo), moved: moves ? linkedTo : null });
 }
 
 async function unlink(env: Env, session: ConsoleSession, access: UserAccess, repo: string): Promise<Response> {
 	const org = session.org;
 	if (!org) throw new StatusError(409, "Connect Linear first.");
-	const deleted = await deleteLinks(access, env.DB, org, repo);
-	return json({ deleted, otherOrgLinks: await otherOrgLinkCount(access, env.DB, org, repo) });
+	const deleted = await deleteRoutes(access, env.DB, account(org), repo);
+	return json({ deleted, otherOrgLinks: await otherAccountRoutes(access, env.DB, LINKED, org, repo) });
 }
 
 // ---------- the Claude secret (behavior 7) ----------
@@ -257,14 +279,14 @@ async function setSecret(env: Env, access: UserAccess, repo: string, body: unkno
 
 async function linearTeams(env: Env, session: ConsoleSession, ctx: ExecutionContext | undefined): Promise<Response> {
 	if (!session.org) return json({ org: null, installed: false, teams: [] });
-	const teams = await teamsOf(env, session.org).catch((e: unknown) => {
+	const teams = await scopesOf(env, session.org).catch((e: unknown) => {
 		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", integration: "linear", account: session.org, message: "Couldn't read the Linear teams", data: errorData("linear teams", e) });
 		throw new StatusError(502, "Couldn't read the Linear teams.");
 	});
 	return json({
 		org: session.org,
 		installed: teams !== null,
-		teams: (teams ?? []).map((t) => ({ id: t.id, name: t.name, key: t.key, projects: t.projects.nodes.map((p) => ({ id: p.id, name: p.name })) })),
+		teams: (teams ?? []).map((t) => ({ id: t.id, name: t.name, key: t.key, projects: t.children.map((p) => ({ id: p.id.slice(t.id.length + 1), name: p.name })) })),
 	});
 }
 

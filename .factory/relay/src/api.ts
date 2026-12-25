@@ -1,7 +1,7 @@
 // Console API: read task state and runs from GitHub, and send the factory's
 // console-* repository_dispatch events. The GitHub token stays in the Worker.
 //
-// Every request needs a console session (console-auth.ts), from which `handleApi` builds the
+// Every request needs a console session (console-session.ts), from which `handleApi` builds the
 // request's one `user` access (data/user-access.ts) before any route runs. Repositories live under
 // `/api/repos/:owner/:repo/...`; a repository not in `access.repos` is a 404, for reads and actions
 // alike. `/api/tasks?scope=all` fans out over them.
@@ -15,7 +15,7 @@ import { readState, runEntries } from "../../runner/state.ts";
 import { parse as parseYaml } from "../../runner/yaml.ts";
 import { activityApi } from "./activity-api.ts";
 import { BodyError, parseBody } from "./body.ts";
-import { readConsoleSession } from "./console-auth.ts";
+import { readConsoleSession } from "./console-session.ts";
 import { appJwt, githubAuth } from "./config.ts";
 import { userAccess } from "./data/user-access.ts";
 import { stepsFor } from "./data/tasks.ts";

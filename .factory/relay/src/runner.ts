@@ -1,17 +1,18 @@
 // `POST /runner/*` (hosted mode): the runner reports stage output here with a
 // GitHub Actions OIDC token. The token is verified against GitHub's JWKS and
-// its `repository` claim picks the Linear agent session to post to; the repo
-// holds no Linear credential.
+// its `repository` claim picks the task to post to; the repo holds no
+// integration's credential. What a route says goes to the task's origin through
+// its integration (src/integrations/index.ts).
 //
-//   /runner/message   {issue, text, thread?}   a comment on the task's Linear issue
-//   /runner/activity  {issue, type, body, options?}  an activity in the task's agent session
+//   /runner/message   {issue, text, thread?}   a comment on the task's item in its origin (a Linear issue)
+//   /runner/activity  {issue, type, body, options?}  a message in the task's conversation there (an agent session)
 //   /runner/activity  {issue, kind, …}       one activity-log row about the run (runner-activity.ts)
 //   GET /runner/activity?issue=<tracking issue>   the task's recent activity rows (runner-activity.ts)
-//   /runner/state     {issue, stage, status}   a progress thought in the session
+//   /runner/state     {issue, stage, status}   a progress note in it
 //   /runner/sub-issues {issue, spec?, steps}   one sub-issue per step under the parent, each blocked by the one before
 //   /runner/token     {}                       a short-lived GitHub App installation token for the calling repository only
-//   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token
-//   GET /runner/issue?id=<Linear issue id>   the task's issue now: title, description, status, latest comments (issue.ts)
+//   GET /runner/attachment?url=<Linear upload URL>   the file, fetched with the workspace's app token (`attachment`)
+//   GET /runner/issue?id=<Linear issue id>   the task's issue now: title, description, status, latest comments (`reread`)
 //   /runner/trace     StepRecord               one finished run of a stage, stored in D1 (steps.ts)
 //   GET /runner/steps?issue=<tracking issue>   the task's step records and budget raise (steps.ts)
 //   /runner/spans     TraceSpans               one stage run's trace, stored in D1 (traces.ts)
@@ -25,25 +26,24 @@
 // caller template runs on. A valid token from any other workflow gets 403; a missing or bad one 401.
 import { selectOptions } from "../../runner/activity.ts";
 import { parse, SchemaError } from "../../runner/schemas/parse.ts";
-import { BodyError, parseBody } from "./body.ts";
-import { agentConfig, installationToken, workspaceFor } from "./config.ts";
+import { parseBody } from "./body.ts";
+import { installationToken } from "./config.ts";
 import { AccessError, runAccess } from "./data/access.ts";
-import { linkedOrg } from "./data/linear.ts";
-import { agentSessionOf } from "./data/sessions.ts";
-import { handleIssue } from "./issue.ts";
+import { originOf } from "./data/origins.ts";
+import { StatusError } from "./errors.ts";
+import { integrations } from "./integrations/index.ts";
 import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
 import { errorData, logIn, withIds } from "./log.ts";
-import { gql, postActivity } from "./linear-agent.ts";
 import { handleReview, handleReviews } from "./reviews.ts";
-import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState } from "./schemas/runner.ts";
+import { RunnerActivity, RunnerBody, RunnerMessage, RunnerState, SubIssuesBody } from "./schemas/runner.ts";
 import { JwtHeader, Jwks, OidcClaims } from "./schemas/runner-token.ts";
 import type { Jwk } from "./schemas/runner-token.ts";
 import { handleBudget, handleSteps, handleTrace } from "./steps.ts";
-import { handleSubIssues } from "./sub-issues.ts";
 import { handleSpans, handleTranscript } from "./traces.ts";
 import type { RunAccess } from "./types/access.ts";
 import type { LogScope } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
+import type { CallContext, Integration, Origin, OutboundMessage } from "./types/integration.ts";
 
 const ISSUER = "https://token.actions.githubusercontent.com";
 const JWKS_URL = `${ISSUER}/.well-known/jwks`;
@@ -96,48 +96,68 @@ export async function verifyOidc(
 	}
 }
 
-const UPLOADS = "https://uploads.linear.app/";
-export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-
-async function handleAttachment(request: Request, env: Env, scope: LogScope, access: RunAccess): Promise<Response> {
-	const url = new URL(request.url).searchParams.get("url") ?? "";
-	let u: URL;
+/** A posted body as JSON, or a 400. */
+function jsonOf(body: string): unknown {
 	try {
-		u = new URL(url);
+		return JSON.parse(body);
 	} catch {
-		return text("bad request", 400);
+		throw new StatusError(400, "bad request");
 	}
-	if (!url.startsWith(UPLOADS) || u.origin !== "https://uploads.linear.app" || u.username || u.password)
-		return text("only Linear upload URLs are fetched", 400);
-	const link = await linkedOrg(access, env.DB, access.repo);
-	const cfg = link && (await agentConfig(env, link.linear_org_id));
-	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 403);
-	let r: Response;
-	try {
-		r = await fetch(u, { headers: { Authorization: `Bearer ${cfg.appToken}` } });
-	} catch (e) {
-		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't fetch a Linear attachment for the runner", data: errorData("runner attachment", e) });
-		return text("linear fetch failed", 502);
-	}
-	if (!r.ok) return text(`linear returned ${r.status}`, r.status === 404 ? 404 : 502);
-	const declared = Number(r.headers.get("content-length"));
-	if (declared > MAX_ATTACHMENT_BYTES) {
-		await r.body?.cancel();
-		return text("attachment too large", 413);
-	}
-	// Without a declared length, stop the stream once it passes the cap.
-	let seen = 0;
-	const cap = new TransformStream<Uint8Array, Uint8Array>({
-		transform(chunk, ctl) {
-			seen += chunk.byteLength;
-			if (seen > MAX_ATTACHMENT_BYTES) ctl.error(new Error("attachment too large"));
-			else ctl.enqueue(chunk);
-		},
-	});
-	return new Response(r.body?.pipeThrough(cap) ?? null, {
-		headers: { "content-type": r.headers.get("content-type") ?? "application/octet-stream" },
-	});
 }
+
+// ---------- the task's integration ----------
+
+/**
+ * The integration behind the routes that name no task: `attachment`, `issue` and `sub-issues`. Only
+ * Linear tasks call them, until the runner sends its origin (specs/integrations.md, step 2).
+ */
+const UNNAMED = "linear";
+
+/** The integration `UNNAMED` is and an origin in the calling repository for the item `ref`, or a 403. */
+function unnamedOrigin(env: Env, access: RunAccess, ref: string | null): { integration: Integration; origin: Origin } {
+	const integration = integrations(env).get(UNNAMED);
+	if (!integration) throw new StatusError(403, `${UNNAMED} is not set up on this relay`);
+	return { integration, origin: { integration: UNNAMED, repo: access.repo, issue: null, ref, session: null, thread: null } };
+}
+
+async function handleAttachment(request: Request, call: CallContext, access: RunAccess): Promise<Response> {
+	const url = new URL(request.url).searchParams.get("url") ?? "";
+	const { integration, origin } = unnamedOrigin(call.env, access, null);
+	return (await integration.attachment?.(call, origin, url)) ?? text("not found", 404);
+}
+
+async function handleIssue(request: Request, call: CallContext, access: RunAccess): Promise<Response> {
+	const id = new URL(request.url).searchParams.get("id")?.trim() ?? "";
+	if (!id || id.length > 100) return text("bad request", 400);
+	const { integration, origin } = unnamedOrigin(call.env, access, id);
+	const found = await integration.reread?.(call, origin);
+	return found ? Response.json(found, { headers: { "cache-control": "no-store" } }) : text("not found", 404);
+}
+
+async function handleSubIssues(call: CallContext, access: RunAccess, body: string): Promise<Response> {
+	const p = parseBody(SubIssuesBody, jsonOf(body), "runner sub-issues");
+	const { integration, origin } = unnamedOrigin(call.env, access, p.issue);
+	const steps = p.steps.map(({ title, description }) => ({ title, description, spec: p.spec }));
+	const created = await integration.mirrorSteps?.(call, origin, steps);
+	return created ? Response.json(created) : text("not found", 404);
+}
+
+/** What a `message`, `activity` or `state` body tells the origin. */
+function messageOf(route: string, json: unknown): OutboundMessage {
+	if (route === "message") {
+		const p = parseBody(RunnerMessage, json, "runner message");
+		return { kind: "comment", text: p.text, ...(p.thread ? { thread: String(p.thread) } : {}) };
+	}
+	if (route === "activity") {
+		const p = parseBody(RunnerActivity, json, "runner activity");
+		if (p.type === "elicitation") return { kind: "question", text: p.body, options: selectOptions(p.options) };
+		return { kind: KINDS[p.type], text: p.body };
+	}
+	const stage = String(parseBody(RunnerState, json, "runner state").stage ?? "").slice(0, 60);
+	if (!stage) throw new StatusError(400, "bad request");
+	return { kind: "progress", text: `Running \`${stage}\`…` };
+}
+const KINDS = { thought: "progress", response: "result", error: "error" } as const;
 
 /** The events the factory's caller workflow runs on (templates/factory-caller.yml). */
 const FACTORY_EVENTS = new Set(["issues", "issue_comment", "repository_dispatch", "workflow_dispatch"]);
@@ -186,6 +206,8 @@ export async function handleRunner(request: Request, env: Env, body: string, ctx
 		return await runnerRoute(request, env, body, ctx);
 	} catch (e) {
 		if (e instanceof AccessError) return text("not found", 404);
+		// A refusal, from here or from an integration, in its own words.
+		if (e instanceof StatusError) return text(e.message, e.status);
 		throw e;
 	}
 }
@@ -202,15 +224,16 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	const repo = access.repo;
 	if (read) return route === "reviews" ? handleReviews(request, env, access) : handleRunnerActivity(request, env, access);
 	scope = withIds(scope, { repo });
-	if (route === "attachment") return handleAttachment(request, env, scope, access);
-	if (route === "issue") return handleIssue(request, env, scope, access);
+	const call: CallContext = { env, access, scope };
+	if (route === "attachment") return handleAttachment(request, call, access);
+	if (route === "issue") return handleIssue(request, call, access);
 	if (route === "steps") return handleSteps(request, env, access);
 	if (route === "trace") return handleTrace(env, access, body);
 	if (route === "spans") return handleSpans(env, scope, access, body);
 	if (route === "transcript") return handleTranscript(request, env, scope, access);
 	if (route === "reviews") return handleReview(env, access, body);
 	if (route === "budget") return handleBudget(env, access, body);
-	if (route === "sub-issues") return handleSubIssues(env, scope, access, body);
+	if (route === "sub-issues") return handleSubIssues(call, access, body);
 	if (route === "token") {
 		try {
 			// Scoped to the token's own repository; never logged.
@@ -221,53 +244,23 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 		}
 	}
 
-	let json: unknown;
-	try {
-		json = JSON.parse(body);
-	} catch {
-		return text("bad request", 400);
-	}
-	// A log row has a `kind`; a Linear agent activity on the same route has a `type`.
+	const json = jsonOf(body);
+	// A log row has a `kind`; a message for the origin on the same route has a `type`.
 	if (route === "activity" && typeof json === "object" && json !== null && "kind" in json) return handleRunnerLog(env, ctx, access, json);
 	const issue = Number(parseBody(RunnerBody, json, `runner ${route}`).issue);
-	// The token's repository decides the session: a task in another repo is not found.
-	const session = issue ? await agentSessionOf(access, env.DB, repo, issue) : null;
-	if (!session) return text("no session for this repository and issue", 404);
-	scope = withIds(scope, { issue, integration: "linear", external_session: session.agent_session_id ?? null });
-	const cfg = await agentConfig(env, await workspaceFor(env, access, repo));
-	if (!cfg?.appToken) return text("repository is not linked to a Linear workspace", 404);
-
+	// The token's repository decides the task: one in another repo is not found.
+	const origin = issue ? await originOf(access, env.DB, repo, issue) : null;
+	if (!origin) return text("no session for this repository and issue", 404);
+	const integration = integrations(env).get(origin.integration);
+	if (!integration) return text(`${origin.integration} is not set up on this relay`, 404);
+	const message = messageOf(route, json);
+	scope = withIds(scope, { issue, integration: origin.integration, external_session: origin.session });
 	try {
-		if (route === "message") {
-			const p = parseBody(RunnerMessage, json, "runner message");
-			await gql(cfg.appToken, "mutation($i:CommentCreateInput!){commentCreate(input:$i){success}}", {
-				i: { issueId: session.linear_issue_id, body: p.text.slice(0, 60000), ...(p.thread && { parentId: String(p.thread) }) },
-			});
-			return text("ok");
-		}
-		if (!session.agent_session_id) return text("no agent session", 404);
-		if (route === "activity") {
-			const p = parseBody(RunnerActivity, json, "runner activity");
-			const sessionId = session.agent_session_id;
-			const act = { type: p.type, body: p.body.slice(0, 9500) };
-			const options = p.type === "elicitation" ? selectOptions(p.options) : [];
-			// The question matters more than its choices: if Linear rejects the
-			// select signal, it is logged and the question is posted without it.
-			await (options.length
-				? postActivity(cfg.appToken, sessionId, { ...act, options }).catch((e: unknown) => {
-						logIn(env, scope, { kind: "error", level: "warn", outcome: "failed", message: "Linear refused a question's choices; posted it without them", data: errorData("runner activity options", e) });
-						return postActivity(cfg.appToken, sessionId, act);
-					})
-				: postActivity(cfg.appToken, sessionId, act));
-		} else {
-			const stage = String(parseBody(RunnerState, json, "runner state").stage ?? "").slice(0, 60);
-			if (!stage) return text("bad request", 400);
-			await postActivity(cfg.appToken, session.agent_session_id, { type: "thought", body: `Running \`${stage}\`…` });
-		}
+		await integration.post({ env, access, scope }, origin, message);
 		return text("ok");
 	} catch (e) {
-		if (e instanceof BodyError) throw e;
-		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: `Couldn't post the runner's ${route} to Linear`, data: errorData(`runner ${route}`, e) });
-		return text("linear post failed", 502);
+		if (e instanceof StatusError) throw e;
+		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: `Couldn't post the runner's ${route} to ${integration.displayName}`, data: errorData(`runner ${route}`, e) });
+		return text(`${integration.name} post failed`, 502);
 	}
 }

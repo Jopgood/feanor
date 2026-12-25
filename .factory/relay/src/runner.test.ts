@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { saveWorkspace } from "./config.ts";
+import { saveWorkspace } from "./integrations/linear/config.ts";
 import relay from "./index.ts";
 import { verifyOidc } from "./runner.ts";
-import { stepIssueDescription } from "./sub-issues.ts";
+import { stepIssueDescription } from "./integrations/linear/sub-issues.ts";
 import { d1, fakeOidc, header, mockFetch, sentJson } from "./testing.ts";
 import type { TestEnv } from "./testing.ts";
 
@@ -19,7 +19,7 @@ const ORIGIN = "https://relay.example";
 const { privateKey, token, jwks } = fakeOidc(ORIGIN);
 
 async function setup(t: TestContext, reply: (q: Gql) => Response = () => Response.json({ data: { ok: true } })) {
-	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k" };
+	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", LINEAR_CLIENT_ID: "lid" };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
 	env.DB.raw.exec("INSERT INTO sessions VALUES ('lin-issue', 'o/r', 7, 'sess1')");
 	const linear: Gql[] = [];
@@ -691,7 +691,7 @@ test("GET /runner/activity?issue= gives the task's recent rows in the token's re
 
 test("a token for A reads and writes no B rows through any /runner route", async (t) => {
 	// A is o/r (the token's repository); B is o/b, with its own task #5, steps, budget, activity and link.
-	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
+	const env: TestEnv = { DB: d1(), TOKEN_ENCRYPTION_KEY: "k", LINEAR_CLIENT_ID: "lid", GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
 	await saveWorkspace(env, "org1", "app-user", { access_token: "lin_tok" });
 	env.DB.raw.exec("INSERT INTO installations VALUES (1, 'o/r'), (2, 'o/b')");
 	env.DB.raw.exec("INSERT INTO links VALUES ('org1', 'ta', '', 'o/r'), ('org1', 'tb', '', 'o/b')");
@@ -701,7 +701,7 @@ test("a token for A reads and writes no B rows through any /runner route", async
 	env.DB.raw.exec(`INSERT INTO activity (id, at, level, source, kind, outcome, integration, account, external_ref, repo, issue, message, data)
 		VALUES ('b1', 1, 'info', 'linear', 'dispatch.sent', 'ok', 'linear', 'org-b', 'JOP-B', 'o/b', 5, 'B dispatched', '{"event_type":"console-stop"}')`);
 	const rowsOf = (repo: string) =>
-		["steps", "budgets", "sessions", "links", "installations", "activity"].map((table) => JSON.stringify(env.DB.raw.prepare(`SELECT * FROM ${table} WHERE repo = ?`).all(repo)));
+		["steps", "budgets", "sessions", "links", "task_origins", "routes", "installations", "activity"].map((table) => JSON.stringify(env.DB.raw.prepare(`SELECT * FROM ${table} WHERE repo = ?`).all(repo)));
 	const before = rowsOf("o/b");
 
 	const linear: Gql[] = [];

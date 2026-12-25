@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { verifyLinear } from "./agent.ts";
 import { saveWorkspace } from "./config.ts";
-import { decrypt } from "./crypto.ts";
-import relay from "./index.ts";
-import { d1, fakeCtx, mockFetch, sentJson } from "./testing.ts";
-import type { TestEnv } from "./testing.ts";
-import { systemAccess } from "./data/access.ts";
-import { runWatchdog } from "./watchdog.ts";
+import { decrypt } from "../../crypto.ts";
+import relay from "../../index.ts";
+import { d1, fakeCtx, mockFetch, sentJson } from "../../testing.ts";
+import type { TestEnv } from "../../testing.ts";
+import { systemAccess } from "../../data/access.ts";
+import { runWatchdog } from "../../watchdog.ts";
 
 // Hosted mode has no personal token: the App's key mints one per dispatch.
 function appEnv() {
@@ -21,6 +22,7 @@ const sign = (body: string) => createHmac("sha256", SECRET).update(body).digest(
 const baseEnv = (): TestEnv => ({
 	DB: d1(),
 	TOKEN_ENCRYPTION_KEY: "k",
+	LINEAR_CLIENT_ID: "lid",
 	LINEAR_AGENT_WEBHOOK_SECRET: SECRET,
 	GITHUB_REPO: "o/r",
 	...appEnv(),
@@ -117,6 +119,16 @@ const post = async (env: TestEnv, payload: unknown, { delivery = "d1", sig }: { 
 };
 const dispatches = (calls: Call[]) => calls.filter((c) => c.url.includes("/dispatches"));
 const activities = (calls: Call[]) => calls.flatMap((c) => c.body?.variables?.i?.content ?? []);
+
+test("verifyLinear checks the HMAC and the timestamp", () => {
+	const now = 1_800_000_000_000;
+	const body = JSON.stringify({ type: "Comment", webhookTimestamp: now });
+	const sig = createHmac("sha256", "s3cret").update(body).digest("hex");
+	assert.equal(verifyLinear("s3cret", sig, body, now + 1000), true);
+	assert.equal(verifyLinear("wrong", sig, body, now), false);
+	assert.equal(verifyLinear("s3cret", sig, body, now + 120_000), false);
+	assert.equal(verifyLinear("s3cret", null, body, now), false);
+});
 
 test("bad signature gets 401 and no side effects", async (t) => {
 	const { env, calls } = await setup(t);

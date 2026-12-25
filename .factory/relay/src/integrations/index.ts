@@ -1,16 +1,15 @@
-// The registry of integrations, keyed by name. Core code (log.ts, the watchdog, /api/activity)
-// imports this file and never a Linear or GitHub module (integrations.test.ts checks it). An
-// integration that isn't set up isn't registered, so a relay without Linear has no Linear rows,
-// filters or notifications.
+// The registry of integrations, keyed by name: the only file that imports one (integrations.test.ts
+// checks it). The console and GitHub are always registered. Any other integration is registered only
+// when its settings are present, so a relay without Linear has no Linear routes, rows, filters or
+// notifications.
 import type { Env } from "../types/env.ts";
 import type { Integration } from "../types/integration.ts";
+import { console_ } from "./console.ts";
 import { github } from "./github.ts";
-import { linear } from "./linear.ts";
+import { linear } from "./linear/index.ts";
 
 /** The integrations this relay has set up, by name. */
 export function integrations(env: Env): ReadonlyMap<string, Integration> {
-	const registered = new Map<string, Integration>();
-	if (env.LINEAR_CLIENT_ID) registered.set(linear.name, linear);
-	if (env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY) registered.set(github.name, github);
-	return registered;
+	const all = [console_, github, ...(env.LINEAR_CLIENT_ID ? [linear] : [])];
+	return new Map(all.map((i) => [i.name, i]));
 }

@@ -3,8 +3,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import type { TestContext } from "node:test";
 import { clearCache, handleApi } from "./api.ts";
-import { saveWorkspace } from "./config.ts";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { saveWorkspace } from "./integrations/linear/config.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-session.ts";
 import { clearVisibleCache } from "./data/user-access.ts";
 import { clearManageCache } from "./projects.ts";
 import { d1, fakeAuth, header, mockFetch, sentJson, workersFetch } from "./testing.ts";
@@ -25,6 +25,7 @@ async function env(): Promise<TestEnv> {
 	const e: TestEnv = {
 		DB: d1(),
 		TOKEN_ENCRYPTION_KEY: KEY,
+		LINEAR_CLIENT_ID: "lid",
 		GITHUB_APP_ID: "1",
 		GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
 		GITHUB_APP_SLUG: "feanor-app",
@@ -127,7 +128,7 @@ async function api(e: TestEnv, method: string, path: string, c: string, body?: u
 
 /** Every row the tests could have written, to check a route wrote nothing. */
 const dump = (e: TestEnv) =>
-	["workspaces", "installations", "links", "sessions", "events"].map((t) => JSON.stringify(e.DB.raw.prepare(`SELECT * FROM ${t}`).all()));
+	["workspaces", "installations", "links", "sessions", "events", "connections", "routes", "task_origins"].map((t) => JSON.stringify(e.DB.raw.prepare(`SELECT * FROM ${t}`).all()));
 const links = (e: TestEnv) =>
 	e.DB.raw.prepare("SELECT linear_org_id o, linear_team_id t, linear_project_id p, repo FROM links ORDER BY o, t, p").all().map((r) => ({ ...r }));
 
