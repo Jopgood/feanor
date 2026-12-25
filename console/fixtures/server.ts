@@ -5,23 +5,31 @@
 //
 //   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
 //
-// FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 links no repositories to
+// A task from New task starts after a few seconds, and its triage stage asks a question. #14 has three
+// delivery steps: the first has merged, the second can start, and the third waits for it.
+//
+// FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 connects no repositories to
 // Linear (they still show: a repository is the user's once the App is installed and they can push),
 // FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURES_NO_LINEAR=1 leaves the
-// session without a Linear workspace (Connect Linear), FIXTURE_USER names the fake user.
+// session without a Linear workspace (Connect Linear), FIXTURES_NO_IMAGES=1 leaves out the image
+// storage, FIXTURE_USER names the fake user.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.ts";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-auth.ts";
-import { d1 } from "../../.factory/relay/src/testing.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-session.ts";
+import { systemAccess } from "../../.factory/relay/src/data/access.ts";
+import { saveOrigin } from "../../.factory/relay/src/data/origins.ts";
+import { addStepTask, markStepStarted, setStepMirror } from "../../.factory/relay/src/data/step-tasks.ts";
+import { d1, fakeR2 } from "../../.factory/relay/src/testing.ts";
 import { writeState } from "../../.factory/runner/state.ts";
-import type { TaskState } from "../../.factory/runner/schemas/state.ts";
+import type { TaskOrigin, TaskState } from "../../.factory/runner/schemas/state.ts";
 import type { Env } from "../../.factory/relay/src/types/env.ts";
 import type { AuthFn } from "../../.factory/relay/src/types/config.ts";
 import { seedActivity } from "./activity.ts";
 import { appPrivateKey, isProject, linear, ORG, projectsGitHub, secretBodyProblem, seedProjects } from "./projects.ts";
+import { seedTraces, stepTraceIds } from "./traces.ts";
 import type { Dispatch, FixtureIssue, FixturePull, FixtureRepo, FixtureRun, GitHubBody, ProjectBody } from "./types/fixtures.ts";
 
 const FEANOR = "Jopgood/feanor";
@@ -30,6 +38,8 @@ const FACTORY: Record<string, string> = { [FEANOR]: join(fileURLToPath(import.me
 const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
 const run = (n: number, repo: string = FEANOR): string => `https://github.com/${repo}/actions/runs/${n}`;
 
+/** A Linear task's origin. */
+const inLinear = (ref: string): TaskOrigin => ({ integration: "linear", displayName: "Linear", can: { converse: true, reread: true, steps: true }, ref, session: `sess-${ref}`, thread: null });
 const state = (o: TaskState): TaskState => ({ outputs: {}, runs: [], thread: [], cost_usd: 1.2, waiting: null, ...o });
 const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
@@ -37,7 +47,7 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 		title: "1px border gap where the tab bar meets the sidebar",
 		min: 4,
 		state: state({
-			issue: 9, linear: "l9", next: "spec", waiting: "spec",
+			issue: 9, origin: inLinear("l9"), next: "spec", waiting: "spec",
 			request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-9/border-gap\ntitle: JOP-9 border gap",
 			outputs: { triage: { goal: "Change", complexity: "Small, one open choice", spec_pr: "https://github.com/Jopgood/feanor/pull/5" } },
 			runs: [{ url: run(901), stage: "triage" }, { url: run(902), stage: "spec" }],
@@ -66,9 +76,29 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 		}),
 	},
 	{
+		number: 14, title: "Export notes as PDF, with a preview", min: 200,
+		state: state({
+			issue: 14, origin: inLinear("l14"), done: true, next: "end", request: "Requested by James in Linear:\n\nExport a note as PDF.\n\nURL: https://linear.app/jopgood/issue/JOP-14/pdf-export\ntitle: JOP-14 PDF export",
+			outputs: { triage: { goal: "Change" }, spec: { spec_pr: "https://github.com/Jopgood/feanor/pull/19" }, breakdown: { spec: "specs/pdf-export.md" } },
+			runs: [{ url: run(1401), stage: "triage" }, { url: run(1402), stage: "spec" }, { url: run(1403), stage: "breakdown" }],
+			thread: [{ from: "factory/handoff", text: "The spec has three steps. Merge the spec, then start the first one in the console or in Linear." }],
+		}),
+	},
+	{
+		number: 15, title: "Render a note to PDF", min: 120,
+		state: state({
+			issue: 15, origin: inLinear("l15"), done: true, next: "end", request: "Requested by james in console:\n\nStep 1 of 3 of #14.\n\nURL: https://linear.app/jopgood/issue/JOP-15/render-a-note\ntitle: JOP-15 Render a note to PDF",
+			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/20" } }, runs: [{ url: run(1501), stage: "implement" }],
+			thread: [{ from: "factory/handoff", text: "Delivered: **PR #20** renders a note to PDF." }],
+		}),
+	},
+	// The other steps haven't started, so they are only issues.
+	{ number: 16, title: "Add the export dialog with its preview", min: 200, createdAt: ago(200), body: "Step 2 of 3 of #14.\n\nThe spec is approved: `specs/pdf-export.md`. Implement only this step.", state: null },
+	{ number: 17, title: "Export several notes at once", min: 200, createdAt: ago(200), body: "Step 3 of 3 of #14.\n\nThe spec is approved: `specs/pdf-export.md`. Implement only this step.", state: null },
+	{
 		number: 10, title: "Opening a comment thread replaces the note with an error", min: 1440,
 		state: state({
-			issue: 10, linear: "l10", done: true, next: "end", request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-10/x",
+			issue: 10, origin: inLinear("l10"), done: true, next: "end", request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-10/x",
 			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/12" }, handoff: {} },
 			runs: [{ url: run(1001), stage: "triage" }, { url: run(1002), stage: "implement" }],
 			thread: [{ from: "factory/handoff", text: "Delivered: **PR #12** is ready for review." }],
@@ -77,7 +107,7 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 2, title: 'Add "Copy folder path" to sidebar folder menus', min: 2880,
 		state: state({
-			issue: 2, linear: "l2", done: true, next: "end", request: "author: James",
+			issue: 2, origin: inLinear("l2"), done: true, next: "end", request: "author: James",
 			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/13" } }, runs: [{ url: run(201), stage: "triage" }],
 			thread: [{ from: "factory/handoff", text: "Delivered." }],
 		}),
@@ -98,7 +128,7 @@ const markyIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 	{
 		number: 3, title: "Tables lose their alignment row on export", min: 12,
 		state: state({
-			issue: 3, linear: "l3", next: "implement", waiting: "triage",
+			issue: 3, origin: inLinear("l3"), next: "implement", waiting: "triage",
 			request: "author: James\nURL: https://linear.app/jopgood/issue/JOP-30/tables\ntitle: JOP-30 Tables lose alignment",
 			runs: [{ url: run(301, MARKY), stage: "triage" }],
 			thread: [{ from: "factory/triage", text: "Is the alignment row meant to survive a **copy as HTML** too, or only Markdown export?" }],
@@ -154,6 +184,8 @@ const at = (min: number): string => ago(min);
 const pulls: Record<string, FixturePull> = {
 	5: { title: "Spec: border gap between tab bar and sidebar", draft: true, state: "open", changed_files: 1, additions: 64, deletions: 0, sha: "s5" },
 	12: { title: "JOP-10 Opening a comment thread keeps the note", draft: false, state: "open", changed_files: 6, additions: 148, deletions: 31, sha: "s12" },
+	19: { title: "Spec: export notes as PDF", draft: false, state: "closed", merged: true, changed_files: 1, additions: 88, deletions: 0, sha: "s19" },
+	20: { title: "JOP-15 Render a note to PDF", draft: false, state: "closed", merged: true, changed_files: 5, additions: 210, deletions: 12, sha: "s20" },
 	13: { title: "Add Copy folder path to sidebar folder menus", draft: false, state: "closed", merged: true, changed_files: 3, additions: 42, deletions: 4, sha: "s13" },
 };
 const checkRuns: Record<string, { name: string; status: string; conclusion: string | null }[]> = {
@@ -191,17 +223,52 @@ function pullRequests(path: string, url: string): Response | null {
 	return null;
 }
 
+/** Each step's tracking issue, with the pull request that closes it (step-tasks.ts). */
+function stepIssues(query: string, issues: FixtureIssue[]): Response {
+	const nodes = [...query.matchAll(/i(\d+):issue/g)].map(([, n]) => {
+		const s = issues.find((i) => i.number === Number(n))?.state;
+		const url = s?.outputs?.implement?.pr;
+		const number = typeof url === "string" ? url.split("/").at(-1) : undefined;
+		const linked = number === undefined ? [] : [{ number: Number(number), url, merged: pulls[number]?.merged ?? false, repository: { nameWithOwner: FEANOR } }];
+		return [`i${n}`, { state: "OPEN", comments: { nodes: s ? [{ databaseId: Number(n), body: writeState(s) }] : [] }, closedByPullRequestsReferences: { nodes: linked } }];
+	});
+	return reply({ data: { repository: Object.fromEntries(nodes) } });
+}
+
+/** The first run of a task from New task: it starts, then triage asks a question, which waits in the console. */
+function started(i: FixtureIssue, runs: FixtureRun[], p: Dispatch["client_payload"], repo: string): void {
+	const r: FixtureRun = { id: 9000 + runs.length, name: `factory #${i.number} factory-event`, status: "in_progress", min: 0 };
+	runs.unshift(r);
+	const { issue: _, ...origin } = p.origin ?? { issue: null, integration: "console", displayName: "Console", ref: `${repo.toLowerCase()}#${i.number}` };
+	setTimeout(() => {
+		r.status = "completed";
+		r.conclusion = "success";
+		i.min = 0;
+		i.state = state({
+			issue: i.number, next: "triage", waiting: "triage", cost_usd: 0.31,
+			origin,
+			// As the runner writes it (run-stage.ts, eventTask).
+			request: `Requested by ${p.author} in Console:\n\n${p.item?.description ?? ""}\n\nURL: ${p.item?.url}\nGitHub tracking issue: ${p.item?.url}\ntitle: #${i.number} ${i.title}\ndescription:\n${p.item?.description ?? ""}`,
+			runs: [{ url: run(r.id, repo), stage: "triage" }],
+			thread: [{ from: "factory/triage", text: "I can reproduce this. One question before I start: should it change for **everyone**, or only behind a setting?" }],
+		});
+	}, 6000);
+}
+
 // What the runner would do with each console event, in miniature.
-function dispatched({ issues, runs }: FixtureRepo, { event_type, client_payload: p }: Dispatch): void {
-	const i = issues.find((x) => x.number === p.issue);
-	if (!i) throw new Error(`No fixture issue #${p.issue}`);
+function dispatched({ issues, runs }: FixtureRepo, repo: string, { event_type, client_payload: p }: Dispatch): void {
+	// A stop names its task only in the origin (dispatch.ts).
+	const number = p.issue ?? p.origin?.issue;
+	const i = issues.find((x) => x.number === number);
+	if (!i) throw new Error(`No fixture issue #${number}`);
 	const s = i.state;
-	if (event_type === "console-stop") { s.stopped = true; return; }
+	if (p.kind === "requested" || !s) return started(i, runs, p, repo);
+	if (p.kind === "stop") { s.stopped = true; return; }
 	if (event_type === "github-review") p.text = `review ${p.review} on PR #${p.pr} from ${p.reviewer}`;
-	(s.thread ??= []).push({ from: "requester", text: `${p.actor ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${event_type === "console-approve" ? "approved" : (p.text ?? "retry")}` });
+	(s.thread ??= []).push({ from: "requester", text: `${p.author ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${p.kind === "approved" ? "approved" : p.text || "retry"}` });
 	s.waiting = null; s.failed = null; s.stopped = false;
 	i.min = 0;
-	runs.unshift({ id: 9000 + runs.length, name: `factory #${p.issue} ${event_type}`, status: "in_progress", min: 0 });
+	runs.unshift({ id: 9000 + runs.length, name: `factory #${number} ${event_type}`, status: "in_progress", min: 0 });
 }
 
 async function github(url: string, init: RequestInit = {}): Promise<Response> {
@@ -221,16 +288,25 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 	if (process.env.FIXTURES_BROKEN && repo === MARKY) return reply({ message: "Server Error" }, 502);
 	if (path === "/graphql" && body?.query?.includes("reviewThreads"))
 		return reply({ data: { repository: { pullRequest: { reviewThreads: { nodes: (repo === FEANOR && reviewThreads[String(v?.n)]) || [] } } } } });
+	if (path === "/graphql" && body?.query?.includes("closedByPullRequestsReferences")) return stepIssues(body.query, issues);
 	if (repo === FEANOR) {
 		const pr = pullRequests(path, url);
 		if (pr) return pr;
 	}
 	if (path === "/graphql")
-		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, updatedAt: ago(i.min), comments: { nodes: [{ databaseId: i.number, body: writeState(i.state) }] } })) } } } });
+		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, updatedAt: ago(i.min), createdAt: i.createdAt, state: "OPEN", comments: { nodes: i.state ? [{ databaseId: i.number, body: writeState(i.state) }] : [] } })) } } } });
+	if (path.endsWith("/issues") && init.method === "POST") {
+		const number = Math.max(0, ...issues.map((i) => i.number)) + 1;
+		issues.unshift({ number, title: body?.title ?? "", body: body?.body ?? "", createdAt: ago(0), min: 0, state: null });
+		return reply({ number, html_url: `https://github.com/${repo}/issues/${number}` }, 201);
+	}
+	if (/\/issues\/\d+\/comments$/.test(path) && init.method === "POST") return reply({ id: 1, html_url: "https://github.com" }, 201);
+	const asked = issues.find((i) => path.endsWith(`/issues/${i.number}`));
+	if (asked) return reply({ title: asked.title, body: asked.body ?? "", html_url: `https://github.com/${repo}/issues/${asked.number}` });
 	if (path.endsWith("/actions/runs")) return reply({ workflow_runs: runs.map((r) => asRun(r, repo)) });
 	if (path.endsWith("/dispatches")) {
 		// A dispatch body always has event_type and client_payload (api.ts).
-		dispatched(data, body as Dispatch);
+		dispatched(data, repo, body as Dispatch);
 		return reply("", 204);
 	}
 	const cancel = /runs\/(\d+)\/cancel$/.exec(path);
@@ -256,27 +332,50 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 // FIXTURE_USER and adds it to every request, so the relay's own checks run.
 const KEY = "fixtures";
 const DB = d1();
-await seedProjects(DB.raw, KEY, !process.env.FIXTURES_NO_REPOS);
-if (!process.env.FIXTURES_EMPTY) seedSteps(DB.raw);
+await seedProjects(DB, KEY, !process.env.FIXTURES_NO_REPOS);
+// Where the Linear tasks were asked, so an answer in the console is posted back there.
+for (const [repo, { issues }] of Object.entries(DATA))
+	for (const { number, state: s } of issues)
+		if (s?.origin?.integration === "linear" && s.origin.ref)
+			await saveOrigin(systemAccess("fixtures"), DB, { integration: "linear", repo, issue: number, ref: s.origin.ref, session: s.origin.session ?? null, thread: null, account: ORG });
+if (!process.env.FIXTURES_EMPTY) {
+	seedSteps(DB.raw);
+	await seedDelivery();
+}
 // The activity log: `/api/activity` runs the relay's SQL (data/activity.ts) over these rows.
 if (!process.env.FIXTURES_EMPTY) {
 	const tasks = Object.entries(DATA).flatMap(([repo, { issues }]) =>
-		issues.map((i) => ({
+		issues.filter((i) => i.state).map((i) => ({
 			repo,
 			issue: i.number,
-			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state.request ?? "")?.[1] ?? (i.state.linear ? `JOP-${i.number}` : null),
+			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state?.request ?? "")?.[1] ?? (i.state?.origin?.integration === "linear" ? `JOP-${i.number}` : null),
 			org: ORG,
-			running: !i.state.waiting && !i.state.failed && !i.state.done,
+			running: !i.state?.waiting && !i.state?.failed && !i.state?.done,
 		})),
 	);
 	console.log(`Seeded ${seedActivity(DB.raw, tasks, ORG)} activity rows`);
+}
+// Run traces: the relay's own SQL and a bucket in memory (specs/run-traces.md).
+const TRACES = fakeR2();
+if (!process.env.FIXTURES_EMPTY) await seedTraces(DB, TRACES);
+
+/** #14's delivery steps, mirrored as Linear sub-issues. Only the first has started. */
+async function seedDelivery(): Promise<void> {
+	const access = systemAccess("fixtures");
+	for (const [n, issue] of [15, 16, 17].entries()) {
+		const title = feanorIssues.find((i) => i.number === issue)?.title ?? "";
+		await addStepTask(access, DB, FEANOR, { parent_issue: 14, step: n + 1, issue, title, spec: "specs/pdf-export.md" });
+		await saveOrigin(access, DB, { integration: "linear", repo: FEANOR, issue, ref: `l${issue}`, session: null, thread: null, account: ORG, url: `https://linear.app/jopgood/issue/JOP-${issue}/step-${n + 1}` });
+		await setStepMirror(access, DB, FEANOR, issue, `l${issue}`);
+	}
+	await markStepStarted(access, DB, FEANOR, 15, Date.now() - 180 * 60_000);
 }
 
 /** Step traces for the seeded tasks, as the runner would post them to `/runner/trace`. */
 function seedSteps(db: typeof DB.raw): void {
 	const insert = db.prepare(
-		`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions)
-		VALUES (?, ?, ?, ?, ?, 'pipeline', ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+		`INSERT INTO steps (repo, issue, linear, stage, run_url, preset, worker, model, effort, budget_usd, cost_usd, started_at, duration_ms, result, questions, trace_id)
+		VALUES (?, ?, ?, ?, ?, 'pipeline', ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
 	);
 	const steps: [string, number, string | null, string, number, string, string, string | null, number, number, number, string, number][] = [
 		[FEANOR, 9, "l9", "triage", 901, "builder", "sonnet", null, 0.38, 22, 58_000, "spec", 0],
@@ -286,11 +385,13 @@ function seedSteps(db: typeof DB.raw): void {
 		[FEANOR, 10, "l10", "triage", 1001, "builder", "sonnet", null, 0.29, 1460, 52_000, "implement", 0],
 		[FEANOR, 10, "l10", "implement", 1002, "builder", "opus", "high", 4.06, 1452, 871_000, "handoff", 0],
 		[FEANOR, 10, "l10", "handoff", 1002, "foreman", "sonnet", null, 0.11, 1437, 24_000, "end", 0],
+		// Older than the retention period, so its trace has been deleted.
+		[FEANOR, 2, "l2", "triage", 201, "builder", "sonnet", null, 0.33, 40 * 1440, 47_000, "implement", 0],
 		[MARKY, 3, "l3", "triage", 301, "builder", "sonnet", "medium", 0.44, 13, 93_000, "wait", 1],
 	];
 	const traced = new Set<string>();
 	for (const [repo, issue, linearId, stage, runId, worker, model, effort, cost, min, ms, result, questions] of steps) {
-		insert.run(repo.toLowerCase(), issue, linearId, stage, run(runId, repo), worker, model, effort, cost, ago(min), ms, result, questions);
+		insert.run(repo.toLowerCase(), issue, linearId, stage, run(runId, repo), worker, model, effort, cost, ago(min), ms, result, questions, stepTraceIds[`${runId} ${stage}`] ?? null);
 		// The state's running total is the sum of the task's steps, as the runner keeps it.
 		const s = DATA[repo]?.issues.find((i) => i.number === issue)?.state;
 		if (s) {
@@ -302,6 +403,7 @@ function seedSteps(db: typeof DB.raw): void {
 }
 const env: Env = {
 	DB,
+	...(process.env.FIXTURES_NO_IMAGES ? {} : { TRACES }),
 	TOKEN_ENCRYPTION_KEY: KEY,
 	GITHUB_APP_ID: "1",
 	GITHUB_APP_SLUG: "feanor-fixtures",
@@ -320,7 +422,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 	const url = input instanceof Request ? input.url : String(input);
 	if (url.startsWith("https://api.github.com/")) return github(url, init);
-	if (url.startsWith("https://api.linear.app/")) return linear();
+	if (url.startsWith("https://api.linear.app/")) return linear(typeof init?.body === "string" ? init.body : "");
 	return realFetch(input, init);
 };
 const auth: AuthFn = async (_env, _access, repo) => ({ repo, token: "fixture" });
@@ -344,5 +446,6 @@ createServer(async (req, res) => {
 	headers.set("cookie", sessionCookie);
 	const r = await handleApi(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body }), env, github, auth);
 	res.writeHead(r.status, Object.fromEntries(r.headers));
-	res.end(await r.text());
+	// As bytes: a transcript is gzipped.
+	res.end(Buffer.from(await r.arrayBuffer()));
 }).listen(port, () => console.log(`Fixture API on http://localhost:${port}`));

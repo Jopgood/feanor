@@ -35,50 +35,58 @@ interface Integration {
 	displayName: string;
 	recommended?: boolean;
 	can: { start: boolean; converse: boolean; output: boolean; steps: boolean; attachments: boolean; reread: boolean };
-	// Inbound: verify the request, then turn it into factory events. Absent for the console.
-	webhook?(request: Request, env: Env, ctx: ExecutionContext): Promise<{ response: Response; events: FactoryEvent[] }>;
+	// Inbound: verify the request, then hand each factory event to `emit`. Absent for the console.
+	webhook?(call: { request; env; access; body; ctx }, emit: Emit): Promise<Response>;
 	// Connecting an account (OAuth or a token), and listing the scopes a connection can route.
-	connect?: { start(request: Request, env: Env): Promise<Response>; callback(request: Request, env: Env): Promise<Response> };
-	scopes?(env: Env, connection: Connection): Promise<Scope[]>;
-	// Outbound to the origin: a question with options, a progress note, a result, an error.
-	post(env: Env, origin: Origin, message: OutboundMessage): Promise<void>;
+	connect?: { start(request, env): Promise<Response>; callback(request, env): Promise<Response> };
+	// A signed-in console user shows which account is theirs (Connect Linear).
+	identify?: { start(request, env, session): Promise<Response>; callback(request, env, session, ctx): Promise<Response> };
+	scopes?(env, connection): Promise<Scope[]>;
+	// Outbound to the origin: a question with options, a progress note, a result, an error, a comment on the item.
+	post(call: { env; access; scope }, origin: Origin, message: OutboundMessage): Promise<void>;
 	// Outbound to an output-only connection.
-	announce?(env: Env, connection: Connection, event: OutputEvent): Promise<void>;
-	mirrorSteps?(env: Env, origin: Origin, steps: StepTask[]): Promise<StepRef[]>;
-	attachment?(env: Env, origin: Origin, url: string): Promise<Response>;
-	reread?(env: Env, origin: Origin): Promise<CurrentRequest>;
-	describe(row: ActivityRow): { label: string; url: string | null };
-	notify(env: Env, task: TaskRef, flag: WatchdogFlag): Promise<void>;
+	announce?(env, connection, scope: string, event: OutputEvent): Promise<void>;
+	// `made` is called after each mirror, so a failure halfway keeps the ones before it.
+	mirrorSteps?(call, origin, steps: StepTask[], made?): Promise<StepRef[]>;
+	attachment?(call, origin, url: string): Promise<Response>;
+	reread?(call, origin): Promise<CurrentRequest>;
+	describe(row: IntegrationTask): { label: string; url: string | null } | null;
+	notify(env, access, task: IntegrationTask, flag: Flag): Promise<void>;
 }
 ```
-- **`FactoryEvent`** is the one shape every input becomes: `requested`, `replied`, `approved`, `retry`, `stop`, each with the origin, the author's display name, the text and the attachment URLs. The relay turns it into one `repository_dispatch` type, `factory-event`. The caller workflow lists no types, so no repository's workflow changes.
+- **`emit`, not a list of events.** A webhook answers at once and works in `waitUntil`, since Linear hangs up after about 5 s, so its events aren't known when it answers. `emit` throws when no run started, so the integration can tell the person who asked and let the sender's retry through.
+- **`access` and `scope`.** The data layer (`specs/data-access-layer.md`) came after the first draft of this contract: a call carries the request's `Access` and the IDs of its activity rows.
+- **`FactoryEvent`** is the one shape every input becomes: `requested`, `replied`, `approved`, `retry`, `stop`, each with the origin, the author's display name, the text and the attachment URLs. The relay turns it into one `repository_dispatch` type, `factory-event`. The caller workflow lists no types, so no repository's workflow changes. `via` names where the text was typed when that isn't the origin: a reply in the console to a Linear task has Linear's origin and `via: "console"`. A stop's payload names its issue only in the origin, so the workflow run it starts is never taken for one of the task's. Issues and comments on GitHub start runs through the caller workflow's own triggers, so the relay doesn't dispatch them.
 - **Registry** (`src/integrations/index.ts`): an integration is registered only when its settings are present. The console and GitHub are always registered.
 - **Implementations:**
-  - `src/integrations/linear.ts` wraps what `linear-agent.ts`, `linear-teams.ts`, `issue.ts`, `sub-issues.ts` and the Linear parts of `runner.ts`, `config.ts`, `console-auth.ts` and `projects.ts` do today. Those files move under `src/integrations/linear/`.
+  - `src/integrations/linear/index.ts` wraps what `linear-agent.ts`, `linear-teams.ts`, `issue.ts`, `sub-issues.ts` and the Linear parts of `runner.ts`, `config.ts`, `console-auth.ts` and `projects.ts` do today. Those files move under `src/integrations/linear/`.
   - `src/integrations/github.ts` covers issues and comments as inputs, and GitHub sub-issues for steps.
   - `src/integrations/console.ts` has only `post` (a thread entry; the console reads it) and `can.converse`.
 - **Boundary:** a test fails if any file outside `src/integrations/<name>/` imports that integration's modules, as `specs/observability.md` does for logging.
 
-### Tables (`.factory/relay/migrations/0007_integrations.sql`)
+### Tables (`.factory/relay/migrations/0009_integrations.sql`)
 | New table | Replaces | Columns |
 | --- | --- | --- |
-| `connections` | `workspaces` | `id`, `integration`, `account`, `secret_enc`, `refresh_enc`, `created_at` |
-| `routes` | `links` | `connection_id`, `scope` (the integration's own key, e.g. `team/project`), `repo`, `input` (0 or 1), `output_events` (comma list) |
-| `task_origins` | `sessions` | `repo`, `issue`, `integration`, `external_ref`, `external_session`, `thread` |
+| `connections` | `workspaces` | `id` (`<integration>:<account>`), `integration`, `account`, `secret_enc`, `refresh_enc`, `bot_user_id` (Feanor's own user, whose events are ignored), `expires_at`, `created_at` |
+| `routes` | `links` | `connection_id`, `scope` (the integration's own key, e.g. `team/project`, or `team` for all of it; one route per connection and scope), `repo`, `input` (0 or 1), `output_events` (comma list) |
+| `task_origins` | `sessions` | `integration`, `external_ref` (the item's own ID, which with `integration` is the key), `repo`, `issue`, `external_session`, `thread` |
 | `step_tasks` | (new) | `repo`, `parent_issue`, `step`, `issue`, `title`, `external_ref` |
 
-The migration copies every `workspaces`, `links` and `sessions` row across (a Linear link becomes an input route with no output events) and keeps the old tables until a later release, so a rollback still works.
+The migration copies every `workspaces`, `links` and `sessions` row across (a Linear link becomes an input route with no output events) and keeps the old tables until a later release, so a rollback still works: this release reads the new tables and writes both. Triggers on the old tables copy across what the Worker before it writes, between the migration and the deploy and after a rollback, because Linear replaces a refresh token each time it is used.
 
 ### The runner
 - **State:** `origin: { integration, ref, session, thread }` replaces `linear`, `agentSession` and `linearThread`. `readState` maps the old fields into `origin`, so saved tasks resume. `linearDescription` becomes `origin.description`.
-- **Dispatch:** `run-stage.ts` reads `factory-event`, and still reads `linear-agent` and the `console-*` types for runs dispatched before the change. `linear-issue.ts` becomes `origin.ts`: the relay's `/runner/issue` and `/runner/attachment` call the origin integration's `reread` and `attachment`.
+- **Dispatch:** `run-stage.ts` reads `factory-event`, and still reads `linear-agent` and the `console-*` types for runs dispatched before the change (`legacy.ts`, which also maps an old saved state). `linear-issue.ts` becomes `origin.ts`: the relay's `/runner/issue` and `/runner/attachment` call the origin integration's `reread` and `attachment`.
 - **Prompts:** the context line names the origin's `displayName` instead of Linear ("The requester follows this task in Slack…"), and only when it can converse.
 - **Steps:** `creates: linear-sub-issues` becomes `creates: steps` (the old value is read as the new one). After breakdown, the runner calls `POST /runner/steps`. The relay creates the step tasks and their tracking issues, then mirrors them through the origin's `mirrorSteps` when `can.steps` is true.
 
 ### The console
 - `GET /api/integrations` lists what is registered, and `/api/repos/:owner/:repo/connections` reads and changes connections and routes. They replace `/api/linear/teams` and the link routes in `projects.ts`.
 - The Integrations page (behavior 7) and "New task" (behavior 2) use shadcn `dialog`, `select` and `switch`.
-- Add a project's Linear step becomes optional, with "Recommended" and "Skip".
+- Add a project's Linear step becomes optional, with "Recommended" and "Skip". It is the last step before Done, so skipping it finishes the setup.
+- **New task** (`new-task.ts`): `POST /api/repos/:owner/:repo/tasks` creates the tracking issue, writes the `task_origins` row and dispatches `requested`. Until the first run saves a state, that row is what shows the task, and a retry asks again from the issue's text.
+- **Its images** (`uploads.ts`) are private: a row in `uploads` and an object in the optional R2 bucket, read by a signed-in user who can push to the repository, and by the repository's runs through `/runner/attachment`. The tracking issue links to them, since GitHub can't load them. The alternative, committing them or hosting them at public addresses so GitHub shows them, would publish screenshots of private work.
+- **Disconnected** means no route from that account to the repository. `task_origins.account` says which account a task was asked in, so with two Linear workspaces on one repository each task answers in its own.
 - Task detail shows the origin with its link (from `describe`), and a Steps list for a parent task.
 
 ## Decisions
@@ -87,7 +95,7 @@ The migration copies every `workspaces`, `links` and `sessions` row across (a Li
 - **GitHub stays core, and GitHub Issues is an integration.** The repository, Actions, pull requests and tracking issues are where the factory works, so they aren't optional. Asking for work through a GitHub issue is one way in among several, so it sits behind the interface like Linear.
 - **Steps as factory tasks vs leaving them to each integration.** Factory tasks. That is what lets every origin offer them (your answer), and the console can start and track them even where the integration has no child items.
 - **One new dispatch type vs one per integration.** One, `factory-event`. The runner shouldn't learn each integration's payload; the relay normalises it.
-- **Keep the old tables for a release.** A failed deploy can roll back without losing links.
+- **Keep the old tables for a release, written beside the new ones.** A failed deploy can roll back without losing links, sessions or refreshed tokens, and deploy again.
 - **Where questions are answered (requester).** In the origin, and in the console, which is the central place for everything. An answer from any other connected integration doesn't count.
 - **Steps for a GitHub issue (requester).** GitHub sub-issues, as Linear tasks get Linear sub-issues.
 - **The Slack alternative (requester).** Mattermost, the closest open-source match to Slack. The Slack integration's spec uses Slack's message, webhook and slash-command formats, which Mattermost also accepts, so a Mattermost connection can reuse it.

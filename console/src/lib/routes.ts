@@ -4,7 +4,7 @@
 import type { ActivitySearch } from "./schemas/search";
 
 /** One repository's views, in the order of their routes. */
-export const VIEWS = ["tasks", "activity", "blueprint", "automations", "runs"] as const;
+export const VIEWS = ["tasks", "activity", "blueprint", "automations", "runs", "integrations"] as const;
 export type View = (typeof VIEWS)[number];
 
 /** The views of all repositories: their tasks (`/all`) and their activity. */
@@ -24,6 +24,11 @@ export function githubNames<P extends { owner: string; name: string }>(raw: P): 
 /** `params.parse` for `$issue`: a positive whole number, else no match. */
 export function issueNumber(raw: { issue: string }): { issue: number } | false {
 	return /^[1-9]\d*$/.test(raw.issue) ? { issue: Number(raw.issue) } : false;
+}
+
+/** `params.parse` for `$trace`: a trace's ID (a UUID, made by the runner), else no match. */
+export function traceId(raw: { trace: string }): { trace: string } | false {
+	return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw.trace) ? { trace: raw.trace.toLowerCase() } : false;
 }
 
 /** `owner/name` from the route's params. */

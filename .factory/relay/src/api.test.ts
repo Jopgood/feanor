@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-auth.ts";
+import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "./console-session.ts";
 import { clearVisibleCache, visibleRepos } from "./data/user-access.ts";
 import type { TaskState } from "../../runner/schemas/state.ts";
 import { writeState } from "../../runner/state.ts";
@@ -16,7 +16,7 @@ import {
 	trustedReview,
 } from "./api.ts";
 import type { Review } from "./schemas/github.ts";
-import { d1, header, reply, rowsDb, sentJson, testEnv } from "./testing.ts";
+import { d1, header, reply, sentJson, testEnv } from "./testing.ts";
 import type { AutomationView, BlueprintView, PullRequestPanel, RunView, TaskDetail, TaskView } from "./types/api.ts";
 import type { AuthFn } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
@@ -123,8 +123,23 @@ function fakeGitHub({ runs = [], states = {}, files = {} }: FakeOptions = {}): F
 }
 
 const devAuth: AuthFn = async (_env, _access, repo) => ({ repo, token: "tok-secret" });
-// A fake D1: `links` joined with `installations` is one list of repositories.
-const fakeDb = (links: string[]) => rowsDb(links.map((repo) => ({ repo })));
+/** A D1 with the App installed on `repos`. */
+const fakeDb = (repos: string[]) => {
+	const db = d1();
+	for (const repo of repos) db.raw.prepare("INSERT INTO installations VALUES (1, ?)").run(repo);
+	return db;
+};
+/** A GitHub task's `factory-event` payload from the console: the task's own origin, typed in the console. */
+const fromConsole = (issue: number, kind: string, actor: string, text = "", origin: object = {}) => ({
+	issue,
+	kind,
+	origin: { integration: "github", displayName: "GitHub", can: { converse: true, reread: false, steps: true }, issue, ref: String(issue), session: null, thread: null, ...origin },
+	via: "console",
+	author: actor,
+	text,
+	attachments: [],
+	item: null,
+});
 const KEY = "test-key";
 const cookieFor = async (login: string, id = 1, token = "user-token") =>
 	(await consoleCookie(testEnv({ TOKEN_ENCRYPTION_KEY: KEY }), { login, id, token })).split(";")[0] ?? "";
@@ -145,13 +160,13 @@ const run = (id: number, name: string, status = "in_progress") => ({ id, name, s
 
 test("GET /api/tasks derives status from state and runs", async () => {
 	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment")] });
-	const r = await handleApi(req("/api/repos/o/r/tasks"), env, gh.fetchImpl, devAuth);
+	const r = await handleApi(req("/api/repos/o/r/tasks"), { ...env, LINEAR_CLIENT_ID: "c" }, gh.fetchImpl, devAuth);
 	const { tasks } = await r.json<{ tasks: TaskView[] }>();
 	const by = Object.fromEntries(tasks.map((t) => [t.issue, t]));
 	assert.equal(by[9]?.status, "waiting");
 	assert.equal(by[9]?.question, "Q?");
-	assert.equal(by[9]?.source, "Linear");
-	assert.equal(by[9]?.linearUrl, "https://linear.app/x/issue/JOP-1/t");
+	assert.deepEqual(by[9]?.origin, { integration: "linear", name: "Linear", label: "JOP-1", url: "https://linear.app/x/issue/JOP-1/t" });
+	assert.deepEqual(by[8]?.origin, { integration: "github", name: "GitHub", label: "o/r#8", url: "https://github.com/o/r/issues/8" });
 	assert.equal(by[8]?.status, "running");
 	assert.equal(by[7]?.status, "done");
 	assert.equal(by[9]?.progress[1]?.status, "waiting");
@@ -289,7 +304,11 @@ test("tasks still list when the blueprint can't be read, without progress", asyn
 	assert.equal((await handleApi(req("/api/repos/o/r/blueprint"), env, fetchImpl, devAuth)).status, 502);
 });
 
-test("reply, approve and retry dispatch console events with the actor", async () => {
+test("reply, approve and retry dispatch factory events with the actor, from the task's own origin", async () => {
+	const DB = fakeDb(["o/r"]);
+	DB.raw.exec("INSERT INTO task_origins (integration, external_ref, repo, issue, external_session) VALUES ('linear', 'lin-9', 'o/r', 9, 's9')");
+	const env: Env = testEnv({ TOKEN_ENCRYPTION_KEY: KEY, LINEAR_CLIENT_ID: "c", DB });
+	const inLinear = { integration: "linear", displayName: "Linear", can: { converse: true, reread: true, steps: true }, ref: "lin-9", session: "s9" };
 	const gh = fakeGitHub({ states: { ...states, 6: { issue: 6, next: "x", waiting: "x", failed: { stage: "x", error: "e" }, thread: [], outputs: {}, runs: [] } } });
 	const post = (p: string, b?: unknown) => handleApi(req(p, "POST", b), env, gh.fetchImpl, devAuth);
 	assert.equal((await post("/api/repos/o/r/tasks/9/reply", { text: " hi " })).status, 200);
@@ -297,10 +316,12 @@ test("reply, approve and retry dispatch console events with the actor", async ()
 	assert.equal((await post("/api/repos/o/r/tasks/6/retry")).status, 200);
 	const sent = gh.calls.filter((c) => c.path.endsWith("/dispatches")).map((c) => c.body);
 	assert.deepEqual(sent, [
-		{ event_type: "console-reply", client_payload: { issue: 9, actor: "james", text: "hi" } },
-		{ event_type: "console-approve", client_payload: { issue: 9, actor: "james" } },
-		{ event_type: "console-retry", client_payload: { issue: 6, actor: "james" } },
+		{ event_type: "factory-event", client_payload: fromConsole(9, "replied", "james", "hi", inLinear) },
+		{ event_type: "factory-event", client_payload: fromConsole(9, "approved", "james", "", inLinear) },
+		{ event_type: "factory-event", client_payload: fromConsole(6, "retry", "james") },
 	]);
+	const rows = DB.raw.prepare("SELECT message, data FROM activity WHERE kind = 'dispatch.sent' ORDER BY id").all();
+	assert.deepEqual({ ...rows[0] }, { message: "Dispatched factory-event (replied) to o/r #9", data: '{"event_type":"factory-event","event":"replied"}' });
 });
 
 test("actions are validated", async () => {
@@ -315,12 +336,18 @@ test("actions are validated", async () => {
 	assert.equal(gh.calls.filter((c) => c.path.endsWith("/dispatches")).length, 0);
 });
 
-test("stop dispatches console-stop and cancels the in-flight run", async () => {
-	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment"), run(61, "factory #8 console-stop"), run(62, "factory #9 x")] });
+test("stop dispatches a stop that names no issue for its run, and cancels the in-flight run", async () => {
+	const gh = fakeGitHub({ states, runs: [run(60, "factory #8 linear-comment"), run(61, "factory #8 console-stop"), run(62, "factory #9 x"), run(64, "factory #- factory-event")] });
 	const r = await handleApi(req("/api/repos/o/r/tasks/8/stop", "POST", {}), env, gh.fetchImpl, devAuth);
 	assert.deepEqual(await r.json(), { ok: true, cancelled: 1 });
 	assert.deepEqual(gh.calls.filter((c) => c.path.endsWith("/cancel")).map((c) => c.path), ["/repos/o/r/actions/runs/60/cancel"]);
-	assert.equal(gh.calls.find((c) => c.path.endsWith("/dispatches"))?.body?.event_type, "console-stop");
+	const { issue: _, ...stop } = fromConsole(8, "stop", "james");
+	assert.deepEqual(gh.calls.find((c) => c.path.endsWith("/dispatches"))?.body, { event_type: "factory-event", client_payload: stop });
+	// The stop's own run (64 here) isn't taken for the task's, so the task reads as over while it runs.
+	const after = fakeGitHub({ states: { 8: { ...states[8], stopped: true } }, runs: [run(64, "factory #- factory-event")] });
+	clearCache();
+	const { tasks } = await (await handleApi(req("/api/repos/o/r/tasks"), env, after.fetchImpl, devAuth)).json<{ tasks: TaskView[] }>();
+	assert.equal(tasks[0]?.status, "failed");
 });
 
 // Which workflow file calls the factory doesn't matter: runs are found by name.
@@ -516,7 +543,7 @@ test("the actor is the signed-in GitHub login", async () => {
 	const gh = accessGitHub(["o/r"], { states });
 	const ada = await cookieFor("ada", 2);
 	await handleApi(req("/api/repos/o/r/tasks/9/approve", "POST", undefined, ada), env, gh.fetchImpl, devAuth);
-	assert.deepEqual(gh.calls.find((c) => c.path.endsWith("/dispatches"))?.body?.client_payload, { issue: 9, actor: "ada" });
+	assert.deepEqual(gh.calls.find((c) => c.path.endsWith("/dispatches"))?.body?.client_payload, fromConsole(9, "approved", "ada"));
 });
 
 // ---------- all repositories ----------
@@ -802,7 +829,7 @@ test("a user who can push only to A sees no B data through any /api route", asyn
 	insert.run("3", 3, "org-b", null, null, "row of B's workspace");
 	insert.run("4", 4, "org-a", null, null, "row of A's workspace");
 	const e: Env = testEnv({ TOKEN_ENCRYPTION_KEY: KEY, DB });
-	const before = ["links", "steps", "budgets", "sessions"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all()));
+	const before = ["links", "routes", "steps", "budgets", "sessions", "task_origins"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all()));
 
 	// GitHub: the user can push to A only; B's push check is the one call that may name B.
 	const touchedB: string[] = [];
@@ -875,5 +902,5 @@ test("a user who can push only to A sees no B data through any /api route", asyn
 
 	assert.deepEqual(touchedB, [], "nothing but the push check asked GitHub about B");
 	assert.deepEqual(minted, [], "no token was minted for B");
-	assert.deepEqual(["links", "steps", "budgets", "sessions"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all())), before, "no B row was written or removed");
+	assert.deepEqual(["links", "routes", "steps", "budgets", "sessions", "task_origins"].map((t) => JSON.stringify(DB.raw.prepare(`SELECT * FROM ${t}`).all())), before, "no B row was written or removed");
 });

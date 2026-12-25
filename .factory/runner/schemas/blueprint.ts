@@ -1,5 +1,6 @@
 // The factory definition: `factory.yaml` and the frontmatter of worker and automation files.
 import * as z from "zod";
+import { MAX_VOTES } from "./review.ts";
 
 /** `claude --effort` levels. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -13,17 +14,66 @@ export type Gate = z.infer<typeof Gate>;
 export const Route = z.looseObject({ stage: z.string(), when: z.string().optional(), gate: Gate.optional() });
 export type Route = z.infer<typeof Route>;
 
+/** An amount in US dollars: a task's budget, or a stage's limit for one run. */
+export const BudgetUsd = z.number().positive().finite();
+
+/** A lens of a review: the name of its file in `lenses/`, and of its finder. */
+const Lens = z.string().max(60).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "expected a name of letters, digits, `_` and `-`");
+
+/**
+ * What makes a stage a review (specs/review-stage.md). A repository can set only some of it over the
+ * preset's; `ReviewConfig` has the values a run uses.
+ */
+export const ReviewSettings = z.looseObject({
+	/** One finder runs per lens. */
+	lenses: z
+		.array(Lens)
+		.min(1)
+		.refine((all) => new Set(all).size === all.length, "must each be listed once")
+		.optional(),
+	/** How many verifiers vote on every finding. */
+	verifiers: z.number().int().min(1).max(MAX_VOTES).optional(),
+	/** How many of them must agree. */
+	quorum: z.number().int().min(1).optional(),
+	/** How many times bugs go back to be fixed. */
+	max_rounds: z.number().int().min(0).max(5).optional(),
+	/** The stage bugs go back to, or `false` when they only become comments. */
+	fix: z.union([z.string().min(1), z.literal(false)]).optional(),
+	/** Whether finders also report nits. */
+	nits: z.boolean().optional(),
+});
+export type ReviewSettings = z.infer<typeof ReviewSettings>;
+
+/** A review stage's settings, with defaults for what neither the preset nor the repository sets. */
+export const ReviewConfig = z.looseObject({
+	lenses: z.array(Lens).default(["regressions", "security", "intent", "rules"]),
+	verifiers: z.number().default(3),
+	quorum: z.number().default(2),
+	max_rounds: z.number().default(2),
+	fix: z.union([z.string(), z.literal(false)]).default(false),
+	nits: z.boolean().default(true),
+});
+export type ReviewConfig = z.infer<typeof ReviewConfig>;
+
 export const Stage = z.looseObject({
 	worker: z.string().optional(),
 	inputs: z.string().optional(),
 	outputs: z.string().optional(),
 	prompt: z.union([z.string(), z.looseObject({ file: z.string() })]).optional(),
 	to: z.union([z.string(), z.array(Route)]).optional(),
-	creates: z.string().optional(),
+	/** `steps`: the runner turns the stage's `steps` output into tasks, one per step. Its old name reads as the new one. */
+	creates: z
+		.string()
+		.transform((v) => (v === "linear-sub-issues" ? "steps" : v))
+		.optional(),
 	/** Overrides the worker's model for this stage. */
 	model: z.string().optional(),
 	/** Passed to `claude` as `--effort`. */
 	effort: Effort.optional(),
+	/** The most one run of this stage may cost, whatever is left of the task's budget. */
+	budget_usd: BudgetUsd.optional(),
+	/** Makes this a review stage, which the runner drives itself (review-run.ts). */
+	review: ReviewSettings.optional(),
 });
 export type Stage = z.infer<typeof Stage>;
 
@@ -42,9 +92,6 @@ export const Rule = z.looseObject({
 	require: z.array(z.string().min(1)).default([]),
 });
 export type Rule = z.infer<typeof Rule>;
-
-/** A task's budget in US dollars. */
-export const BudgetUsd = z.number().positive().finite();
 
 /**
  * A blueprint as one `factory.yaml` or preset file gives it. A repository's names a `preset`
@@ -80,6 +127,8 @@ export const FactoryFile = z.looseObject({
 	name: z.string().optional(),
 	agentDefaults: z.looseObject({ model: z.string().optional(), effort: Effort.optional() }).optional(),
 	blueprint: Blueprint.optional(),
+	/** Run traces: `images: true` keeps images in the redacted transcript, which can't be checked for secrets. */
+	traces: z.looseObject({ images: z.boolean().optional() }).optional(),
 });
 export type FactoryFile = z.infer<typeof FactoryFile>;
 

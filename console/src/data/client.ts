@@ -11,7 +11,7 @@ export const POLL_MS = 10_000;
 export class ApiFailure extends Error {
 	kind: "offline" | "api";
 	status: number | undefined;
-	/** The error body's other fields, such as `linkedTo` on a link that would move. */
+	/** The error body's other fields, such as `linkedTo` on a connection that would move. */
 	body: Record<string, unknown> | undefined;
 
 	constructor(kind: "offline" | "api", message: string, status?: number, body?: Record<string, unknown>) {
@@ -39,6 +39,17 @@ export async function get<S extends z.ZodType>(path: string, schema: S, signal?:
 	return request(path, schema, { signal });
 }
 
+/** A GET of an API path whose answer is text, as it is. The browser undoes any `Content-Encoding` itself. */
+export async function getText(path: string, signal?: AbortSignal): Promise<string> {
+	const r = await answered(path, { signal });
+	try {
+		return await r.text();
+	} catch (e) {
+		if (signal?.aborted) throw e;
+		throw new ApiFailure("offline", `The API's answer to ${path} stopped before its end.`);
+	}
+}
+
 /** A JSON request to the API; the answer is checked like a GET's. */
 export async function send<S extends z.ZodType>(method: "POST" | "PUT" | "DELETE", path: string, schema: S, body?: unknown): Promise<z.infer<S>> {
 	return request(path, schema, {
@@ -48,9 +59,15 @@ export async function send<S extends z.ZodType>(method: "POST" | "PUT" | "DELETE
 	});
 }
 
+/** A file sent as it is, its own bytes the request's body. */
+export async function sendFile<S extends z.ZodType>(path: string, schema: S, file: Blob): Promise<z.infer<S>> {
+	return request(path, schema, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+}
+
 const ErrorBody = z.looseObject({ error: z.string().optional() });
 
-async function request<S extends z.ZodType>(path: string, schema: S, init: RequestInit): Promise<z.infer<S>> {
+/** A request's successful response. No answer, a 401 (which also signs in) and any other error are an `ApiFailure`. */
+async function answered(path: string, init: RequestInit): Promise<Response> {
 	let r: Response;
 	try {
 		r = await fetch(path, init);
@@ -61,11 +78,17 @@ async function request<S extends z.ZodType>(path: string, schema: S, init: Reque
 		signIn();
 		throw new ApiFailure("api", "Signing in with GitHub…");
 	}
-	const body: unknown = await r.json().catch(() => null);
 	if (!r.ok) {
+		const body: unknown = await r.json().catch(() => null);
 		const e = ErrorBody.safeParse(body);
 		throw new ApiFailure("api", (e.success ? e.data.error : undefined) ?? `The API answered ${r.status}.`, r.status, e.success ? e.data : undefined);
 	}
+	return r;
+}
+
+async function request<S extends z.ZodType>(path: string, schema: S, init: RequestInit): Promise<z.infer<S>> {
+	const r = await answered(path, init);
+	const body: unknown = await r.json().catch(() => null);
 	const parsed = schema.safeParse(body);
 	if (!parsed.success) {
 		const issue = parsed.error.issues[0];
@@ -93,6 +116,9 @@ export function projectApi(repo: string, ...rest: string[]): string {
  * a view that mounts just after a route loader's prefetch doesn't ask again.
  */
 export const POLLED = { refetchInterval: POLL_MS, refetchIntervalInBackground: false, staleTime: POLL_MS, retry: false } as const;
+
+/** The options of a query read on each visit and by Check again, never on a timer or on focus. */
+export const ONCE = { refetchOnWindowFocus: false, retry: false } as const;
 
 /** The answer to an action that returns only `{ ok: true }`. */
 export const Ok = z.looseObject({ ok: z.literal(true) });

@@ -8,6 +8,7 @@ import { pullRequestQuery } from "./pull-requests.ts";
 import { runsQuery } from "./runs.ts";
 import { taskQuery } from "./steps.ts";
 import { tasksQuery } from "./tasks.ts";
+import { traceQuery } from "./traces.ts";
 
 /** A repository's queries: what `/r/$owner/$name` polls for every view. */
 export function prefetchRepo(client: QueryClient, repo: string): void {
@@ -21,4 +22,9 @@ export function prefetchRepo(client: QueryClient, repo: string): void {
 export function prefetchTask(client: QueryClient, repo: string, issue: number): void {
 	void client.prefetchQuery(taskQuery(repo, issue));
 	void client.prefetchQuery(pullRequestQuery(repo, issue));
+}
+
+/** A trace and its spans. Its transcript, which can be large, waits until a span is opened. */
+export function prefetchTrace(client: QueryClient, repo: string, id: string): void {
+	void client.prefetchQuery(traceQuery(repo, id));
 }

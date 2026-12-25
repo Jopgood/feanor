@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ensureAppToken } from "./app-token.ts";
+import { heldTokens } from "./trace-capture.ts";
 import type { Env } from "./types/io.ts";
 
 const authorization = (init?: RequestInit) => new Headers(init?.headers).get("Authorization");
@@ -28,6 +29,9 @@ test("ensureAppToken mints an App token, masks it, and mints again only once it 
 	assert.equal(calls.length, 2);
 	await ensureAppToken({ ...opts, now: 1_000_000 + 31 * 60_000 });
 	assert.equal(env.GH_TOKEN, "ghs_4");
+	// Every token the run held is kept for redaction, the workflow's own included.
+	const held = heldTokens("/nowhere");
+	for (const t of ["github-token", "ghs_2", "ghs_4"]) assert.ok(held.includes(t), t);
 });
 
 test("ensureAppToken keeps the workflow's token when the relay can't mint one", async () => {

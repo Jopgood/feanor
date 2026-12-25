@@ -1,5 +1,5 @@
-// Maps a stage's result to a Linear agent activity (specs/feanor-app.md).
-// Shapes follow Linear's documented AgentActivity content types; unverified live.
+// Maps a stage's result to a message for the origin's conversation (`POST /runner/activity`). The relay
+// hands it to the origin's integration. The types are named after Linear's agent activities, its first.
 import type { Activity, ActivityOption, StageReport } from "./types/task.ts";
 
 const MAX = 9000;
@@ -11,7 +11,7 @@ export const MAX_LABEL = 80;
 const MAX_VALUE = 2000;
 
 /**
- * A question's choices for Linear's `select` signal: trimmed, without blanks or
+ * A question's choices, as the origin shows them: trimmed, without blanks or
  * repeated replies, capped at `MAX_OPTIONS`, in the given order (recommended first).
  * A missing label shows the reply.
  */

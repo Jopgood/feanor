@@ -18,10 +18,10 @@ This repository runs Feanor on itself: its own issues are built by its own facto
    - the `factory` label on a GitHub issue, or an `@feanor` comment there (`@factory` works as an alias)
    - an error monitor alert
 2. A Linear issue gets a GitHub tracking issue. The conversation stays in Linear; the tracking issue holds only the task state.
-3. The runner walks the blueprint: by default the `pipeline` preset, triage → spec → implement → handoff (see [Blueprint presets](#blueprint-presets)). Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
-4. A spec too big for one pull request lists delivery steps. Once you approve it, the breakdown stage files each step as a Linear sub-issue of the task's issue, each blocked by the one before. Assign a step to Feanor to start it: it runs as its own task, and its pull request closes only that step.
+3. The runner walks the blueprint: by default the `pipeline` preset, triage → spec → implement → review → handoff (see [Blueprint presets](#blueprint-presets)). Each stage is one headless Claude Code session. It gets its worker prompt, stage prompt and inputs, and replies with `outputs`, `next` and `message`.
+4. A spec too big for one pull request lists delivery steps. Once you approve it, the breakdown stage makes each step a task of its own, wherever the task was asked: it gets a tracking issue, and a sub-issue in Linear or on GitHub when the task came from there. Start one with **Start step** on the parent task's page in the console, which offers it once the step before has merged, or in its origin: assign the Linear sub-issue to Feanor, or label the GitHub one `factory`. Its pull request closes only that step.
 5. A stage that needs you (spec questions, spec approval, an unclear request) posts its message and waits. Your reply resumes that stage. So does a review (Comment or Request changes) you submit on the task's pull request: the factory reads it, pushes fixes to the same branch and says in its handoff how it handled each comment. An empty approval does nothing.
-6. The factory opens draft pull requests only. Merging stays with you.
+6. The factory opens draft pull requests only, and marks one ready for review when its work and [its own review](#review) are done. Merging stays with you.
 
 Only comments from repo owners, members and collaborators reach the factory. Issue and payload text is passed to workers as untrusted data.
 
@@ -32,18 +32,16 @@ Only comments from repo owners, members and collaborators reach the factory. Iss
 | Definition   | `.factory/`: `factory.yaml`, workers, stages, skills, automations         |
 | Task state   | One hidden comment on the tracking issue                                 |
 | Webhooks     | `.factory/relay/`: a Cloudflare Worker that verifies webhooks and dispatches |
-| Linear       | The relay's `/linear-agent` route: agent sessions from mentions and assignments |
-| Console      | `console/`: a local web console for tasks, the blueprint, automations and runs |
+| Console      | `console/`: a web console to ask for tasks, answer them, and see the blueprint, automations and runs |
+| Integrations | Optional: Linear, through the relay's `/linear-agent` route (agent sessions from mentions and assignments) |
 
 ## Use the hosted Feanor
 
 The hosted control plane needs no token from you except the Claude secret, and adding a repository happens in one place: **Add a project** in the console (`/add`).
 
-1. **Add to Linear, once per workspace.** Install the `feanor` app from the control plane's `/install/linear` page. It then shows up in the `@` picker, and you can mention it or assign issues to it. The install ends on Add a project.
-2. **Open Add a project** in the console and sign in with GitHub. It lists the repositories of every GitHub App installation you can reach, marked linked or not linked. **Add repositories on GitHub** opens GitHub's page for installing the App or adding repositories to it, and GitHub sends you back to Add a project. You need admin on a repository to add it.
-3. **Pick the repository** and work through its steps. Each step shows done, to do or blocked, from live data, so you can leave and pick it up again:
+1. **Open Add a project** in the console and sign in with GitHub. It lists the repositories of every GitHub App installation you can reach, marked connected or with no integration. **Add repositories on GitHub** opens GitHub's page for installing the App or adding repositories to it, and GitHub sends you back to Add a project. You need admin on a repository to add it.
+2. **Pick the repository** and work through its steps. Each step shows done, to do or blocked, from live data, so you can leave and pick it up again:
    - **Permissions.** The console checks what the installation granted and lists anything missing, with a link to accept it on GitHub.
-   - **Link Linear.** Link a Linear team or project to the repository. **Connect Linear** first if the console doesn't know your workspace yet. Moving a team or project from another repository asks first.
    - **Setup pull request.** **Open the setup pull request** adds the caller `.github/workflows/factory.yml` (with your control plane's URL as its `relay-url` input) and a starter `.factory/factory.yaml`. It adds only the files the repository doesn't have and never overwrites one; a file you already have is shown as "kept as is". **Merge** merges it when nothing blocks it, and otherwise says what does (a required check or review) and links to the pull request.
    - **Claude secret.** `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`. With the App's optional Secrets permission you paste it in the console: your browser encrypts it with the repository's public key, so the control plane only ever sees ciphertext and stores nothing. Without that permission, or if you prefer, run the command and choose **Mark done**:
 
@@ -52,11 +50,26 @@ claude setup-token                                          # then:
 gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<name> # or: ANTHROPIC_API_KEY
 ```
 
-4. **Mention Feanor.** When every step is done, the repository joins the console's switcher. Mention `@feanor` on a Linear issue in the linked team or project (or assign it to Feanor) to start a run. Feanor opens draft pull requests only, and the runs use your own GitHub Actions minutes.
+3. **Connect Linear** (optional, recommended). Pick the Linear team or project whose issues go to the repository, or choose **Skip**: without it, the repository works from the console and GitHub issues. **Connect Linear** first if the console doesn't know your workspace yet; an admin adds Feanor to the workspace once (`/install/linear`), and it then shows up in the `@` picker. Moving a team or project from another repository asks first.
+4. **Ask for a task.** Use **New task** on the repository's pages in the console, put the `factory` label on a GitHub issue, or, with Linear connected, mention `@feanor` on an issue in the connected team or project (or assign it to Feanor). Feanor opens draft pull requests only, and the runs use your own GitHub Actions minutes. `@feanor` is the documented mention; `@factory` still works as an alias.
 
-**Remove project** on the same page deletes the repository's Linear links in your workspace and links to the installation's settings on GitHub, where you remove the repository from the App. It doesn't touch the repository: `.factory/`, the workflow and the secret stay.
+**Remove project** on the same page disconnects the repository from your integration accounts and links to the installation's settings on GitHub, where you remove the repository from the App. It doesn't touch the repository: `.factory/`, the workflow and the secret stay, and until the App is removed it still takes tasks from the console and GitHub.
 
-`@feanor` is the documented mention. `@factory` still works as an alias.
+### Tasks from the console
+
+**New task** takes a title and a markdown description. It creates the tracking issue, as Feanor's GitHub App, and starts the task. The task's questions wait in the console, and so do its approvals. If the first run doesn't start within a minute, the task says so and offers **Try again**.
+
+**Images** in the description are private: they are stored in the relay's R2 bucket (the `TRACES` binding), and only people who can push to the repository, signed in to the console, and the repository's own runs can open them. GitHub can't show them, so the tracking issue links to them instead. PNG, JPEG, GIF and WebP, up to 10 MB each. An image no task uses is deleted after a day, and the others after `UPLOAD_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `90`; `0` keeps them). Without the bucket, New task takes text only.
+
+**Answering.** Any task can be answered in the console, wherever it was asked. The answer is also posted where the task was asked, in the Linear session or on the GitHub issue, as "ann (in console): …".
+
+### Integrations
+
+Each repository has an **Integrations** page in the console (`/r/<owner>/<name>/integrations`): what can be connected, what is, and as what. The console and GitHub are always on. People who can push to the repository see it, and those with admin connect, change and disconnect there. You connect only your own accounts; of connections from other accounts, the page says only how many there are.
+
+An integration that can post events can also be connected for output only: it starts no tasks and takes no replies, and gets a short message, with links to the task in the console and in its origin, for each event you choose: a question asked, a pull request ready, a task done, a task failed, or a task the watchdog flagged. None of today's integrations can post events yet; Slack is meant to be the first. A Linear step started in the console has no agent session, so its messages are comments on its sub-issue, and it is answered in the console.
+
+Disconnecting stops new tasks from there. Tasks already started keep running, and once nothing in that account is connected to the repository, they talk only in the console: nothing more is posted to it, and a reply there is answered with a link to the task in the console.
 
 ### What the GitHub App asks for
 
@@ -84,7 +97,7 @@ Feanor has one mode: hosted. Run your own control plane when you want your own L
    - The **Issues** data change event, so a Done or Canceled issue closes its tracking issue. No other data change events are needed.
 
    Keep the webhook signing secret for `LINEAR_AGENT_WEBHOOK_SECRET`.
-3. **Build, deploy, and apply the migrations.** `wrangler.jsonc` is set up for Feanor's own Worker. Set your Worker's `name` and its `vars`, and delete `database_name` and `database_id` from the D1 binding: the first `npx wrangler deploy` then creates your own database (named after the Worker) and writes its ID back to `wrangler.jsonc`. Apply the migrations in `.factory/relay/migrations/` after that first deploy:
+3. **Build, deploy, and apply the migrations.** Turn on R2 for your Cloudflare account first (**R2 object storage** in the dashboard): it holds the full transcripts of [run traces](#run-traces), and the deploy fails without it. To run without R2, delete `r2_buckets` from `wrangler.jsonc`. `wrangler.jsonc` is set up for Feanor's own Worker. Set your Worker's `name` and its `vars`, and delete `database_name` and `database_id` from the D1 binding: the first `npx wrangler deploy` then creates your own database (named after the Worker) and writes its ID back to `wrangler.jsonc`, and creates the R2 bucket. Apply the migrations in `.factory/relay/migrations/` after that first deploy:
 
 ```sh
 cd .factory/relay
@@ -114,8 +127,8 @@ Your relay keeps its own activity log in its D1 `activity` table (`migrations/00
 
 The runner also reads the log back (`GET /runner/activity?issue=`). When a stage is retried, from the console or by a reply to a task that failed, was stopped or died, its prompt gets the task's latest 20 warnings, errors and stops, and the run's log prints them under `Retry context`. A first run, or an answer to a waiting stage, gets none.
 
-- **Watchdog.** The Worker's cron trigger (`triggers.crons` in `wrangler.jsonc`, every 5 minutes) flags a dispatch whose run didn't start within 10 minutes, a run that didn't report its end 130 minutes after it started, and a Linear request with no answer after 2 minutes. Each flag is a `watchdog.flagged` row, and the task's integration is told once: Linear gets an error activity on the agent session, which ends "Thinking…", and a GitHub task gets a comment on its tracking issue. An integration that isn't set up (no `LINEAR_CLIENT_ID`, or no GitHub App) isn't told. `wrangler deploy` sets up the cron from `wrangler.jsonc`; nothing else is needed.
-- **Retention.** The same cron deletes rows older than `ACTIVITY_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `30`). Set `0` to keep every row.
+- **Watchdog.** The Worker's cron trigger (`triggers.crons` in `wrangler.jsonc`, every 5 minutes) flags a dispatch whose run didn't start within 10 minutes, a run that didn't report its end 130 minutes after it started, and a Linear request with no answer after 2 minutes. Each flag is a `watchdog.flagged` row, and the task's integration is told once: Linear gets an error activity on the agent session, which ends "Thinking…", and a GitHub task gets a comment on its tracking issue. An integration that isn't set up (no `LINEAR_CLIENT_ID`, or no GitHub App) isn't told. Output connections that chose the event are told too. `wrangler deploy` sets up the cron from `wrangler.jsonc`; nothing else is needed.
+- **Retention.** The same cron deletes rows older than `ACTIVITY_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `30`). Set `0` to keep every row. Run traces have their own setting, `TRACE_RETENTION_DAYS` (see [Run traces](#run-traces)).
 - **Debug rows** are dropped unless the `LOG_DEBUG` var is set. A Linear webhook that needs nothing done (from a guest, Feanor's own, a duplicate) writes only debug rows.
 - **Sending activity to your own store.** Every row is also printed to [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) as one JSON line with the same fields, so the dashboard can filter by `repo`, `kind` or `level`. Cloudflare can [export Workers Logs over OpenTelemetry](https://developers.cloudflare.com/workers/observability/opentelemetry-export/) to any OTLP destination, such as Grafana Cloud, Honeycomb, Axiom, Sentry, PostHog, New Relic or your own receiver, with no Feanor code:
   1. In the Cloudflare dashboard, go to **Observability → Destinations → Add destination**, choose **Logs**, and enter your provider's OTLP logs endpoint and authentication headers ([providers and endpoints](https://developers.cloudflare.com/observability/export/opentelemetry/)).
@@ -137,8 +150,8 @@ One-time setup, in the Cloudflare dashboard (Workers & Pages → `feanor-hosted`
 2. **Production branch:** `main`. **Root directory:** `.factory/relay`.
 3. **Build command:** `pnpm run build` (installs the runner and the console, then builds the console, which Wrangler uploads from `console/dist`). **Deploy command:** `pnpm run deploy` (applies any new D1 migrations with `wrangler d1 migrations apply DB --remote`, then `wrangler deploy`).
 4. **Build watch paths:** include `.factory/relay/*`, `.factory/runner/*` and `console/*`, so a docs-only merge doesn't deploy.
-5. **Previews Base:** turn on **Builds for Preview branches** and keep the Preview command `npx wrangler preview`. A pull request's build then builds the relay and the console and deploys a [Worker Preview](https://developers.cloudflare.com/workers/previews/), so the check run shows whether the change builds. Previews don't inherit production's vars, bindings or secrets, and `wrangler.jsonc`'s `previews` block is empty, so a Preview has no D1 database and never touches production data; its URL doesn't serve a working relay.
-6. **Build token:** the token Workers Builds creates can deploy the Worker but can't change D1, so the migrations step fails without more access. In My Profile → API Tokens, edit that token and add **Account → D1 → Edit**.
+5. **Previews Base:** turn on **Builds for Preview branches** and keep the Preview command `npx wrangler preview`. A pull request's build then builds the relay and the console and deploys a [Worker Preview](https://developers.cloudflare.com/workers/previews/), so the check run shows whether the change builds. Previews don't inherit production's vars, bindings or secrets, and `wrangler.jsonc`'s `previews` block is empty, so a Preview has no D1 database or R2 bucket and never touches production data; its URL doesn't serve a working relay.
+6. **Build token:** the token Workers Builds creates can deploy the Worker but can't change D1, so the migrations step fails without more access. In My Profile → API Tokens, edit that token and add **Account → D1 → Edit**. Check that it also has **Account → Workers R2 Storage → Edit**, which Cloudflare gives it by default: the deploy creates the bucket for run traces, and R2 must be turned on for the account.
 
 Manual fallback, from `.factory/relay` with `npx wrangler login` done:
 
@@ -155,7 +168,7 @@ Feanor's machinery lives in this repository, under version tags. A repository th
 - **Caller.** `.github/workflows/factory.yml` in your repository is [`.factory/templates/factory-caller.yml`](.factory/templates/factory-caller.yml): the triggers, `run-name` and `permissions` (a called workflow can't set them), and one job, `uses: Jopgood/feanor/.github/workflows/factory.yml@v1` with `secrets: inherit`. `repository_dispatch` has no `types:` list, so a new dispatch type needs no edit in your repository.
 - **Two roots.** The reusable workflow checks out your repository at the workspace root, and Feanor at the called version into `.feanor/` (excluded through `.git/info/exclude`, so workers never commit it). The runner runs from `.feanor/.factory/runner/`. Stages, workers, skills, automations and any `file:` path resolve from your `.factory/` first, then Feanor's `.factory/` at the same version. A file in your repository replaces the default of the same path entirely. Your `factory.yaml` is merged over Feanor's per top-level key; a key you set wins whole. The blueprint is the exception: it merges over a preset, by stage name (see [Blueprint presets](#blueprint-presets)).
 - **Feanor on itself.** [`factory-self.yml`](.github/workflows/factory-self.yml) calls `./.github/workflows/factory.yml`, so a change is tested before it is tagged. Both roots are the same directory and the second checkout is skipped.
-- **Concurrency.** Set per job in the reusable workflow: one task per issue, queued rather than cancelled, and `console-stop` in its own group.
+- **Concurrency.** Set per job in the reusable workflow: one task per issue, queued rather than cancelled, and a stop in its own group.
 - **Versions.** `v1` is a floating tag that callers pin to. Moving it upgrades every repository on it at once. A breaking change gets `v2`, with release notes saying what to change in callers.
 - **Upgrading.** Nothing to do for a move within `v1`. For a new major, change `@v1` in your caller.
 - **Overrides.** Add a file under your `.factory/` at the same path as a default (for example `.factory/stages/implement.md`) to replace it, or set a top-level key such as `agentDefaults` in your `factory.yaml`. Change the blueprint through `blueprint:`, which merges over its preset.
@@ -169,10 +182,10 @@ blueprint:
   preset: bare   # leave it out for pipeline
 ```
 
-- **`pipeline`** (the default): triage, then spec or implement, breakdown for a spec with several steps, and handoff ([`presets/pipeline.yaml`](.factory/presets/pipeline.yaml)).
-- **`bare`**: one stage, `bare`, on `opus`. Its worker has an empty system prompt, and its short prompt says to do the issue, follow the repository's `AGENTS.md`, open a draft pull request and ask only for product decisions. The runner's rules and result format are still added. It can wait on you, and its message is the final report. It has no handoff and creates no sub-issues ([`presets/bare.yaml`](.factory/presets/bare.yaml)).
+- **`pipeline`** (the default): triage, then spec or implement, a [review](#review) of the pull request, breakdown for a spec with several steps, and handoff ([`presets/pipeline.yaml`](.factory/presets/pipeline.yaml)).
+- **`bare`**: one stage, `bare`, on `opus`. Its worker has an empty system prompt, and its short prompt says to do the issue, follow the repository's `AGENTS.md`, open a draft pull request and ask only for product decisions. The runner's rules and result format are still added. It can wait on you, and its message is the final report. It has no handoff and creates no sub-issues. Its [review](#review) is off until you turn it on ([`presets/bare.yaml`](.factory/presets/bare.yaml)).
 
-The rest of your `blueprint:` merges over the preset. A top-level key (`worker`, `start`) replaces the preset's. `stages` merge by name: a stage in both gets its fields merged, yours winning, and `to` is replaced whole. A stage only in yours is added. For example, `stages: { bare: { model: sonnet } }` runs `bare` on Sonnet, and a full blueprint written out before presets keeps working, merged over `pipeline`. A preset with no file fails the run with an error that names it.
+The rest of your `blueprint:` merges over the preset. A top-level key (`worker`, `start`) replaces the preset's. `stages` merge by name: a stage in both gets its fields merged, yours winning, and `to` is replaced whole. `review` is merged setting by setting. A stage only in yours is added. For example, `stages: { bare: { model: sonnet } }` runs `bare` on Sonnet, and a full blueprint written out before presets keeps working, merged over `pipeline`. A preset with no file fails the run with an error that names it.
 
 ### Gates
 
@@ -182,7 +195,7 @@ The runner enforces these itself, whatever a prompt or a requester says.
 - **Approval.** A route can carry `gate: approval`. The runner takes it only if your newest reply since the stage last waited is an explicit approval: the console's **Approve** button, or a reply of "approved" (capitals and punctuation don't matter). Otherwise the stage waits with the result `gate:approval` and an **Approve** option. Any other reply is feedback, and the stage runs again on it. The `pipeline` preset gates spec's routes to `implement` and `breakdown`.
 
 - **Repository rules.** `blueprint.rules` lists path rules, each `{name, changed, require}`. A rule fails when the pull request changes a file matching one of its `changed` globs and no changed file matches one of its `require` globs. With no `require`, any change matching `changed` fails it. After any stage that outputs `pr`, the runner reads that pull request's changed files (a renamed file counts under both names) and checks every rule. A failure makes the stage wait with the result `gate:rule:<name>`, naming the rule and the files that broke it. Your reply runs the stage again, and its prompt includes the failure. Every stage's prompt also lists the rules. Globs match the whole path from the repository root: `*` and `?` stay within one folder, `**` spans any number, `{a,b}` is either, and dots are ordinary characters, so `**/*.yml` matches `.github/workflows/ci.yml`. A path ending in `/` means everything under it.
-- **Budget.** `blueprint.budget_usd` sets a budget per task, in US dollars. It's off when unset, and neither preset sets one. Before each run, the runner reads the task's cost so far from the relay, along with an estimate for the stage: its highest cost earlier in the task, or $0 the first time. If the cost so far plus the estimate would go over, the stage doesn't run. It waits with the result `gate:budget` and a message giving the spend, the budget and the estimate, with two options: **Raise the budget to $N** (the next whole dollar above the cost plus twice the estimate) and **Stop**. A reply of "raise the budget to $N" (any capitals, `$` optional, decimals allowed) with N above the spend stores the raise in the relay's D1 and runs the stage. "Stop" stops the task, and any other reply asks again. Each run also gets `--max-budget-usd` set to what's left of the budget, so one run can't go far over it. Without a relay, the cost so far is the state's running total, the estimate is $0, and a raise lasts only for that job.
+- **Budget.** `blueprint.budget_usd` sets a budget per task, in US dollars. It's off when unset, and neither preset sets one. Before each run, the runner reads the task's cost so far from the relay, along with an estimate for the stage: its highest cost earlier in the task, or $0 the first time. If the cost so far plus the estimate would go over, the stage doesn't run. It waits with the result `gate:budget` and a message giving the spend, the budget and the estimate, with two options: **Raise the budget to $N** (the next whole dollar above the cost plus twice the estimate) and **Stop**. A reply of "raise the budget to $N" (any capitals, `$` optional, decimals allowed) with N above the spend stores the raise in the relay's D1 and runs the stage. "Stop" stops the task, and any other reply asks again. Each run also gets `--max-budget-usd` set to what's left of the budget, so one run can't go far over it. A stage can have a `budget_usd` of its own, a limit for each of its runs, and the smaller of the two applies. Without a relay, the cost so far is the state's running total, the estimate is $0, and a raise lasts only for that job.
 
 ```yaml
 blueprint:
@@ -196,6 +209,88 @@ blueprint:
 ```
 
 **Protect your default branch.** The hook and the check are the factory's own guard, not GitHub's. Branch protection (or a ruleset) on the default branch that requires a pull request and a review is the guard GitHub enforces, and we recommend it. The runner works without it.
+
+### Review
+
+In `pipeline`, a review runs after implement and before you hear anything. In `bare` it is off; one line turns it on, and bugs then go back to `bare`:
+
+```yaml
+blueprint:
+  preset: bare
+  stages: { bare: { to: review } }
+```
+
+1. **Finders** read the diff and the code around it, one per lens: `regressions`, `security`, `intent` (does it do what the approved spec or the issue asked?) and `rules` (does it follow `AGENTS.md` and `REVIEW.md`?).
+2. **Verifiers** then judge every finding, each on their own. The runner counts their votes: a finding stays when 2 of 3 say it is real, and is a bug only when 2 say that too.
+3. **Bugs go back** to implement in one batch, at most twice. Each later review covers only the new commits, and checks those bugs again.
+4. **You get one GitHub review** at the end, on the pull request, with a line comment for each bug that is still open. Nits and problems that were there before are listed in its summary. The pull request is then marked ready, even with bugs open, and the handoff says how many.
+
+The review is skipped when there is no open pull request in the repository, or the stage before didn't say its work is complete; the pull request then stays a draft. A review that fails is tried once more. If it fails again, the GitHub review starts with "Not fully reviewed" and why. After your own review, only the new commits are reviewed.
+
+**`REVIEW.md`** at your repository's root says what matters in a review there and what to ignore. It is optional. It and `AGENTS.md` are read from the default branch, so a pull request can't loosen its own review.
+
+Settings, under `blueprint.stages.review`. Set only the ones you want to change:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `model` | `opus` | The model for the review and its subagents. |
+| `budget_usd` | `3` | The most one review run may cost. With the default rounds there are at most 3 runs, or 6 if each is tried again. |
+| `review.lenses` | all four | One finder each, from `lenses/<name>.md`. Add a file to your `.factory/lenses/` for a lens of your own, or to replace one. |
+| `review.verifiers`, `review.quorum` | `3`, `2` | How many vote, and how many must agree. |
+| `review.max_rounds` | `2` | How many times bugs go back (0 to 5). |
+| `review.fix` | `implement` | The stage that fixes them. `false` makes every bug a comment; set `to: handoff` with it. |
+| `review.nits` | `true` | Whether nits are reported. |
+
+To turn the review off in `pipeline`, set `stages: { implement: { to: handoff } }`. A stage of your own named `review`, with its own `prompt` and `to` and no `review` settings, replaces this one.
+
+**What it can't do.** The review never pushes. Its run gets no GitHub or OIDC token and no git credentials, the files that hold the App's token are taken away while it runs, and the hook blocks `git push` and `gh`. This is not a sandbox: it runs as the same user as the runner, so code that set out to read another process's memory or environment could. Known secrets are redacted from findings before they are stored or posted.
+
+**Where it is kept.** Every review and all its findings and votes, rejected ones included, are in the relay's D1 (`migrations/0008_reviews.sql`). Without a relay it still works: each review covers the whole pull request, and rounds are counted from the task state.
+
+### Run traces
+
+Every stage run that starts `claude` leaves a trace: what it did, turn by turn. The runner uploads it to the relay after the stage's message is posted, in two parts.
+
+- **Spans**, in the relay's D1 (`migrations/0007_traces.sql`): the stage's turns, tool calls and subagents as a tree, with time, tokens, cost, errors and short previews. Tokens and cost per turn come from Claude Code's telemetry, sent only to the runner on `127.0.0.1` and without prompts or tool content. A number that can't be read is `null`, never a guess.
+- **The full transcript**, redacted and gzipped, in the relay's R2 bucket (the `TRACES` binding). Its first line is Feanor's own, with the prompt, worker, model and effort. One over 50 MB compressed loses its images first, then has each tool result cut to 100 KB.
+
+A stage cut off by Stop, a timeout or a crash keeps what it did up to then, with the status `interrupted`: the workflow's `Upload unfinished traces` step uploads it, and tries any failed upload again. An upload that fails never fails the run.
+
+**In the console.** Each step on a task's page links to its trace, `/r/<owner>/<name>/traces/<id>`, and so does the row of a finished stage in the Activity view and the task's timeline. The page shows the spans as a waterfall, with a search, "Errors only", and the full input and output of the span you open; `?span=<n>` links to one span. Interrupted runs are rows of their own in the task's steps. A step with nothing to open says **Trace expired** or **No trace**. When the full transcript isn't stored, the page says so and shows the previews.
+
+**Who can read them.** People who can push to the repository, in the console and through its API: `GET /api/repos/<owner>/<name>/traces/<id>` for the spans, and `…/<id>/transcript` for the transcript. The task's detail gives each step's trace. A run can write traces only for its own repository, and can't replace one.
+
+**The artifact.** Once the relay has a transcript, it isn't in the Actions run's artifact. Without a relay, without a bucket, or when the upload failed, the redacted transcript and its spans go in the `factory-run-<run id>` artifact instead, under `transcripts/`, kept for 30 days. A repository's artifacts can be downloaded by anyone who can see its runs, which on a public repository is anyone signed in to GitHub.
+
+**Retention.** The relay's cron deletes traces older than `TRACE_RETENTION_DAYS` days, a var in `wrangler.jsonc` (default `30`), from R2 and then D1. Set `0` to keep every trace. The task's steps, with their cost and time, stay. If you remove the `TRACES` binding later, the traces that have a transcript stay until it is back, so no transcript is left in the bucket with nothing pointing to it.
+
+**Redaction.** The runner redacts both parts before they leave the job: the value of every variable in the job whose name looks like a secret (`TOKEN`, `SECRET`, `KEY`, `PASSWORD`, `CREDENTIAL`, `PRIVATE`), every GitHub token the run was given, the same values JSON-escaped, URL-encoded, base64-encoded or cut short, and common token formats. It then searches the result again for every known value. If one is still there, neither part is kept, and the run's log has a warning. A secret that isn't in the job's environment and has no known format, or that was deliberately disguised, isn't recognised.
+
+**Images** and other base64 files are replaced with a note of their type and size. To keep them, set this in your `factory.yaml`:
+
+```yaml
+traces:
+  images: true
+```
+
+Redaction can't see a secret shown in a picture. With this on, a screenshot of a page that shows a key, a token or personal data is shown as it is to everyone who can read the trace, or download the artifact when the trace is there.
+
+**Export over OpenTelemetry (optional).** The relay can also send each trace to a tool that takes OpenTelemetry, such as Langfuse. It is off until you set a destination:
+
+| Setting | Kind | What it does |
+| --- | --- | --- |
+| `TRACE_EXPORT_URL` | var in `wrangler.jsonc` | The receiver's full traces URL, used as written; it usually ends in `/v1/traces`. Setting it turns the export on for every repository on the relay. |
+| `TRACE_EXPORT_HEADERS` | secret (`npx wrangler secret put TRACE_EXPORT_HEADERS`) | Request headers, usually credentials, as `name=value,name=value`. Percent-encode a comma or a `%` in a value (`%2C`, `%25`). |
+| `TRACE_EXPORT_PREVIEWS` | var in `wrangler.jsonc` | `"true"` also sends the redacted previews of inputs and outputs, 200 characters each. Off by default. |
+
+For Langfuse, the URL is `https://cloud.langfuse.com/api/public/otel/v1/traces` (or your region's or your own host), and the headers are `Authorization=Bearer <secret key>,langfuse-project-id=<project ID>,x-langfuse-ingestion-version=4`.
+
+- **What is sent:** the spans in D1, once they are stored, as OTLP/HTTP JSON: structure, names (the repository, the stage, tools and the short descriptions of subagents), times, tokens, cost and errors. The full transcript is never sent. The trace's ID is Feanor's, without the dashes.
+- **Names** follow OpenTelemetry's [GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai), which are still changing; they are all in `.factory/relay/src/trace-attributes.ts`. Stages and subagents are `invoke_agent` spans, turns `chat`, and tool calls `execute_tool`. What the conventions don't cover starts with `feanor.`, such as a span's name in the console (`feanor.name`). Previews are sent as JSON strings, because Langfuse doesn't unpack the nested values the conventions ask for.
+- **Tokens:** `gen_ai.usage.input_tokens` includes cached tokens, which the console's span panel shows apart. A stage's or subagent's `gen_ai.usage.*` covers only its own turns, and `feanor.total.*` includes the subagents inside it.
+- **Cost** is `feanor.cost_usd`, because the conventions have no name for it. Langfuse keeps it as metadata. The cost Langfuse shows is its own estimate, and is missing for a model it has no price for.
+- **When it fails,** the Activity view gets a warning, "Couldn't export a trace", with the reason. It isn't tried again, and the trace in Feanor isn't affected. Redirects aren't followed.
+- **JSON only.** A receiver that takes only protobuf, such as Phoenix's own endpoint, needs an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) in between.
 
 ### Moving a repository that carries a copy
 

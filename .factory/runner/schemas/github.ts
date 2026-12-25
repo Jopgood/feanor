@@ -34,9 +34,11 @@ export const IssueCommentEvent = z.looseObject({
 	issue: z.looseObject({ number: z.number(), html_url: z.string(), title: z.string() }),
 });
 
-/** `repository_dispatch` `linear-agent`, sent by the relay's `/linear-agent` route. */
+/** `repository_dispatch` `linear-agent`, which a relay from before `factory-event` sends (legacy.ts). */
 export const LinearAgentPayload = z.looseObject({
 	issue: z.number(),
+	/** `created` or `prompted`. */
+	action: z.string().optional(),
 	session: z.string().optional(),
 	author: z.string(),
 	reply: z.string().optional(),
@@ -59,7 +61,7 @@ export const GitHubReviewPayload = z.looseObject({
 	repo: z.string().optional(),
 });
 
-/** `repository_dispatch` `console-*`, sent by the relay's `/api` and Linear stop. */
+/** `repository_dispatch` `console-*`, which a relay from before `factory-event` sends (legacy.ts). */
 export const ConsolePayload = z.looseObject({
 	issue: Id.optional(),
 	actor: z.string().optional(),
@@ -83,8 +85,27 @@ export const CreatedComment = z.looseObject({ id: z.number().optional() });
 /** `gh api repos/…/pulls/N`. */
 export const PullRequest = z.looseObject({
 	html_url: z.string().optional(),
+	state: z.string().optional(),
+	draft: z.boolean().optional(),
 	head: z.looseObject({ ref: z.string().optional() }).optional(),
 });
+
+/** `gh api repos/…/pulls/N` for a review stage: what it reviews. */
+export const ReviewedPull = z.looseObject({
+	number: z.number(),
+	state: z.string(),
+	draft: z.boolean().optional(),
+	title: z.string(),
+	body: z.string().nullish(),
+	html_url: z.string(),
+	base: z.looseObject({ ref: z.string().min(1), repo: z.looseObject({ default_branch: z.string().min(1) }) }),
+});
+export type ReviewedPull = z.infer<typeof ReviewedPull>;
+
+/** A pull request's review: the answer to `POST repos/…/pulls/N/reviews`, and one row of the list. */
+export const PostedReview = z.looseObject({ html_url: z.string(), body: z.string().nullish(), user: z.looseObject({ type: z.string().optional() }).nullish() });
+/** `gh api --paginate --slurp repos/…/pulls/N/reviews`. */
+export const PostedReviewPages = z.array(z.array(PostedReview));
 
 /** `gh api repos/…/pulls/N/reviews/M`. */
 export const Review = z.looseObject({ body: z.string().nullish() });

@@ -9,10 +9,12 @@ import { StatusBadge } from "@/components/status";
 import { StatusBadge as ToneBadge } from "@feanor/status-badge";
 import { Button } from "@/components/ui/button";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
+import { DeliverySteps } from "@/components/DeliverySteps";
 import { StepsTable } from "@/components/StepsTable";
 import { Card } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -115,7 +117,7 @@ export function Tasks({
 							</div>
 							<div className="font-medium leading-snug">{t.title}</div>
 							<div className="mt-1.5 text-xs text-muted-foreground">
-								{t.source} · {t.status === "done" ? "delivered" : `${t.stage} stage`}
+								{t.origin.name} · {t.status === "done" ? "delivered" : `${t.stage} stage`}
 							</div>
 						</button>
 					))}
@@ -154,7 +156,8 @@ function TaskNotFound({ repo, issue }: { repo: string; issue: number }) {
 					</EmptyMedia>
 					<EmptyTitle>Task #{issue} not found</EmptyTitle>
 					<EmptyDescription>
-						The console lists tasks from the repository's 100 most recently updated issues. This one is older, or isn't a task.
+						The console lists tasks from the repository's 100 most recently updated issues. This one is older, or isn't a task. A task
+						you just created can take a few seconds to show.
 					</EmptyDescription>
 				</EmptyHeader>
 				<EmptyContent>
@@ -210,18 +213,18 @@ function Detail({
 					<div className="min-w-0">
 						<h2 className="text-lg font-semibold leading-snug">{task.title}</h2>
 						<p className="mt-1 text-sm text-muted-foreground">
-							<span className="font-mono">#{task.issue}</span> · {task.source}
+							<span className="font-mono">#{task.issue}</span> · <Origin task={task} />
 							{task.requester && <> · requested by {task.requester}</>} · {runCount}{" "}
 							{runCount === 1 ? "run" : "runs"}
 						</p>
 					</div>
 					<div className="flex shrink-0 gap-2">
-						{task.linearUrl && (
-							<a href={task.linearUrl} target="_blank" rel="noreferrer">
-								<Button variant="blue" size="sm">
-									Open in Linear
-								</Button>
-							</a>
+						{originLink(task) && (
+							<Button asChild variant="blue" size="sm">
+								<a href={task.origin.url ?? undefined} target="_blank" rel="noreferrer">
+									Open in {task.origin.name}
+								</a>
+							</Button>
 						)}
 						<Button variant="outline" size="sm" disabled title="Not available yet" aria-label="More">
 							<MoreHorizontal className="size-4" />
@@ -265,36 +268,23 @@ function Detail({
 				</TabsContent>
 				<TabsContent value="overview">
 					<PullRequestPanel repo={repo} issue={task.issue} onError={onError} />
+					<DeliverySteps repo={repo} issue={task.issue} onError={onError} />
 					<StepsTable repo={repo} issue={task.issue} />
 
 					<Separator />
 					<div className="flex">
 						<div className="min-w-0 flex-1 space-y-5 p-5">
-							{task.thread.length === 0 && <p className="text-muted-foreground">No messages yet.</p>}
+							{task.request && <Message name={task.requester ?? "Requester"} text={task.request} />}
+							{task.pending && task.status === "running" ? (
+								<p className="flex items-center gap-2 text-muted-foreground">
+									<Spinner /> Starting the first run…
+								</p>
+							) : (
+								task.thread.length === 0 && !task.request && !task.pending && <p className="text-muted-foreground">No messages yet.</p>
+							)}
 							{task.thread.map((m, i) => {
 								const who = speaker(m.from, m.text);
-								const factory = m.from.startsWith("factory/");
-								return (
-									<div key={i} className="flex gap-3">
-										<div
-											className={cn(
-												"flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-medium",
-												factory ? "bg-primary text-primary-foreground" : "bg-accent text-muted-foreground",
-											)}
-										>
-											{factory ? "F" : who.name[0]?.toUpperCase()}
-										</div>
-										<div className="min-w-0">
-											<div className="text-xs font-semibold">
-												{who.name}
-												{m.unposted && <span className="ml-2 font-normal text-muted-foreground">not posted</span>}
-											</div>
-											<div className="md mt-1 text-[15px] leading-relaxed break-words">
-												<Markdown>{who.text}</Markdown>
-											</div>
-										</div>
-									</div>
-								);
+								return <Message key={i} name={who.name} text={who.text} factory={m.from.startsWith("factory/")} unposted={m.unposted} />;
 							})}
 
 							{task.status === "waiting" && (
@@ -359,6 +349,46 @@ function Detail({
 	);
 }
 
+/** One entry of the task's thread. */
+function Message({ name, text, factory = false, unposted = false }: { name: string; text: string; factory?: boolean; unposted?: boolean }) {
+	return (
+		<div className="flex gap-3">
+			<div
+				className={cn(
+					"flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-medium",
+					factory ? "bg-primary text-primary-foreground" : "bg-accent text-muted-foreground",
+				)}
+			>
+				{factory ? "F" : name[0]?.toUpperCase()}
+			</div>
+			<div className="min-w-0">
+				<div className="text-xs font-semibold">
+					{name}
+					{unposted && <span className="ml-2 font-normal text-muted-foreground">not posted</span>}
+				</div>
+				<div className="md mt-1 text-[15px] leading-relaxed break-words">
+					<Markdown>{text}</Markdown>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/** Where the task was asked: the integration, the item's name there when it isn't the tracking issue itself, and its link. */
+function Origin({ task }: { task: Task }) {
+	const { name, label, url } = task.origin;
+	const item = label && !label.endsWith(`#${task.issue}`) ? `${name} ${label}` : name;
+	if (!url) return <>{item}</>;
+	return (
+		<a className="text-link hover:underline" href={url} target="_blank" rel="noreferrer">
+			{item}
+		</a>
+	);
+}
+
+/** Whether the origin has a page of its own, beside the tracking issue. */
+const originLink = ({ origin, issue }: Task): boolean => origin.url !== null && !origin.label?.endsWith(`#${issue}`);
+
 function Value({ v }: { v: unknown }) {
 	const s = typeof v === "string" ? v : JSON.stringify(v);
 	if (/^https?:\/\/\S+$/.test(s))
@@ -415,11 +445,18 @@ function Failure({ task, busy, run }: { task: Task; busy: boolean; run: Run }) {
 	return (
 		<div className="rounded-lg border border-status-red-line bg-status-red-wash p-4">
 			<div className="mb-2 flex items-center gap-2 text-sm font-medium text-status-red-foreground">
-				<ToneBadge tone="red">Failed</ToneBadge> The <span className="font-mono">{task.stage}</span> stage stopped
+				<ToneBadge tone="red">Failed</ToneBadge>{" "}
+				{task.pending ? (
+					"The task didn't start"
+				) : (
+					<>
+						The <span className="font-mono">{task.stage}</span> stage stopped
+					</>
+				)}
 			</div>
 			<p className="mb-3 text-sm break-words whitespace-pre-wrap">{task.error ?? "Unknown error."}</p>
 			<Button disabled={busy} onClick={() => run("retry")}>
-				Retry stage
+				{task.pending ? "Try again" : "Retry stage"}
 			</Button>
 		</div>
 	);

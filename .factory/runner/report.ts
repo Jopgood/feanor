@@ -56,15 +56,19 @@ export async function oidcToken(url: string, env: Env = process.env, fetchFn: Fe
 	return parse(OidcTokenResponse, await r.json(), "GitHub Actions OIDC token response").value;
 }
 
-/** Posts to `/runner/<route>` on the control plane. Throws on failure. */
-export async function report(route: string, body: unknown, { env = process.env, fetchFn = fetch, retryDelayMs }: RelayOptions = {}): Promise<void> {
+/** Sends `body` to `/runner/<route>` on the control plane, and returns its answer, whatever its status. */
+export async function sendRelay(method: "POST" | "PUT", route: string, type: string, body: NonNullable<RequestInit["body"]>, { env = process.env, fetchFn = fetch, retryDelayMs }: RelayOptions = {}): Promise<Response> {
 	const url = relayUrl(env);
 	const send = retryingFetch(fetchFn, retryDelayMs);
 	const token = await oidcToken(url, env, send);
-	const r = await send(`${url}/runner/${route}`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-		body: JSON.stringify(body),
-	});
-	if (!r.ok) throw new Error(`relay /runner/${route}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+	return send(`${url}/runner/${route}`, { method, headers: { "Content-Type": type, Authorization: `Bearer ${token}` }, body });
+}
+
+/** The error for an answer that refused a request. */
+export const refused = async (route: string, r: Response): Promise<Error> => new Error(`relay /runner/${route}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+
+/** Posts to `/runner/<route>` on the control plane. Throws on failure. */
+export async function report(route: string, body: unknown, options: RelayOptions = {}): Promise<void> {
+	const r = await sendRelay("POST", route, "application/json", JSON.stringify(body), options);
+	if (!r.ok) throw await refused(route, r);
 }

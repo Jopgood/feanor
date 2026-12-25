@@ -1,6 +1,8 @@
 // Request bodies of the runner's routes (`POST /runner/*`), parsed after the OIDC check.
 import * as z from "zod";
 import { BudgetUsd } from "../../../runner/schemas/blueprint.ts";
+import { IntegrationName } from "../../../runner/schemas/factory-event.ts";
+import { OUTPUT_EVENTS } from "../types/integration.ts";
 
 export const ACTIVITY_TYPES = ["thought", "elicitation", "response", "error"] as const;
 
@@ -25,8 +27,15 @@ export const RunnerState = z.looseObject({ stage: z.union([z.string(), z.number(
 
 export const MAX_STEPS = 20;
 
-/** `/runner/sub-issues`: the delivery steps of a spec. */
+/**
+ * The integration a `/runner/attachment`, `issue` or `sub-issues` call is about. A runner from before
+ * tasks had an origin names none, and only its Linear tasks call them.
+ */
+export const OriginIntegration = IntegrationName.default("linear");
+
+/** `/runner/sub-issues`: the delivery steps of a spec, for the item `issue` in `integration`. */
 export const SubIssuesBody = z.looseObject({
+	integration: OriginIntegration,
 	issue: z.string().min(1),
 	spec: z.string().optional(),
 	steps: z
@@ -41,6 +50,18 @@ export const SubIssuesBody = z.looseObject({
 });
 export type SubIssuesBody = z.infer<typeof SubIssuesBody>;
 export type Step = SubIssuesBody["steps"][number];
+
+/** `POST /runner/steps`: the delivery steps of the approved spec of the task `issue`, whatever its origin. */
+export const StepsBody = SubIssuesBody.omit({ integration: true }).extend({ issue: z.number().int().positive() });
+export type StepsBody = z.infer<typeof StepsBody>;
+
+/** `/runner/event`: something a repository's output connections may want to hear. The watchdog's flags are the relay's own. */
+export const RunnerEvent = z.looseObject({
+	issue: z.number().int().positive(),
+	kind: z.enum(OUTPUT_EVENTS).exclude(["watchdog"]),
+	/** The pull request, for `pull_request_ready`. */
+	pr: z.string().optional(),
+});
 
 /** The most a task's budget can be raised to, in US dollars. */
 export const MAX_BUDGET_USD = 100_000;

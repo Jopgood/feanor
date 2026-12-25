@@ -35,10 +35,10 @@ export const KIND_DATA = {
 	"webhook.ignored": z.strictObject({ event: Word.optional(), action: Word.optional(), reason: Reason }),
 	/** A webhook refused before any work: a bad signature or a body that isn't the event's shape. */
 	"webhook.rejected": z.strictObject({ reason: Reason, status: Status }),
-	/** A `repository_dispatch` GitHub accepted. */
-	"dispatch.sent": z.strictObject({ event_type: Word, status: Status.optional() }),
+	/** A `repository_dispatch` GitHub accepted. `event` is a `factory-event`'s kind, such as `stop`. */
+	"dispatch.sent": z.strictObject({ event_type: Word, event: Word.optional(), status: Status.optional() }),
 	/** A `repository_dispatch` that GitHub refused or that couldn't be sent. */
-	"dispatch.failed": z.strictObject({ event_type: Word, status: Status.optional(), error: ErrorText.optional() }),
+	"dispatch.failed": z.strictObject({ event_type: Word, event: Word.optional(), status: Status.optional(), error: ErrorText.optional() }),
 	"run.started": z.strictObject({ event: Word.optional() }),
 	/** `status` is the job's: success, failure or cancelled. */
 	"run.finished": z.strictObject({ status: Word }),
@@ -162,11 +162,13 @@ export interface ActivityMeta {
 /**
  * Where a row links, worked out by the relay so the console never builds an integration's URL:
  * the task in its integration (that integration's `describe`), the tracking issue and the Actions run.
+ * `trace` is the ID of a finished stage's trace, for the console's own trace page; null on any other row.
  */
 export interface ActivityLinks {
 	task: RowLink | null;
 	issue: string | null;
 	run: string | null;
+	trace: string | null;
 }
 
 /** A row as `/api/activity` sends it, with its links. */

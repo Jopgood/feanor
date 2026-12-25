@@ -1,13 +1,14 @@
 // Task state, kept in one hidden comment on the tracking issue.
 // Side-effect free, so the runner and the console API (relay Worker) share it.
+import { withOrigin } from "./legacy.ts";
 import { parseOrNull } from "./schemas/parse.ts";
-import { TaskState } from "./schemas/state.ts";
+import { StoredTaskState, type TaskState } from "./schemas/state.ts";
 import type { Log } from "./types/io.ts";
 import type { SavedState, StateComment } from "./types/task.ts";
 
 export const STATE_MARKER = "<!-- feanor-state";
 
-/** The state in the first state comment. None, or one that doesn't parse, reads as no state (logged). */
+/** The state in the first state comment, with the fields of an older one mapped into `origin`. None, or one that doesn't parse, reads as no state (logged). */
 export function readState(comments: readonly StateComment[], log: Log = console.log): SavedState | null {
 	const c = comments.find((c) => c.body?.startsWith(STATE_MARKER));
 	if (!c?.body) return null;
@@ -19,8 +20,8 @@ export function readState(comments: readonly StateComment[], log: Log = console.
 		log(`::warning::task state in comment ${c.id}: ${e instanceof Error ? e.message : String(e)}`);
 		return null;
 	}
-	const state = parseOrNull(TaskState, data, `task state in comment ${c.id}`, log);
-	return state && { commentId: c.id, state };
+	const state = parseOrNull(StoredTaskState, data, `task state in comment ${c.id}`, log);
+	return state && { commentId: c.id, state: withOrigin(state) };
 }
 
 export function writeState(state: TaskState): string {

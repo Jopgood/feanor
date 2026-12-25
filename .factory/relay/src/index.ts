@@ -3,15 +3,16 @@
 // GitHub repository_dispatch events, which start .github/workflows/factory.yml.
 //
 //   POST /error-monitor  Standard Webhooks alert → `error-monitor`.
-//   POST /linear-agent   Linear agent sessions (see linear-agent.ts): answered at once, worked in waitUntil.
+//   POST /linear-agent   Linear agent sessions (see integrations/linear/agent.ts): answered at once, worked in waitUntil.
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
+//   PUT /runner/transcript  a trace's transcript, streamed to R2 (see traces.ts).
 //   GET /runner/attachment|issue|steps|activity   reads for the runner, same authentication.
-//   GET /install/linear  "Add to Linear" OAuth install; /install/github the GitHub App's.
+//   GET /install/<integration>  an integration's own install ("Add to Linear"); /install/github the GitHub App's.
 //   GET /signin/github   the console's sign-in, then Add a project (see github-install.ts).
 //   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.ts).
 //   /api/*               The console API, behind that sign-in: see api.ts, and projects.ts for Add a project.
-//   cron (every 5 minutes)  The watchdog (see watchdog.ts): flags work that never finished, prunes old activity.
+//   cron (every 5 minutes)  The watchdog (see watchdog.ts): flags work that never finished, prunes old activity and traces.
 //   GET anything else    The console's static build (console/dist), for a signed-in user;
 //                        without a session, a redirect to /console/auth/start.
 //
@@ -26,22 +27,22 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { SchemaError } from "../../runner/schemas/parse.ts";
 import { runConclusion } from "./actions-run.ts";
 import { handleApi } from "./api.ts";
-import { handleConsoleAuth, readConsoleSession } from "./console-auth.ts";
+import { handleConsoleAuth } from "./console-auth.ts";
+import { readConsoleSession } from "./console-session.ts";
 import { systemAccess } from "./data/access.ts";
 import { sendDispatch } from "./dispatch.ts";
+import { sendEvent } from "./factory-events.ts";
 import { handleGithub } from "./github-app.ts";
-import { handleAgent, handleInstall } from "./linear-agent.ts";
+import { integrations } from "./integrations/index.ts";
 import { handleRunner } from "./runner.ts";
 import { handleGithubInstall, handleSignin } from "./github-install.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { errorData, log } from "./log.ts";
 import { runWatchdog } from "./watchdog.ts";
+import { badSignature } from "./webhooks.ts";
 import { ErrorMonitorAlert } from "./schemas/error-monitor.ts";
-import { SignedBody } from "./schemas/linear.ts";
 import type { Source } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
-
-const LINEAR_TOLERANCE_MS = 60_000;
 
 // Standard Webhooks (standardwebhooks.com): base64 HMAC-SHA256 of
 // `${id}.${timestamp}.${body}`, keyed by the secret after `whsec_`.
@@ -63,19 +64,6 @@ export function verifyStandard(
 		const actual = Buffer.from(s.replace(/^v1,/, ""));
 		return actual.length === expected.length && timingSafeEqual(actual, expected);
 	});
-}
-
-export function verifyLinear(secret: string | undefined, signature: string | null, body: string, now: number = Date.now()): boolean {
-	if (!secret || !signature) return false;
-	const expected = Buffer.from(
-		createHmac("sha256", secret).update(body).digest("hex"),
-	);
-	const actual = Buffer.from(signature);
-	if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
-		return false;
-	// Signed but without a numeric timestamp: not a delivery we can check, so refused.
-	const sent = SignedBody.safeParse(JSON.parse(body));
-	return sent.success && Math.abs(now - sent.data.webhookTimestamp) <= LINEAR_TOLERANCE_MS;
 }
 
 async function dispatch(env: Env, ctx: ExecutionContext | undefined, event_type: string, client_payload: unknown = {}): Promise<Response> {
@@ -110,6 +98,8 @@ export function serveConsole(request: Request, env: Env): Response | Promise<Res
 
 /** Who sent a webhook, by its route; null for routes that aren't webhooks. */
 const WEBHOOKS: Record<string, Source> = { "/linear-agent": "linear", "/github": "github", "/error-monitor": "relay" };
+/** The webhooks an integration answers itself, by route. `/github` is the App's own (github-app.ts). */
+const INTEGRATION_WEBHOOKS: Record<string, string> = { "/linear-agent": "linear" };
 const sourceOf = (pathname: string): Source => WEBHOOKS[pathname] ?? (pathname.startsWith("/runner/") ? "runner" : "relay");
 
 /**
@@ -133,12 +123,6 @@ async function answerBodyErrors(request: Request, env: Env, ctx: ExecutionContex
 	}
 }
 
-/** A webhook whose signature didn't check out: 401, and a `webhook.rejected` row. */
-export function badSignature(env: Env, ctx: ExecutionContext | undefined, source: Source): Response {
-	log(env, ctx, { level: "warn", source, kind: "webhook.rejected", outcome: "failed", message: `Rejected a ${source} webhook: bad signature`, data: { reason: "bad signature", status: 401 } });
-	return new Response("bad signature", { status: 401 });
-}
-
 export default {
 	// ctx is always given by the runtime; tests that don't need waitUntil leave it out.
 	fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
@@ -154,17 +138,26 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 	const { pathname } = new URL(request.url);
 	if (pathname.startsWith("/console/auth/")) return handleConsoleAuth(request, env, fetch, ctx);
 	if (pathname.startsWith("/api/")) return handleApi(request, env, fetch, undefined, ctx);
-	if (pathname.startsWith("/install/linear")) return handleInstall(request, env);
 	if (pathname === "/install/github") return handleGithubInstall(request, env);
+	if (pathname.startsWith("/install/")) {
+		const [, name = "", back] = /^\/install\/([a-z]+)(\/callback)?$/.exec(pathname) ?? [];
+		const connect = integrations(env).get(name)?.connect;
+		if (!connect) return new Response("not found", { status: 404 });
+		return back ? connect.callback(request, env) : connect.start(request, env);
+	}
 	if (pathname === "/signin/github") return handleSignin(request);
-	if (["/runner/attachment", "/runner/issue", "/runner/steps"].includes(pathname) || (pathname === "/runner/activity" && request.method === "GET"))
+	// Routed before a body is read: a transcript streams to R2, and the others have none.
+	if (["/runner/attachment", "/runner/issue", "/runner/transcript"].includes(pathname) || (["/runner/activity", "/runner/reviews", "/runner/steps"].includes(pathname) && request.method === "GET"))
 		return handleRunner(request, env, "", ctx);
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");
 	const body = await request.text();
 
-	if (pathname === "/linear-agent")
-		return handleAgent(request, env, systemAccess("linear webhook"), body, ctx);
+	const integration = integrations(env).get(INTEGRATION_WEBHOOKS[pathname] ?? "");
+	if (integration?.webhook) {
+		const access = systemAccess(`${integration.name} webhook`);
+		return integration.webhook({ request, env, access, body, ctx }, (event, scope, auth) => sendEvent(env, access, event, scope, auth));
+	}
 
 	if (pathname.startsWith("/runner/"))
 		return handleRunner(request, env, body, ctx);

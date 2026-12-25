@@ -1,14 +1,19 @@
 // The watchdog (specs/observability.md, behavior 4): every 5 minutes the cron trigger runs this
 // over the activity log and flags work that started and never finished, with a `watchdog.flagged`
 // row. A new flag is told to the task's integration through the registry, once; a failed
-// notification is its own `warn` row and isn't retried. The same pass prunes old rows (behavior 5).
+// notification is its own `warn` row and isn't retried. The same pass prunes old rows (behavior 5) and
+// old run traces (traces.ts) and images (uploads.ts), each on its own, so one failing doesn't hold up the other.
 //
 // It knows nothing about Linear or GitHub: integrations come from src/integrations/index.ts, and the
 // Actions run is read through `deps.runConclusion`, which the scheduled handler passes in.
 import { pruneActivity, watchdogRows } from "./data/activity.ts";
 import { integrations } from "./integrations/index.ts";
 import { errorData, log } from "./log.ts";
+import { announce } from "./outputs.ts";
+import { days, expiry } from "./retention.ts";
 import type { ActivityRow } from "./schemas/activity.ts";
+import { pruneTraces } from "./traces.ts";
+import { pruneUploads } from "./uploads.ts";
 import type { Access } from "./types/access.ts";
 import type { ActivityIds } from "./types/activity.ts";
 import type { Env } from "./types/env.ts";
@@ -24,7 +29,6 @@ export const END_WITHIN_MS = 130 * MINUTE;
 export const ANSWER_WITHIN_MS = 2 * MINUTE;
 /** How far back each rule looks: past the cron's own interval, so a late or missed pass still sees it. */
 const LOOKBACK_MS = { run_not_started: 6 * 60 * MINUTE, run_not_ended: 24 * 60 * MINUTE, request_unanswered: 60 * MINUTE };
-export const DEFAULT_RETENTION_DAYS = 30;
 
 export { openFlags } from "./data/activity.ts";
 
@@ -65,25 +69,19 @@ const taskOf = (row: ActivityRow): IntegrationTask & ActivityIds => ({
 });
 
 /** `ACTIVITY_RETENTION_DAYS` as a number of days: default 30, 0 for no pruning. */
-export function retentionDays(env: Pick<Env, "ACTIVITY_RETENTION_DAYS">): number {
-	const raw = env.ACTIVITY_RETENTION_DAYS?.trim();
-	if (!raw) return DEFAULT_RETENTION_DAYS;
-	const n = Number(raw);
-	return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_RETENTION_DAYS;
-}
+export const retentionDays = (env: Pick<Env, "ACTIVITY_RETENTION_DAYS">): number => days(env.ACTIVITY_RETENTION_DAYS);
 
 /** Deletes rows older than the retention; returns how many. Retention 0 keeps every row. */
 export async function prune(env: Env, access: Access, now: number): Promise<number> {
-	const days = retentionDays(env);
-	if (days === 0) return 0;
-	return pruneActivity(access, env.DB, now - days * 86_400_000);
+	const before = expiry(retentionDays(env), now);
+	return before === null ? 0 : pruneActivity(access, env.DB, before);
 }
 
 /** One pass: the three rules, a notification per new flag, then pruning. Never throws. `access` is the cron's. */
 export async function runWatchdog(env: Env, access: Access, ctx: ExecutionContext | undefined, deps: WatchdogDeps): Promise<WatchdogResult> {
 	const { now } = deps;
 	const registry = deps.registry ?? integrations(env);
-	const result: WatchdogResult = { flagged: 0, notified: 0, pruned: 0 };
+	const result: WatchdogResult = { flagged: 0, notified: 0, pruned: 0, traces: 0, uploads: 0 };
 	const failed = (what: string, e: unknown, ids: ActivityIds = {}) =>
 		log(env, ctx, { ...ids, level: "warn", source: "watchdog", kind: "error", outcome: "failed", message: `The watchdog couldn't ${what}`, data: errorData(`watchdog ${what}`.slice(0, 80), e) }, now);
 
@@ -117,6 +115,7 @@ export async function runWatchdog(env: Env, access: Access, ctx: ExecutionContex
 			const { flag, message } = describeFlag(cause, row, conclusion);
 			log(env, ctx, { ...task, level: "error", source: "watchdog", kind: "watchdog.flagged", outcome: "failed", message, data: { cause, ...(conclusion ? { conclusion } : {}) } }, now);
 			result.flagged++;
+			if (row.repo && row.issue) await announce({ env, access, scope: { ctx, source: "watchdog", ids: task } }, row.repo, row.issue, "watchdog", null, registry);
 			const integration = row.integration ? registry.get(row.integration) : undefined;
 			if (!integration) continue;
 			try {
@@ -131,6 +130,16 @@ export async function runWatchdog(env: Env, access: Access, ctx: ExecutionContex
 		result.pruned = await prune(env, access, now);
 	} catch (e) {
 		failed("prune old rows", e);
+	}
+	try {
+		result.traces = await pruneTraces(env, access, now);
+	} catch (e) {
+		failed("delete old traces", e);
+	}
+	try {
+		result.uploads = await pruneUploads(env, access, now);
+	} catch (e) {
+		failed("delete old images", e);
 	}
 	return result;
 }

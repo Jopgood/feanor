@@ -1,4 +1,5 @@
-import type { TaskStep } from "../data/steps.ts";
+import type { TaskDetail, TaskStep } from "../data/steps.ts";
+import type { TraceSummary } from "../data/traces.ts";
 import { duration } from "./format.ts";
 
 /** A task's totals: cost, time and questions, summed over its steps. */
@@ -23,3 +24,20 @@ export function resultLabel(result: string): { label: string; tone: "green" | "a
 	if (result === "end") return { label: "Done", tone: "green" };
 	return { label: `→ ${result}`, tone: "grey" };
 }
+
+/** A row of the Steps table: a finished step, or a stage that was cut off, which has a trace and no step. */
+export type StepRow = { kind: "step"; step: TaskStep } | { kind: "interrupted"; trace: TraceSummary };
+
+/** The steps and the interrupted traces together, in the order they started. */
+export function stepRows({ steps, interruptedTraces }: Pick<TaskDetail, "steps" | "interruptedTraces">): StepRow[] {
+	const stepped = new Set(steps.map((s) => s.trace.id));
+	const rows: StepRow[] = [
+		...steps.map((step) => ({ kind: "step" as const, step })),
+		...interruptedTraces.filter((t) => !stepped.has(t.id)).map((trace) => ({ kind: "interrupted" as const, trace })),
+	];
+	const start = (r: StepRow) => (r.kind === "step" ? Date.parse(r.step.started_at) : r.trace.started_at);
+	return rows.toSorted((a, b) => start(a) - start(b));
+}
+
+/** Why a step's trace can't be opened, or null when it can. */
+export const noTraceLabel = (status: TaskStep["trace"]["status"]): string | null => (status === "stored" ? null : status === "expired" ? "Trace expired" : "No trace");

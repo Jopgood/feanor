@@ -5,5 +5,5 @@
 		"moduleResolution": "bundler",
 		"types": ["./worker-configuration.d.ts", "node"]
 	},
-	"include": ["src/*.ts", "src/schemas/*.ts", "src/types/*.ts"]
+	"include": ["src/**/*.ts"]
 }

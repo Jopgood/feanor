@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apiRepo, integrationName, rowLinks, rowTask, taskLabel } from "./activity-links.ts";
+import { apiRepo, integrationName, rowLinks, rowTask, rowTrace, taskLabel } from "./activity-links.ts";
 
-const links = { task: { label: "JOP-126", url: null }, issue: "https://github.com/Owner/App/issues/7", run: "https://github.com/Owner/App/actions/runs/9" };
+const links = { task: { label: "JOP-126", url: null }, issue: "https://github.com/Owner/App/issues/7", run: "https://github.com/Owner/App/actions/runs/9", trace: null };
 
 test("the Task cell: the short repository, or just the issue in one repository's view, and the integration's ID", () => {
 	const row = { repo: "owner/app", issue: 7, external_ref: "JOP-126", links };
@@ -47,4 +47,12 @@ test("GitHub's task is its tracking issue, listed once; a row with no task has n
 	);
 	assert.deepEqual(rowLinks({ issue: null, run_id: null, integration: null, links: undefined }, null, null), []);
 	assert.equal(integrationName(null), "its integration");
+});
+
+test("Open trace: a finished stage's trace in its repository; none without a trace, or in a repository the session doesn't see", () => {
+	const row = { repo: "owner/app", issue: 7, links: { ...links, trace: "t1" } };
+	assert.deepEqual(rowTrace(row, ["Owner/App"]), { repo: "Owner/App", trace: "t1" });
+	assert.equal(rowTrace(row, ["Owner/Other"]), null);
+	assert.equal(rowTrace({ ...row, links }, ["Owner/App"]), null);
+	assert.equal(rowTrace({ repo: "owner/app" }, ["Owner/App"]), null);
 });

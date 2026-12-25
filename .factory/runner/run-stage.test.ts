@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-	agentSessionFor,
 	buildPrompt,
 	chooseNext,
 	claudeArgs,
@@ -13,7 +12,8 @@ import {
 	HOOK_SETTINGS,
 	HOOKS_DIR,
 	runClaude,
-	consoleTask,
+	dispatchedEvent,
+	eventTask,
 	resumeState,
 	isEnabled,
 	loadFactory,
@@ -21,7 +21,6 @@ import {
 	mergeFactory,
 	resolveTask,
 	extractResult,
-	linearUploads,
 	matchesFilter,
 	reviewInput,
 	parseFrontmatter,
@@ -29,6 +28,7 @@ import {
 	routes,
 	writeState,
 } from "./run-stage.ts";
+import { legacyEvent, linearUploads } from "./legacy.ts";
 import { Blueprint } from "./schemas/blueprint.ts";
 import type { GitHubEvent } from "./schemas/github.ts";
 import type { TaskState } from "./schemas/state.ts";
@@ -132,7 +132,11 @@ test("state.ts is shared and run-stage re-exports it", async () => {
 	assert.deepEqual(st.runEntries({}), []);
 });
 
-test("consoleTask turns console events into tasks", () => {
+test("console events become tasks", () => {
+	const consoleTask = (action: string, payload: unknown) => {
+		const event = legacyEvent(action, payload);
+		return event && eventTask(event);
+	};
 	const p = { issue: 9, actor: "James", text: " Use both menus " };
 	assert.deepEqual(consoleTask("console-reply", p), {
 		issue: 9,
@@ -209,13 +213,13 @@ test("extractResult keeps code fences inside the message", () => {
 	assert.deepEqual(extractResult(text), { next: "handoff", message });
 });
 
-test("fetchLinearUploads downloads through the relay and never reads LINEAR_API_KEY", async () => {
-	const { fetchLinearUploads } = await import("./run-stage.ts");
+test("fetchAttachments downloads through the relay and never reads LINEAR_API_KEY", async () => {
+	const { fetchAttachments } = await import("./run-stage.ts");
 	const { mkdtempSync, readFileSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
 	const { join } = await import("node:path");
 	const url = "https://uploads.linear.app/x/y.png";
-	const state = { linear: "L", request: `see ${url}`, thread: [] };
+	const state = { origin: { integration: "linear", ref: "L", attachments: [url] } };
 	const base = { RUNNER_TEMP: mkdtempSync(join(tmpdir(), "up-")), ACTIONS_ID_TOKEN_REQUEST_URL: "https://tok.example/", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "r", LINEAR_API_KEY: "k" };
 	const calls: { u: string; init?: RequestInit | undefined }[] = [];
 	const fetchFn = async (u: string, init?: RequestInit) => {
@@ -226,21 +230,21 @@ test("fetchLinearUploads downloads through the relay and never reads LINEAR_API_
 		return new Response("key-bytes", { headers: { "content-type": "image/png" } });
 	};
 	const env = { ...base, FEANOR_RELAY_URL: "https://r.example" };
-	const files = await fetchLinearUploads(state, { env, fetchFn, dry: false });
+	const files = await fetchAttachments(state, { env, fetchFn, dry: false });
 	assert.equal(files.length, 1);
 	assert.equal(readFileSync(files[0]?.path ?? "", "utf8"), "relay-bytes");
 	const rc = calls.find((c) => c.u.startsWith("https://r.example/runner/attachment"));
-	assert.equal(rc?.u, `https://r.example/runner/attachment?url=${encodeURIComponent(url)}`);
+	assert.equal(rc?.u, `https://r.example/runner/attachment?integration=linear&url=${encodeURIComponent(url)}`);
 	assert.equal(new Headers(rc?.init?.headers).get("Authorization"), "Bearer jwt");
 	assert.ok(!calls.some((c) => c.u === url));
 	// Relay refuses: a warning, not a throw, and no fallback to the key.
 	calls.length = 0;
 	const refuse = async (u: string, init?: RequestInit) =>
 		String(u).startsWith("https://r.example/runner/attachment") ? new Response("no", { status: 403 }) : fetchFn(u, init);
-	assert.deepEqual(await fetchLinearUploads(state, { env, fetchFn: refuse, dry: false }), []);
+	assert.deepEqual(await fetchAttachments(state, { env, fetchFn: refuse, dry: false }), []);
 	assert.ok(!calls.some((c) => c.u === url));
 	// No relay: nothing to do.
-	assert.deepEqual(await fetchLinearUploads(state, { env: base, fetchFn, dry: false }), []);
+	assert.deepEqual(await fetchAttachments(state, { env: base, fetchFn, dry: false }), []);
 });
 
 test("reviewInput builds the review with path, line, hunk and body, across pages", () => {
@@ -349,18 +353,6 @@ test("loadFactory fails clearly when the repository has no factory.yaml", () => 
 	assert.throws(() => loadFactory(tree({}), defaults), /No factory\.yaml/);
 });
 
-test("a run without its own Linear session keeps the task's, so it doesn't post plain comments", () => {
-	const saved = { state: { agentSession: "sess-1" } };
-	// A GitHub review or console action brings no session: keep the task's.
-	assert.equal(agentSessionFor({ review: true }, saved), "sess-1");
-	assert.equal(agentSessionFor({ retry: true }, saved), "sess-1");
-	// A run from a Linear session uses that session, even if the task had another.
-	assert.equal(agentSessionFor({ agentSession: "sess-2" }, saved), "sess-2");
-	// A task that never had one, or a new task, has none.
-	assert.equal(agentSessionFor({ review: true }, { state: {} }), null);
-	assert.equal(agentSessionFor({ review: true }, undefined), null);
-});
-
 // ---------- gates (specs/blueprint-harness.md, behaviors 10–16) ----------
 
 const gatedSpec = {
@@ -375,7 +367,7 @@ const asked = (...replies: string[]) => ({
 const ok = { failed: false };
 
 test("approval gate: an explicit approval since the stage waited passes", () => {
-	for (const reply of ["J (in console): approved", "J (in Linear): Approved.", "@j: approved"]) {
+	for (const reply of ["J (in console): approved", "J (in Linear): Approved.", "J (in Slack): approved", "@j: approved"]) {
 		const d = decideStep({ name: "spec", stage: gatedSpec, state: asked(reply), run: ok, result: { next: "implement", message: "On to implement." } });
 		assert.deepEqual(d, { next: "implement", gate: null, stop: false, message: "On to implement.", options: null }, reply);
 	}
@@ -488,7 +480,7 @@ test("buildPrompt tells the worker a route needs approval", () => {
 	assert.match(prompt, /- `spec`: feedback\n/);
 });
 
-test("every claude run gets --settings with the merge hook, and the hook finds itself", (t) => {
+test("every claude run gets --settings with the merge hook, and the hook finds itself", async (t) => {
 	assert.equal(claudeArgs("p", "", { model: "opus", effort: null }).includes(HOOK_SETTINGS), true);
 	const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
 	const argsFile = join(dir, "args");
@@ -504,7 +496,7 @@ test("every claude run gets --settings with the merge hook, and the hook finds i
 		else process.env.FACTORY_CLAUDE_BIN = saved;
 	});
 	const def = { worker: () => ({ meta: {}, body: "" }) };
-	runClaude("the prompt", def, "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null }, "trunk");
+	await runClaude("the prompt", def, "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: null, budget_usd: null }, "trunk", null, { dir });
 	const args = readFileSync(argsFile, "utf8").split("\n");
 	const settingsPath = args[args.indexOf("--settings") + 1] ?? "";
 	assert.equal(settingsPath, HOOK_SETTINGS);

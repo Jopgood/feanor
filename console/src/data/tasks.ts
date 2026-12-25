@@ -19,9 +19,13 @@ const TaskShape = {
 	status: Status,
 	error: z.string().optional(),
 	stage: z.string(),
-	source: z.enum(["Linear", "GitHub"]),
+	/** Where it was asked from, with the item's name and link there. */
+	origin: z.looseObject({ integration: z.string(), name: z.string(), label: z.string().nullable(), url: z.string().nullable() }),
 	requester: z.string().nullable(),
-	linearUrl: z.string().nullable(),
+	/** What a task from the console asked for. */
+	request: z.string().nullable(),
+	/** Its first run hasn't begun it yet. */
+	pending: z.boolean(),
 	thread: z.array(z.looseObject({ from: z.string(), text: z.string(), unposted: z.boolean().optional() })),
 	outputs: z.record(z.string(), z.record(z.string(), z.unknown())),
 	runs: z.array(z.looseObject({ url: z.string(), stage: z.string().nullable() })),
@@ -69,5 +73,5 @@ export const taskActionMutation = (client: QueryClient, repo: string, issue: num
 		onSuccess: () => invalidateTask(client, repo, issue),
 	});
 
-/** Reply, approve, retry or stop a task: a `console-*` dispatch, then the task refreshes. */
+/** Reply, approve, retry or stop a task: a `factory-event` dispatch, then the task refreshes. */
 export const useTaskAction = (repo: string, issue: number) => useMutation(taskActionMutation(useQueryClient(), repo, issue));

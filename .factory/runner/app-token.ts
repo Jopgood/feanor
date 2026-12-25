@@ -10,13 +10,17 @@ import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { oidcToken, relayUrl } from "./report.ts";
+import { holdToken } from "./trace-capture.ts";
 import { parse } from "./schemas/parse.ts";
 import { AppTokenResponse } from "./schemas/relay.ts";
-import type { AppTokenOptions, RelayOptions } from "./types/io.ts";
+import type { AppTokenOptions, Env, RelayOptions } from "./types/io.ts";
 
 export const MAX_AGE_MS = 30 * 60 * 1000;
 
 let mintedAt = 0;
+
+/** The file git's credential helper reads the App's token from, or null outside a job. */
+export const tokenFile = (env: Env): string | null => (env.RUNNER_TEMP ? join(env.RUNNER_TEMP, "feanor-gh-token") : null);
 
 /** Fetches a fresh installation token from the control plane. Throws on failure. */
 export async function fetchAppToken({ env = process.env, fetchFn = fetch }: RelayOptions = {}): Promise<string> {
@@ -54,10 +58,12 @@ export async function ensureAppToken({
 		return false;
 	}
 	log(`::add-mask::${token}`);
+	// Both can be in a transcript: the one replaced here is no longer in the environment to be found.
+	if (env.GH_TOKEN) holdToken(env.GH_TOKEN, env, log);
+	holdToken(token, env, log);
 	env.GH_TOKEN = token;
-	const dir = env.RUNNER_TEMP;
-	if (dir) {
-		const file = join(dir, "feanor-gh-token");
+	const file = tokenFile(env);
+	if (file) {
 		writeFileSync(file, token, { mode: 0o600 });
 		chmodSync(file, 0o600);
 		// Replace checkout's own credential with the App's, read fresh on each push.

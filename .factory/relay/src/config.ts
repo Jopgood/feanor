@@ -1,71 +1,11 @@
-// The only place the relay reads credentials: Linear tokens from D1, and GitHub
-// App installation tokens (specs/feanor-app.md).
+// The only place the relay reads its GitHub App's credentials, for installation tokens
+// (specs/feanor-app.md). An integration's own credentials are read in its folder (src/integrations/).
 import { parse } from "../../runner/schemas/parse.ts";
-import { decrypt, encrypt } from "./crypto.ts";
 import { defaultsInstallationId, installationId } from "./data/installations.ts";
-import { linkedOrg, putWorkspace, someWorkspaces, workspaceRow } from "./data/linear.ts";
 import { InstallationToken } from "./schemas/github.ts";
-import { LinearToken } from "./schemas/linear.ts";
 import type { Access } from "./types/access.ts";
-import type { AgentConfig, GitHubAuth } from "./types/config.ts";
+import type { GitHubAuth } from "./types/config.ts";
 import type { Env } from "./types/env.ts";
-
-export const AGENT_NAMES = ["feanor", "factory"];
-
-/** Linear agent config for a workspace, or null when it hasn't installed the app. */
-export async function agentConfig(env: Env, org: string | null): Promise<AgentConfig | null> {
-	const row = await workspaceRow(env.DB, org);
-	if (!row) return null;
-	let token = await decrypt(env.TOKEN_ENCRYPTION_KEY, row.app_token_enc);
-	// Refresh a day before expiry, when Linear gave us a refresh token.
-	if (row.refresh_token_enc && row.expires_at && row.expires_at - Date.now() < 86_400_000) {
-		const refreshed = await refreshToken(env, await decrypt(env.TOKEN_ENCRYPTION_KEY, row.refresh_token_enc));
-		await saveWorkspace(env, org ?? "", row.app_user_id, refreshed);
-		token = refreshed.access_token;
-	}
-	return {
-		name: env.AGENT_NAME || AGENT_NAMES[0] || "feanor",
-		names: AGENT_NAMES,
-		appUserId: row.app_user_id || undefined,
-		appToken: token,
-		webhookSecret: env.LINEAR_AGENT_WEBHOOK_SECRET,
-	};
-}
-
-/** The Linear workspace a repo is linked to, else the only workspace there is. */
-export async function workspaceFor(env: Env, access: Access, repo: string): Promise<string | null> {
-	const link = await linkedOrg(access, env.DB, repo);
-	if (link) return link.linear_org_id;
-	const orgs = await someWorkspaces(env.DB);
-	return orgs.length === 1 ? (orgs[0] ?? null) : null;
-}
-
-const tokenRequest = async (env: Env, params: Record<string, string>): Promise<LinearToken> => {
-	const r = await fetch("https://api.linear.app/oauth/token", {
-		method: "POST",
-		headers: { "Content-Type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams({
-			client_id: env.LINEAR_CLIENT_ID ?? "",
-			client_secret: env.LINEAR_CLIENT_SECRET ?? "",
-			...params,
-		}),
-	});
-	if (!r.ok) throw new Error(`Linear token request failed: ${r.status}`);
-	return parse(LinearToken, await r.json(), "Linear token response");
-};
-
-export const exchangeCode = (env: Env, code: string, redirectUri: string): Promise<LinearToken> =>
-	tokenRequest(env, { grant_type: "authorization_code", code, redirect_uri: redirectUri });
-export const refreshToken = (env: Env, refresh: string): Promise<LinearToken> =>
-	tokenRequest(env, { grant_type: "refresh_token", refresh_token: refresh });
-
-/** Stores a workspace's app token (and refresh token) encrypted. */
-export async function saveWorkspace(env: Env, org: string, appUserId: string | null | undefined, t: LinearToken): Promise<void> {
-	const key = env.TOKEN_ENCRYPTION_KEY;
-	const refresh = t.refresh_token ? await encrypt(key, t.refresh_token) : null;
-	const expires = t.expires_in ? Date.now() + t.expires_in * 1000 : null;
-	await putWorkspace(env.DB, { org, appTokenEnc: await encrypt(key, t.access_token), refreshTokenEnc: refresh, appUserId: appUserId ?? null, expiresAt: expires });
-}
 
 /** The repo to dispatch to (default: GITHUB_REPO) and a token for it, when `access` can see it. */
 export async function githubAuth(env: Env, access: Access, repo: string = env.GITHUB_REPO ?? ""): Promise<GitHubAuth> {

@@ -1,5 +1,5 @@
 # The pipeline preset, Feanor's default blueprint: triage, then spec or implement,
-# breakdown for a spec with several steps, and handoff. A repository uses it when its
+# a review of the pull request, breakdown for a spec with several steps, and handoff. A repository uses it when its
 # factory.yaml names no `blueprint.preset`, and its own `blueprint:` keys merge over it.
 worker: foreman
 start:
@@ -51,11 +51,38 @@ stages:
       pr: the pull request that was opened or updated.
     prompt:
       file: stages/implement.md
-    to: handoff
+    # `to: handoff` turns the review off.
+    to: review
+  # The runner drives this one (specs/review-stage.md): it counts the votes, picks the route, posts one
+  # GitHub review when the rounds end and marks the pull request ready.
+  review:
+    worker: reviewer
+    model: opus
+    # The most one review run may cost.
+    budget_usd: 3
+    review:
+      # One finder each, from lenses/<name>.md.
+      lenses: [regressions, security, intent, rules]
+      # Each votes on every finding; `quorum` of them must agree.
+      verifiers: 3
+      quorum: 2
+      # How many times bugs go back to `fix` (0 to 5).
+      max_rounds: 2
+      # The stage that fixes them, or false: bugs only become comments.
+      fix: implement
+      nits: true
+    prompt:
+      file: stages/review.md
+    to:
+      - stage: implement
+        when: Bugs were confirmed and fix rounds are left.
+      - stage: handoff
+        when: Otherwise.
   breakdown:
     worker: foreman
-    # The runner turns `steps` into Linear sub-issues of the task's issue.
-    creates: linear-sub-issues
+    # The runner turns `steps` into tasks of their own, mirrored as sub-issues where the task was asked
+    # when that can hold them.
+    creates: steps
     inputs: |-
       spec: the approved spec pull request, with its Delivery section.
     outputs: |-
@@ -68,7 +95,8 @@ stages:
     worker: foreman
     inputs: |-
       report: the builder's result, summary, and links.
-      breakdown: the step sub-issues the runner created, when the spec has several steps.
+      review: the result of the pull request's review, when there was one.
+      breakdown: the steps the runner created, when the spec has several (`sub_issues`, `steps_url`).
     prompt:
       file: stages/handoff.md
     to: end

@@ -38,14 +38,14 @@ function ShellBody() {
 
 	const [lost, setLost] = useState(false);
 	const matched = useWhere();
-	const { scope, view } = lost ? { scope: null, view: null } : matched;
+	const { scope, view, crumb: page } = lost ? { scope: null, view: null, crumb: null } : matched;
 	const { owner, name } = useParams({ strict: false });
 	const named = scope === "repo" && owner && name ? `${owner}/${name}` : null;
 	const found = named && owner && name && repos ? findRepo(repos, owner, name) : null;
 	// The repository the views show: in the list, and not hidden since.
 	const repo = found && !status.noAccess ? found : null;
 	const where = scope === "all" ? "All repositories" : scope === "add" ? "Add a project" : (repo ?? named ?? "Not found");
-	const crumb = repo ? NAV.find((n) => n.id === view)?.label : scope === "all" && view === "activity" ? "Activity" : null;
+	const crumb = repo ? (page ?? NAV.find((n) => n.id === view)?.label) : scope === "all" && view === "activity" ? "Activity" : null;
 	const offline = status.offline || list.error?.kind === "offline";
 
 	const shell = useMemo<ShellValue>(() => ({ report, setLost, query, setQuery }), [report, query]);
@@ -55,9 +55,9 @@ function ShellBody() {
 			<NuqsAdapter>
 				<ShellContext.Provider value={shell}>
 					<SidebarProvider defaultOpen={initialOpen()} className="h-full min-h-0">
-						<AppSidebar where={{ scope, view }} label={where} repo={repo} repos={repos} waiting={status.waiting} user={me.data?.user} />
+						<AppSidebar where={{ scope, view, crumb: page }} label={where} repo={repo} repos={repos} waiting={status.waiting} user={me.data?.user} />
 						<SidebarInset className="min-w-0 overflow-auto">
-							<AppHeader where={where} crumb={crumb} offline={offline} search={repo && view === "tasks" ? { query, setQuery } : null} />
+							<AppHeader where={where} crumb={crumb} offline={offline} search={repo && view === "tasks" ? { query, setQuery } : null} repo={repo} />
 							<Outlet />
 						</SidebarInset>
 					</SidebarProvider>

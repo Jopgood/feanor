@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findRepo, fromHash, githubNames, issueNumber, openTask, parseSearch, repoParams, stringifySearch, switchTarget } from "./routes.ts";
+import { findRepo, fromHash, githubNames, issueNumber, openTask, parseSearch, repoParams, stringifySearch, switchTarget, traceId } from "./routes.ts";
 
 test("old #/ links move to their path, with /r in front of a repository and the query kept", () => {
 	assert.equal(fromHash(""), null);
@@ -40,6 +40,13 @@ test("a task number is a positive whole number", () => {
 	for (const issue of ["0", "x", "09", "-1", "1.5", ""]) assert.equal(issueNumber({ issue }), false, issue);
 });
 
+test("a trace is a UUID, in lower case", () => {
+	const id = "0b0e7c8e-1f4e-4c4e-9d1a-2f1f3f5a6b7c";
+	assert.deepEqual(traceId({ trace: id }), { trace: id });
+	assert.deepEqual(traceId({ trace: id.toUpperCase() }), { trace: id });
+	for (const trace of ["", "9", "transcript", `${id}0`, id.replaceAll("-", ""), `${id}/transcript`]) assert.equal(traceId({ trace }), false, trace);
+});
+
 test("the address's repository matches the list without case, in the API's spelling", () => {
 	assert.equal(findRepo(["Jopgood/feanor"], "jopgood", "FEANOR"), "Jopgood/feanor");
 	assert.equal(findRepo(["Jopgood/feanor"], "Jopgood", "other"), null);
@@ -53,6 +60,8 @@ test("the switcher keeps the view and drops the task number", () => {
 	// A task (`/tasks/9`) is the tasks view; the number isn't carried.
 	assert.deepEqual(switchTarget({ scope: "repo", view: "tasks", search: {} }, "Owner/App"), { repo, view: "tasks", search: undefined });
 	assert.deepEqual(switchTarget({ scope: "repo", view: "blueprint", search: {} }, "all"), { repo: null, view: "tasks", search: undefined });
+	// A trace belongs to its repository too: another one opens on its tasks, without the open span.
+	assert.deepEqual(switchTarget({ scope: "repo", view: null, search: { span: "3" } }, "Owner/App"), { repo, view: "tasks", search: undefined });
 	assert.deepEqual(switchTarget({ scope: "all", view: "tasks", search: {} }, "Owner/App"), { repo, view: "tasks", search: undefined });
 });
 

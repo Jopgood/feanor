@@ -51,10 +51,6 @@ export interface ProjectState {
 	repo: string;
 	installationId: number;
 	permissions: Step<PermissionGaps>;
-	linear: { org: string | null };
-	links: { team: string; project: string }[];
-	/** How many links to this repository live in other Linear workspaces. */
-	otherOrgLinks: number;
 	setup: Step<SetupState>;
 	secret: Step<{ readable: boolean; writable: boolean; present: string[]; done: boolean }>;
 }

@@ -17,5 +17,10 @@ export interface WatchdogDeps {
 export interface WatchdogResult {
 	flagged: number;
 	notified: number;
+	/** Activity rows deleted. */
 	pruned: number;
+	/** Run traces deleted. */
+	traces: number;
+	/** New task's images deleted. */
+	uploads: number;
 }

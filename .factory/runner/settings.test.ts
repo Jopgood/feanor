@@ -61,6 +61,13 @@ test("budget_usd and rules parse in factory.yaml, and bad ones fail", async () =
 		assert.equal(FactoryFile.safeParse({ blueprint }).success, false, JSON.stringify(blueprint));
 });
 
+test("traces.images parses in factory.yaml, and is only ever a boolean", async () => {
+	const { FactoryFile } = await import("./schemas/blueprint.ts");
+	assert.equal(FactoryFile.parse({ traces: { images: true } }).traces?.images, true);
+	assert.equal(FactoryFile.parse({}).traces?.images, undefined);
+	assert.equal(FactoryFile.safeParse({ traces: { images: "yes" } }).success, false);
+});
+
 test("an unknown effort in factory.yaml fails to parse", async () => {
 	const { FactoryFile } = await import("./schemas/blueprint.ts");
 	assert.equal(FactoryFile.safeParse({ agentDefaults: { effort: "huge" } }).success, false);
@@ -69,6 +76,7 @@ test("an unknown effort in factory.yaml fails to parse", async () => {
 
 test("claudeArgs passes --effort only when it is set", () => {
 	const args = claudeArgs("do it", "system", { model: "opus", effort: "high" });
+	assert.ok(args.includes("--forward-subagent-text"));
 	assert.deepEqual(args.slice(2, 6), ["--model", "opus", "--effort", "high"]);
 	assert.ok(!claudeArgs("do it", "system", { model: "opus", effort: null }).includes("--effort"));
 });
@@ -79,7 +87,7 @@ test("claudeArgs passes --max-budget-usd, in dollars and cents, only with a budg
 	assert.ok(!claudeArgs("do it", "system", { model: "opus", effort: null }).includes("--max-budget-usd"));
 });
 
-test("runClaude runs FACTORY_CLAUDE_BIN with the resolved settings, and times the run", (t) => {
+test("runClaude runs FACTORY_CLAUDE_BIN with the resolved settings, and times the run", async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "fake-claude-"));
 	const argsFile = join(dir, "args");
 	const bin = join(dir, "claude");
@@ -93,7 +101,7 @@ test("runClaude runs FACTORY_CLAUDE_BIN with the resolved settings, and times th
 		else process.env.FACTORY_CLAUDE_BIN = saved;
 	});
 	const before = Date.now();
-	const run = runClaude("the prompt", def({}), "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: "xhigh", budget_usd: 10 }, undefined, 7.25);
+	const run = await runClaude("the prompt", def({}), "implement", { preset: "pipeline", worker: "builder", model: "opus", effort: "xhigh", budget_usd: 10 }, undefined, 7.25, { dir });
 	const args = readFileSync(argsFile, "utf8").split("\n");
 	assert.deepEqual(args.slice(0, 8), ["-p", "the prompt", "--model", "opus", "--effort", "xhigh", "--max-budget-usd", "7.25"]);
 	assert.equal(args[args.indexOf("--append-system-prompt") + 1], "builder system prompt");

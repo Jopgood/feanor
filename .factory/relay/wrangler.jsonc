@@ -15,10 +15,14 @@
 		"FEANOR_WORKFLOW_REPO": "Jopgood/feanor",
 		"GITHUB_APP_SLUG": "feanor-factory",
 		// Days of activity rows to keep; the watchdog's cron prunes older ones. 0 keeps every row.
-		"ACTIVITY_RETENTION_DAYS": "30"
+		"ACTIVITY_RETENTION_DAYS": "30",
+		// Days of run traces to keep, in D1 and R2; the same cron deletes older ones. 0 keeps every trace.
+		"TRACE_RETENTION_DAYS": "30",
+		// Days to keep the images of tasks asked in the console; the same cron deletes older ones. 0 keeps them.
+		"UPLOAD_RETENTION_DAYS": "90"
 	},
 	// The watchdog (src/watchdog.ts): every 5 minutes it flags work that started and never finished,
-	// tells the task's integration, and prunes old activity rows.
+	// tells the task's integration, and prunes old activity rows and run traces.
 	"triggers": { "crons": ["*/5 * * * *"] },
 	// D1, with migrations/ applied. Without database_id, `wrangler deploy` creates the database the
 	// first time (named after the Worker) and writes its ID back here; a deploy from the dashboard or
@@ -32,9 +36,17 @@
 			"migrations_dir": "migrations"
 		}
 	],
+	// R2, for the full transcripts of run traces (src/traces.ts) and the images of tasks asked in the
+	// console (src/uploads.ts). It names no bucket, so `wrangler deploy`
+	// creates one the first time, named after the Worker, and later deploys keep it. R2 has to be turned on
+	// for the Cloudflare account first (dashboard: R2 object storage), and an API token that deploys needs
+	// Account → Workers R2 Storage → Edit; without either the deploy fails. The binding is optional: delete
+	// this block, and the relay stores traces without their transcripts, which stay in the Actions artifact,
+	// and New task takes no images.
+	"r2_buckets": [{ "binding": "TRACES" }],
 	"observability": { "enabled": true },
 	// Pull request builds run `npx wrangler preview`, which needs this block. It is empty on purpose:
-	// a Preview inherits none of the vars and bindings above, so it has no D1 database and never
+	// a Preview inherits none of the vars and bindings above, so it has no D1 database or bucket and never
 	// touches production data. Its URL builds and deploys but doesn't serve a working relay.
 	"previews": {},
 	// The console: its static build, served by the Worker to a signed-in user (see serveConsole in
@@ -79,4 +91,9 @@
 	// Activity log (migrations/0006_activity.sql): every row is also printed as one JSON line to Workers
 	// Logs. `debug` rows are dropped unless the LOG_DEBUG var is set (to anything but 0 or false).
 	// ACTIVITY_RETENTION_DAYS (above) sets how long rows stay in D1.
+	// Run traces (migrations/0007_traces.sql) have their own TRACE_RETENTION_DAYS (above).
+	// Optionally send each trace's spans to an OpenTelemetry backend (README, Run traces): the var
+	// TRACE_EXPORT_URL (the full URL, usually ending in /v1/traces) turns it on, the secret
+	// TRACE_EXPORT_HEADERS holds its credentials (name=value,name=value), and the var
+	// TRACE_EXPORT_PREVIEWS set to "true" adds the redacted previews.
 }

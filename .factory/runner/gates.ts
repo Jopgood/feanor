@@ -16,8 +16,8 @@ export function isApproval(text: string): boolean {
 	return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") === APPROVAL_REPLY;
 }
 
-// Requester entries carry who sent them: `@login: …` (GitHub), `Name (in console): …`, `Name (in Linear): …`.
-const SENDER = /^(?:@[^\s:]+|[^\n]*? \(in (?:console|Linear)\)): /;
+// Requester entries carry who sent them: `@login: …` (GitHub), else where, such as `Name (in console): …`.
+const SENDER = /^(?:@[^\s:]+|[^\n]*? \(in [^()\n]+\)): /;
 
 /** A requester entry's reply without its sender. */
 export const replyText = (entry: Pick<ThreadEntry, "text">): string => entry.text.replace(SENDER, "");
@@ -159,6 +159,9 @@ export const raiseTo = (spent: number, estimate: number): number => Math.floor(s
 /** What's left of `budget` for one run, in whole cents (at least one), or null with no budget. */
 export const budgetLeft = (spent: number, budget: number | null): number | null =>
 	budget === null ? null : Math.max(0.01, Math.floor((budget - spent) * 100 + 1e-9) / 100);
+
+/** The limit for one run: the smaller of what's left of the task's budget and the stage's own, or null with neither. */
+export const runLimit = (left: number | null, stage: number | undefined): number | null => (left === null ? (stage ?? null) : Math.min(left, stage ?? left));
 
 const usd = (n: number): string => `$${n.toFixed(2)}`;
 

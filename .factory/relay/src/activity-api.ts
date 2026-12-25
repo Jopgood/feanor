@@ -3,6 +3,7 @@
 import { ACTIVITY_MANIFEST } from "./activity-manifest.ts";
 import { parseBody } from "./body.ts";
 import { activityPage } from "./data/activity.ts";
+import { tracesOfRows } from "./data/traces.ts";
 import { integrations } from "./integrations/index.ts";
 import { ActivityQuery } from "./schemas/activity.ts";
 import type { Access } from "./types/access.ts";
@@ -14,14 +15,15 @@ const json = (data: unknown) => Response.json(data, { headers: { "Cache-Control"
 
 /**
  * A row's links: the task in its integration, through that integration's `describe` (none when the
- * integration isn't set up on this relay), and the repository's tracking issue and Actions run.
+ * integration isn't set up on this relay), the repository's tracking issue and Actions run, and `trace`.
  */
-export function rowLinks(row: ActivityView, registry: ReadonlyMap<string, Integration>): ActivityLinks {
+export function rowLinks(row: ActivityView, registry: ReadonlyMap<string, Integration>, trace: string | null = null): ActivityLinks {
 	const integration = row.integration ? registry.get(row.integration) : undefined;
 	return {
 		task: integration?.describe(row) ?? null,
 		issue: row.repo && row.issue ? `https://github.com/${row.repo}/issues/${row.issue}` : null,
 		run: row.repo && row.run_id ? `https://github.com/${row.repo}/actions/runs/${encodeURIComponent(row.run_id)}` : null,
+		trace,
 	};
 }
 
@@ -35,6 +37,8 @@ export async function activityApi(env: Env, access: Access, parts: string[], sea
 	// Limited to the rows this session sees, before any filter (behavior 7).
 	const page = await activityPage(access, env.DB, q);
 	const registry = integrations(env);
-	const data: LinkedActivityView[] = page.data.map((row) => ({ ...row, links: rowLinks(row, registry) }));
+	const stages = page.data.flatMap(({ id, kind, repo, run_id, stage, at }) => (kind === "stage.finished" && repo && run_id && stage ? [{ id, repo, run_id, stage, at: Date.parse(at) }] : []));
+	const traces = await tracesOfRows(access, env.DB, stages);
+	const data: LinkedActivityView[] = page.data.map((row) => ({ ...row, links: rowLinks(row, registry, traces.get(row.id)) }));
 	return json({ ...page, data });
 }

@@ -3,16 +3,22 @@
 // `/api/projects/*` routes. Opening, merging and sealing change this in-memory world, so a new
 // repository can be walked through every step.
 //
-//   Jopgood/feanor, Jopgood/marky   linked and set up (marky in the other Linear workspace too)
+//   Jopgood/feanor, Jopgood/marky   connected and set up (marky in the other Linear workspace too)
 //   Jopgood/notes                   new: nothing done yet
 //   Jopgood/website                 already has `.factory/factory.yaml`, so the PR adds only the caller
 //   Jopgood/archive                 no admin: shown disabled
-//   acme/api                        half done: linked, its setup PR blocked by a required check, and
+//   acme/api                        half done: connected, its setup PR blocked by a required check, and
 //                                   an installation without the Secrets permission
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import sodium from "libsodium-wrappers";
 import { encrypt } from "../../.factory/relay/src/crypto.ts";
+import { systemAccess } from "../../.factory/relay/src/data/access.ts";
+import { putConnection, saveRoute } from "../../.factory/relay/src/data/connections.ts";
+import { addInstallations } from "../../.factory/relay/src/data/installations.ts";
+import { addIntegration } from "../../.factory/relay/src/integrations/index.ts";
+import type { FakeD1 } from "../../.factory/relay/src/testing.ts";
+import type { Integration } from "../../.factory/relay/src/types/integration.ts";
 import type { FixtureInstallation, FixtureProject, ProjectBody } from "./types/fixtures.ts";
 
 export const ORG = "org-jopgood";
@@ -57,17 +63,37 @@ const byRepo = (repo: string) => PROJECTS.find((p) => p.repo.toLowerCase() === r
 /** Whether `repo` is a fixture project, for the task views of a repository linked through the flow. */
 export const isProject = (repo: string): boolean => byRepo(repo) !== undefined;
 
-/** Installations, workspaces and links. FIXTURES_NO_REPOS links nothing. */
-export async function seedProjects(raw: { exec: (sql: string) => void }, key: string, linkRepos: boolean): Promise<void> {
-	const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-	for (const p of PROJECTS) raw.exec(`INSERT INTO installations VALUES (${p.installation}, ${q(p.repo.toLowerCase())})`);
-	raw.exec(`INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES (${q(ORG)}, ${q(await encrypt(key, "fixture-linear"))})`);
-	raw.exec(`INSERT INTO workspaces (linear_org_id, app_token_enc) VALUES (${q(OTHER_ORG)}, ${q(await encrypt(key, "fixture-linear-2"))})`);
+/** An integration that can only be told events, as Slack will be: none of the relay's own can yet. */
+const CHAT = "chat";
+const channel = (id: string) => ({ id, name: `#${id}`, children: [] });
+const chat: Integration = {
+	name: CHAT,
+	displayName: "Chat (example)",
+	can: { start: false, converse: false, output: true, steps: false, attachments: false, reread: false },
+	scopes: async () => ["builds", "general", "product"].map(channel),
+	scopeNames: { scope: "Channel", child: "Thread", whole: "The whole channel" },
+	accountName: async () => "Jopgood",
+	post: async () => {},
+	announce: async (_env, _connection, scope, event) => console.log(`fixtures: told #${scope}: ${event.text}`),
+	describe: () => null,
+	notify: async () => {},
+};
+addIntegration(chat);
+
+/** Installations, Linear connections and their routes. FIXTURES_NO_REPOS links nothing. */
+export async function seedProjects(db: FakeD1, key: string, linkRepos: boolean): Promise<void> {
+	const access = systemAccess("fixtures");
+	for (const p of PROJECTS) await addInstallations(access, db, p.installation, [p.repo.toLowerCase()]);
+	const linear = (account: string) => ({ integration: "linear", account });
+	for (const [org, token] of [[ORG, "fixture-linear"], [OTHER_ORG, "fixture-linear-2"]] as const)
+		await putConnection(db, { ...linear(org), secretEnc: await encrypt(key, token), refreshEnc: null, botUserId: null, expiresAt: null });
+	await putConnection(db, { integration: CHAT, account: ORG, secretEnc: await encrypt(key, "fixture-chat"), refreshEnc: null, botUserId: null, expiresAt: null });
 	if (!linkRepos) return;
-	raw.exec(`INSERT INTO links VALUES (${q(ORG)}, 'team-eng', '', 'Jopgood/feanor')`);
-	raw.exec(`INSERT INTO links VALUES (${q(ORG)}, 'team-eng', 'project-editor', 'Jopgood/marky')`);
-	raw.exec(`INSERT INTO links VALUES (${q(OTHER_ORG)}, 'team-x', '', 'Jopgood/marky')`);
-	raw.exec(`INSERT INTO links VALUES (${q(ORG)}, 'team-api', '', 'acme/api')`);
+	await saveRoute(access, db, { integration: CHAT, account: ORG }, "builds", "Jopgood/feanor", { input: false, outputEvents: ["pull_request_ready", "task_failed"], console: "http://localhost:5173" });
+	await saveRoute(access, db, linear(ORG), "team-eng", "Jopgood/feanor");
+	await saveRoute(access, db, linear(ORG), "team-eng/project-editor", "Jopgood/marky");
+	await saveRoute(access, db, linear(OTHER_ORG), "team-x", "Jopgood/marky");
+	await saveRoute(access, db, linear(ORG), "team-api", "acme/api");
 }
 
 // ---------- Linear ----------
@@ -78,8 +104,12 @@ const TEAMS = [
 	{ id: "team-web", name: "Website", key: "WEB", projects: { nodes: [{ id: "project-launch", name: "Launch" }] } },
 ];
 
-export function linear(): Response {
-	return Response.json({ data: { teams: { nodes: TEAMS } } });
+/** Linear's GraphQL API: the workspace, its teams, and a yes to every post. */
+export function linear(query: string): Response {
+	if (query.includes("teams")) return Response.json({ data: { teams: { nodes: TEAMS } } });
+	if (query.includes("organization")) return Response.json({ data: { organization: { id: ORG, name: "Jopgood" } } });
+	console.log(`fixtures: posted to Linear: ${query.slice(0, 400)}`);
+	return Response.json({ data: { agentActivityCreate: { success: true }, commentCreate: { success: true } } });
 }
 
 // ---------- GitHub ----------
@@ -108,6 +138,8 @@ export function projectsGitHub(url: string, init: RequestInit, body: ProjectBody
 		const i = INSTALLATIONS.find((x) => x.id === Number(m?.[1]));
 		return i ? json(i) : json({ message: "Not Found" }, 404);
 	}
+
+	if (/^\/app\/installations\/\d+\/access_tokens$/.test(path)) return json({ token: "fixture" }, 201);
 
 	// The template, read from this checkout.
 	if (path === "/repos/Jopgood/feanor/git/trees/main")
@@ -141,7 +173,8 @@ export function projectsGitHub(url: string, init: RequestInit, body: ProjectBody
 		return json(p.pr ? [{ number: p.pr.number, title: p.pr.title, html_url: `https://github.com/${p.repo}/pull/${p.pr.number}`, head: { ref: p.pr.branch } }] : []);
 	const pr = p.pr;
 	if ((m = /^\/pulls\/(\d+)(\/files|\/merge)?$/.exec(rest))) {
-		if (!pr || pr.number !== Number(m[1])) return json({ message: "Not Found" }, 404);
+		// Not its setup pull request: the task views' fake has the tasks' own, and a 404 for the rest.
+		if (!pr || pr.number !== Number(m[1])) return null;
 		if (m[2] === "/files") return json(Object.keys(pr.files).map((f) => ({ filename: f, status: "added" })));
 		if (m[2] === "/merge") {
 			if (pr.mergeable_state !== "clean") return json({ message: "Required status check \"ci / test\" is expected." }, 405);

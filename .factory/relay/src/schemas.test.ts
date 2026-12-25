@@ -10,7 +10,7 @@ import { parse, SchemaError } from "../../runner/schemas/parse.ts";
 import { BodyError, parseBody } from "./body.ts";
 import { ActionBody, AutomationFrontmatter, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import { ConsoleSession } from "./schemas/cookies.ts";
-import { AgentSessionRow, InstallationIdRow, LinkRow, SessionRow, WorkspaceRow } from "./schemas/d1.ts";
+import { ConnectionRow, InstallationIdRow, OriginRow, RouteRow } from "./schemas/d1.ts";
 import { ErrorMonitorAlert } from "./schemas/error-monitor.ts";
 import { GitHubWebhook, InstallationEvent, PullRequestReviewEvent, SubmittedReviewEvent } from "./schemas/github-webhooks.ts";
 import { IssueComments, PullRequest, Reviews, TasksQuery, WorkflowRuns } from "./schemas/github.ts";
@@ -218,16 +218,16 @@ describe("schemas/cookies.ts", () => {
 
 describe("schemas/d1.ts", () => {
 	test("rows pass, keeping unknown columns; nullable columns may be null", () => {
-		const w = parse(WorkspaceRow, { app_token_enc: "a", refresh_token_enc: null, app_user_id: null, expires_at: null, created_at: "now" }, "row");
+		const w = parse(ConnectionRow, { secret_enc: "a", refresh_enc: null, bot_user_id: null, expires_at: null, created_at: "now" }, "row");
 		assert.equal(w["created_at"], "now");
-		assert.deepEqual(parse(SessionRow, { repo: "o/r", tracking_issue: null }, "row"), { repo: "o/r", tracking_issue: null });
-		assert.deepEqual(parse(AgentSessionRow, { linear_issue_id: "i" }, "row"), { linear_issue_id: "i" });
-		assert.equal(parse(LinkRow, { linear_org_id: "o", linear_team_id: "t", linear_project_id: "", repo: "o/r" }, "row").repo, "o/r");
+		const origin = { integration: "linear", external_ref: "i", repo: "o/r", issue: null, external_session: null, thread: null, account: null, url: null };
+		assert.deepEqual(parse(OriginRow, origin, "row"), origin);
+		assert.equal(parse(RouteRow, { connection_id: "linear:o", scope: "t", repo: "o/r", input: 1, output_events: "" }, "row").repo, "o/r");
 	});
 
 	test("a wrong type names the source and path", () => {
 		rejects(() => parse(InstallationIdRow, { id: "9" }, "D1 installations"), "D1 installations", "id");
-		rejects(() => parse(WorkspaceRow, {}, "D1 workspaces"), "D1 workspaces", "app_token_enc");
+		rejects(() => parse(ConnectionRow, {}, "D1 connections"), "D1 connections", "secret_enc");
 	});
 });
 

@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import relay, { verifyLinear } from "./index.ts";
+import relay from "./index.ts";
 import { testEnv } from "./testing.ts";
-
-test("verifyLinear checks the HMAC and the timestamp", () => {
-	const now = 1_800_000_000_000;
-	const body = JSON.stringify({ type: "Comment", webhookTimestamp: now });
-	const sig = createHmac("sha256", "s3cret").update(body).digest("hex");
-	assert.equal(verifyLinear("s3cret", sig, body, now + 1000), true);
-	assert.equal(verifyLinear("wrong", sig, body, now), false);
-	assert.equal(verifyLinear("s3cret", sig, body, now + 120_000), false);
-	assert.equal(verifyLinear("s3cret", null, body, now), false);
-});
 
 test("verifyStandard checks a Standard Webhooks signature", async () => {
 	const { verifyStandard } = await import("./index.ts");
@@ -25,7 +15,7 @@ test("verifyStandard checks a Standard Webhooks signature", async () => {
 });
 
 test("the console's static build is served only with a console session", async () => {
-	const { consoleCookie } = await import("./console-auth.ts");
+	const { consoleCookie } = await import("./console-session.ts");
 	const served: string[] = [];
 	const assets = {
 		fetch: async (r: Request) => (served.push(new URL(r.url).pathname), new Response("<html>console</html>")),

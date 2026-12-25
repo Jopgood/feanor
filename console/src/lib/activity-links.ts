@@ -47,6 +47,13 @@ export function rowTask(row: LinkRow, repos: readonly string[]): { repo: string;
 	return repo && row.issue ? { repo, issue: row.issue } : null;
 }
 
+/** The trace page a finished stage's row opens, or null when it has no trace or its repository isn't one the session sees. */
+export function rowTrace(row: LinkRow, repos: readonly string[]): { repo: string; trace: string } | null {
+	const repo = apiRepo(row.repo, repos);
+	const trace = row.links?.trace;
+	return repo && trace ? { repo, trace } : null;
+}
+
 /** The pull request for the row's task, when there is one. */
 export interface RowPullRequest {
 	number: number;

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
+import { dispatchedEvent } from "./run-stage.ts";
+import { FACTORY_EVENT } from "./schemas/factory-event.ts";
 import { parse } from "./schemas/parse.ts";
 import { Workflow } from "./schemas/workflow.ts";
 
@@ -55,7 +57,7 @@ test("the runner runs from the checked-out Feanor, not the repository", () => {
 	assert.doesNotMatch(src, /node \.factory\/runner/);
 });
 
-test("concurrency is per job: one task per issue, console-stop in its own group", () => {
+test("concurrency is per job: one task per issue, a stop in its own group", () => {
 	const wf = load(".github/workflows/factory.yml");
 	assert.equal(wf.concurrency, undefined);
 	const run = wf.jobs.run?.concurrency;
@@ -66,8 +68,11 @@ test("concurrency is per job: one task per issue, console-stop in its own group"
 	assert.match(stop?.group ?? "", /github\.run_id/);
 	assert.notEqual(stop?.group.split("-$")[0], run?.group.split("-$")[0]);
 	assert.equal(stop?.["cancel-in-progress"], false);
-	assert.match(wf.jobs.run?.if ?? "", /action != 'console-stop'/);
-	assert.match(wf.jobs.stop?.if ?? "", /action == 'console-stop'/);
+	// A stop runs only the stop job, and every other dispatch only the run job.
+	const isStop = "(github.event.action == 'factory-event' && github.event.client_payload.kind == 'stop')";
+	const of = (job: string) => (wf.jobs[job]?.if ?? "").replace(/\s+/g, " ");
+	assert.ok(of("run").includes(`github.event.action != 'console-stop' && !${isStop}`), of("run"));
+	assert.ok(of("stop").includes(`(github.event.action == 'console-stop' || ${isStop})`), of("stop"));
 });
 
 test("the factory workflow takes pnpm's version from one package.json, never a pinned one", () => {
@@ -114,17 +119,29 @@ test("the caller template and Feanor's own caller share triggers and permissions
 	assert.equal(tpl["run-name"], self["run-name"]);
 });
 
-// Every repository_dispatch type the relay and runner send. The caller has no
-// types list, so any of them starts a run; the runner filters on the action.
-test("the runner knows every dispatch type the code sends", () => {
-	const types = new Set<string>();
-	for (const dir of [".factory/relay/src", ".factory/runner"])
-		for (const f of readdirSync(join(root, dir))) {
-			if (!/\.(m?js|ts)$/.test(f) || f.includes(".test.")) continue;
-			const src = readFileSync(join(root, dir, f), "utf8");
-			for (const m of src.matchAll(/(?:[dD]ispatch\(env, (?:access, )?|event_type: )"([a-z-]+)"/g)) if (m[1]) types.add(m[1]);
-		}
-	assert.ok(types.has("linear-agent"));
+// The caller has no types list, so any dispatch starts a run; the runner filters on the action.
+test("the runner reads the dispatch type the relay sends, and the ones it replaced", () => {
+	const relay = readFileSync(join(root, ".factory/relay/src/dispatch.ts"), "utf8");
+	assert.match(relay, /event_type: FACTORY_EVENT/);
+	const nobody = { issue: 1, author: "a", actor: "a", text: "t", attachments: [], item: null, kind: "replied", origin: { integration: "x", displayName: "X", can: {}, issue: 1, ref: null, session: null, thread: null }, linear: { id: "i", identifier: "J-1", url: "u", title: "t", description: "" } };
+	for (const type of [FACTORY_EVENT, "linear-agent", "console-reply", "console-approve", "console-retry", "console-stop"]) assert.ok(dispatchedEvent(type, nobody), type);
+	assert.equal(dispatchedEvent("error-monitor", nobody), null);
+});
+
+test("a cut-off stage's trace is redacted and kept before the artifact is uploaded", () => {
+	const steps = load(".github/workflows/factory.yml").jobs.run?.steps ?? [];
+	const at = (name: string) => steps.findIndex((s) => s.name === name);
+	const step = steps[at("Upload unfinished traces")];
+	assert.ok(at("Run factory") < at("Upload unfinished traces") && at("Upload unfinished traces") < at("Upload run artifacts"));
+	assert.equal(step?.if, "always()");
+	assert.equal(step?.["continue-on-error"], true);
+	assert.equal(step?.run, 'node "$FEANOR_DIR/.factory/runner/trace-upload.ts"');
+	const run = steps[at("Run factory")];
+	assert.equal(step?.env?.FACTORY_ARTIFACTS, run?.env?.FACTORY_ARTIFACTS);
+	// The signal of a Stop has to reach the runner, not only its shell.
+	assert.match(run?.run ?? "", /^exec node /);
+	// The trace folder itself, unredacted, is never uploaded.
+	assert.equal(steps[at("Upload run artifacts")]?.with?.path, "${{ runner.temp }}/factory-artifacts");
 });
 
 test("the run job's last step reports how the run ended, whatever happened before it", () => {

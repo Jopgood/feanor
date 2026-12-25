@@ -8,7 +8,7 @@ const text = (max: number) => z.string().min(1).max(max);
 export const StepRecord = z.looseObject({
 	/** The GitHub tracking issue. */
 	issue: z.number().int().positive(),
-	/** The Linear issue id, when the task has one. */
+	/** The Linear issue id, when the task came from one. The key stays: relays require it. */
 	linear: z.string().max(200).nullable(),
 	stage: text(100),
 	run_url: text(500),
@@ -25,5 +25,7 @@ export const StepRecord = z.looseObject({
 	result: text(100),
 	/** 1 when the stage waited with a question for the requester. */
 	questions: z.union([z.literal(0), z.literal(1)]),
+	/** The run's trace (schemas/trace.ts). None when `claude` didn't run, and on older steps. */
+	trace_id: z.uuid().nullish(),
 });
 export type StepRecord = z.infer<typeof StepRecord>;
