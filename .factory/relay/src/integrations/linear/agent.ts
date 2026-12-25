@@ -7,7 +7,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse } from "../../../../runner/schemas/parse.ts";
 import { parseBody } from "../../body.ts";
 import { githubAuth } from "../../config.ts";
-import { deleteAccountRoutes, deleteConnection, repoForScope } from "../../data/connections.ts";
+import { deleteAccountRoutes, deleteConnection, repoForScope, routedAccounts } from "../../data/connections.ts";
 import { claimDelivery, finishDelivery, forgetDelivery } from "../../data/deliveries.ts";
 import { originOfRef, saveOrigin } from "../../data/origins.ts";
 import { errorData, logIn, withIds, word } from "../../log.ts";
@@ -353,12 +353,16 @@ async function handleEvent(
 	try {
 		// A task stays in the repository it started in, even if its links change later.
 		const known = await originOfRef(access, env.DB, LINEAR, issue.id);
-		const repo = known?.repo ?? (await repoFor(env, access, cfg, p.organizationId, issue.id));
+		const connected = known !== null && (await routedAccounts(access, env.DB, LINEAR, known.repo)).includes(p.organizationId);
+		// Disconnected from this workspace, it can't be answered here, so it isn't picked up from here either.
+		const repo = known ? (connected ? known.repo : null) : await repoFor(env, access, cfg, p.organizationId, issue.id);
 		if (!repo) {
 			rows.ignored("team not linked", "warn");
 			await postActivity(cfg.appToken, s.id, {
 				type: "response",
-				body: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${origin}/add), then mention Feanor again.`,
+				body: known
+					? `This issue's team is no longer connected to ${known.repo}, so Feanor can't take this. Answer the task in the console (${origin}/r/${known.repo}/tasks${known.issue ? `/${known.issue}` : ""}), or connect the team again on the repository's Integrations page.`
+					: `This issue's team isn't linked to a repository, so Feanor can't work on it. Link it under Add a project in the console (${origin}/add), then mention Feanor again.`,
 			}).catch(() => {});
 			return text("not linked");
 		}
@@ -368,7 +372,7 @@ async function handleEvent(
 		const auth = await githubAuth(env, access, repo);
 		const number = known?.issue ?? (await trackingIssue(cfg, issue, auth));
 		scope = withIds(scope, { issue: number });
-		const from: Origin & { ref: string } = { integration: LINEAR, repo, issue: number, ref: issue.id, session: s.id, thread: null };
+		const from: Origin & { ref: string } = { integration: LINEAR, repo, issue: number, ref: issue.id, session: s.id, thread: null, account: p.organizationId };
 		await saveOrigin(access, env.DB, from);
 		// Picked up again after being finished: a closed tracking issue reopens.
 		await fetch(`https://api.github.com/repos/${repo}/issues/${number}`, {

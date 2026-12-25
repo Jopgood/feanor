@@ -5,16 +5,21 @@
 //
 //   pnpm fixtures        # serves http://localhost:8787, then `pnpm dev`
 //
-// FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 links no repositories to
+// A task from New task starts after a few seconds, and its triage stage asks a question.
+//
+// FIXTURES_EMPTY=1 seeds no tasks, runs or activity, FIXTURES_NO_REPOS=1 connects no repositories to
 // Linear (they still show: a repository is the user's once the App is installed and they can push),
 // FIXTURES_BROKEN=1 makes Jopgood/marky fail to load, FIXTURES_NO_LINEAR=1 leaves the
-// session without a Linear workspace (Connect Linear), FIXTURE_USER names the fake user.
+// session without a Linear workspace (Connect Linear), FIXTURES_NO_IMAGES=1 leaves out the image
+// storage, FIXTURE_USER names the fake user.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "../../.factory/relay/src/api.ts";
 import { consoleCookie, consoleCookieWithOrg, readConsoleSession } from "../../.factory/relay/src/console-session.ts";
+import { systemAccess } from "../../.factory/relay/src/data/access.ts";
+import { saveOrigin } from "../../.factory/relay/src/data/origins.ts";
 import { d1, fakeR2 } from "../../.factory/relay/src/testing.ts";
 import { writeState } from "../../.factory/runner/state.ts";
 import type { TaskOrigin, TaskState } from "../../.factory/runner/schemas/state.ts";
@@ -194,13 +199,33 @@ function pullRequests(path: string, url: string): Response | null {
 	return null;
 }
 
+/** The first run of a task from New task: it starts, then triage asks a question, which waits in the console. */
+function started(i: FixtureIssue, runs: FixtureRun[], p: Dispatch["client_payload"], repo: string): void {
+	const r: FixtureRun = { id: 9000 + runs.length, name: `factory #${i.number} factory-event`, status: "in_progress", min: 0 };
+	runs.unshift(r);
+	setTimeout(() => {
+		r.status = "completed";
+		r.conclusion = "success";
+		i.min = 0;
+		i.state = state({
+			issue: i.number, next: "triage", waiting: "triage", cost_usd: 0.31,
+			origin: { integration: "console", displayName: "Console", can: { converse: true, reread: false, steps: false }, ref: `${repo.toLowerCase()}#${i.number}`, session: null, thread: null },
+			// As the runner writes it (run-stage.ts, eventTask).
+			request: `Requested by ${p.author} in Console:\n\n${p.item?.description ?? ""}\n\nURL: ${p.item?.url}\nGitHub tracking issue: ${p.item?.url}\ntitle: #${i.number} ${i.title}\ndescription:\n${p.item?.description ?? ""}`,
+			runs: [{ url: run(r.id, repo), stage: "triage" }],
+			thread: [{ from: "factory/triage", text: "I can reproduce this. One question before I start: should it change for **everyone**, or only behind a setting?" }],
+		});
+	}, 6000);
+}
+
 // What the runner would do with each console event, in miniature.
-function dispatched({ issues, runs }: FixtureRepo, { event_type, client_payload: p }: Dispatch): void {
+function dispatched({ issues, runs }: FixtureRepo, repo: string, { event_type, client_payload: p }: Dispatch): void {
 	// A stop names its task only in the origin (dispatch.ts).
 	const number = p.issue ?? p.origin?.issue;
 	const i = issues.find((x) => x.number === number);
 	if (!i) throw new Error(`No fixture issue #${number}`);
 	const s = i.state;
+	if (p.kind === "requested" || !s) return started(i, runs, p, repo);
 	if (p.kind === "stop") { s.stopped = true; return; }
 	if (event_type === "github-review") p.text = `review ${p.review} on PR #${p.pr} from ${p.reviewer}`;
 	(s.thread ??= []).push({ from: "requester", text: `${p.author ?? p.reviewer} (${event_type === "github-review" ? "review" : "in console"}): ${p.kind === "approved" ? "approved" : p.text || "retry"}` });
@@ -231,11 +256,19 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 		if (pr) return pr;
 	}
 	if (path === "/graphql")
-		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, updatedAt: ago(i.min), comments: { nodes: [{ databaseId: i.number, body: writeState(i.state) }] } })) } } } });
+		return reply({ data: { repository: { issues: { nodes: issues.map((i) => ({ number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`, updatedAt: ago(i.min), createdAt: i.createdAt, state: "OPEN", comments: { nodes: i.state ? [{ databaseId: i.number, body: writeState(i.state) }] : [] } })) } } } });
+	if (path.endsWith("/issues") && init.method === "POST") {
+		const number = Math.max(0, ...issues.map((i) => i.number)) + 1;
+		issues.unshift({ number, title: body?.title ?? "", body: body?.body ?? "", createdAt: ago(0), min: 0, state: null });
+		return reply({ number, html_url: `https://github.com/${repo}/issues/${number}` }, 201);
+	}
+	if (/\/issues\/\d+\/comments$/.test(path) && init.method === "POST") return reply({ id: 1, html_url: "https://github.com" }, 201);
+	const asked = issues.find((i) => path.endsWith(`/issues/${i.number}`));
+	if (asked) return reply({ title: asked.title, body: asked.body ?? "", html_url: `https://github.com/${repo}/issues/${asked.number}` });
 	if (path.endsWith("/actions/runs")) return reply({ workflow_runs: runs.map((r) => asRun(r, repo)) });
 	if (path.endsWith("/dispatches")) {
 		// A dispatch body always has event_type and client_payload (api.ts).
-		dispatched(data, body as Dispatch);
+		dispatched(data, repo, body as Dispatch);
 		return reply("", 204);
 	}
 	const cancel = /runs\/(\d+)\/cancel$/.exec(path);
@@ -262,6 +295,11 @@ async function github(url: string, init: RequestInit = {}): Promise<Response> {
 const KEY = "fixtures";
 const DB = d1();
 await seedProjects(DB, KEY, !process.env.FIXTURES_NO_REPOS);
+// Where the Linear tasks were asked, so an answer in the console is posted back there.
+for (const [repo, { issues }] of Object.entries(DATA))
+	for (const { number, state: s } of issues)
+		if (s?.origin?.integration === "linear" && s.origin.ref)
+			await saveOrigin(systemAccess("fixtures"), DB, { integration: "linear", repo, issue: number, ref: s.origin.ref, session: s.origin.session ?? null, thread: null, account: ORG });
 if (!process.env.FIXTURES_EMPTY) seedSteps(DB.raw);
 // The activity log: `/api/activity` runs the relay's SQL (data/activity.ts) over these rows.
 if (!process.env.FIXTURES_EMPTY) {
@@ -269,9 +307,9 @@ if (!process.env.FIXTURES_EMPTY) {
 		issues.map((i) => ({
 			repo,
 			issue: i.number,
-			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state.request ?? "")?.[1] ?? (i.state.origin?.integration === "linear" ? `JOP-${i.number}` : null),
+			ref: /\/issue\/([A-Z]+-\d+)/.exec(i.state?.request ?? "")?.[1] ?? (i.state?.origin?.integration === "linear" ? `JOP-${i.number}` : null),
 			org: ORG,
-			running: !i.state.waiting && !i.state.failed && !i.state.done,
+			running: !i.state?.waiting && !i.state?.failed && !i.state?.done,
 		})),
 	);
 	console.log(`Seeded ${seedActivity(DB.raw, tasks, ORG)} activity rows`);
@@ -312,7 +350,7 @@ function seedSteps(db: typeof DB.raw): void {
 }
 const env: Env = {
 	DB,
-	TRACES,
+	...(process.env.FIXTURES_NO_IMAGES ? {} : { TRACES }),
 	TOKEN_ENCRYPTION_KEY: KEY,
 	GITHUB_APP_ID: "1",
 	GITHUB_APP_SLUG: "feanor-fixtures",
@@ -331,7 +369,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 	const url = input instanceof Request ? input.url : String(input);
 	if (url.startsWith("https://api.github.com/")) return github(url, init);
-	if (url.startsWith("https://api.linear.app/")) return linear();
+	if (url.startsWith("https://api.linear.app/")) return linear(typeof init?.body === "string" ? init.body : "");
 	return realFetch(input, init);
 };
 const auth: AuthFn = async (_env, _access, repo) => ({ repo, token: "fixture" });

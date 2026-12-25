@@ -8,7 +8,7 @@ import { IssueCreated, ParentIssue } from "../../schemas/linear.ts";
 import type { ParentIssue as Parent } from "../../schemas/linear.ts";
 import type { CallContext, Origin, StepRef, StepTask } from "../../types/integration.ts";
 import { gql } from "./client.ts";
-import { linkedConfig } from "./config.ts";
+import { linkedConfigs } from "./config.ts";
 
 /**
  * The description of one delivery step's sub-issue. It carries what the step's
@@ -39,8 +39,8 @@ export function stepIssueDescription(
  * it never edits or deletes an issue.
  */
 export async function mirrorSteps({ env, access, scope }: CallContext, origin: Origin, steps: StepTask[]): Promise<StepRef[]> {
-	const cfg = await linkedConfig(env, access, origin.repo);
-	if (!cfg?.appToken) throw new StatusError(403, "repository is not linked to a Linear workspace");
+	const [cfg] = await linkedConfigs(env, access, origin);
+	if (!cfg) throw new StatusError(403, "repository is not linked to a Linear workspace");
 
 	try {
 		const { issue: parent } = parse(

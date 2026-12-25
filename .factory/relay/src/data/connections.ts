@@ -27,20 +27,20 @@ function routeWhere(access: Access): Sql {
 
 // ---------- routes ----------
 
-/** The account of `integration` that starts tasks in `repo`, or null. */
-export async function routedAccount(access: Access, db: D1Database, integration: string, repo: string): Promise<string | null> {
+/** The accounts of `integration` that start tasks in `repo`, the first connected first. */
+export async function routedAccounts(access: Access, db: D1Database, integration: string, repo: string): Promise<string[]> {
 	const scope = routeWhere(access);
-	const row = await first(
+	const rows = await all(
 		AccountRow,
 		db
 			.prepare(
 				`SELECT account FROM routes JOIN connections ON id = connection_id
-				 WHERE integration = ? AND input = 1 AND repo = ? AND (${scope.sql}) ORDER BY routes.rowid LIMIT 1`,
+				 WHERE integration = ? AND input = 1 AND lower(repo) = ? AND (${scope.sql}) GROUP BY account ORDER BY min(routes.rowid)`,
 			)
-			.bind(integration, repo, ...scope.params),
+			.bind(integration, repo.toLowerCase(), ...scope.params),
 		"routes",
 	);
-	return row?.account ?? null;
+	return rows.map((r) => r.account);
 }
 
 /** Every repository `access` sees that a connection starts tasks in, lowercase. */
@@ -54,19 +54,19 @@ export function routesOf(access: Access, db: D1Database, from: ConnectionKey, re
 	const scope = routeWhere(access);
 	return all(
 		RouteRow,
-		db.prepare(`SELECT scope, repo FROM routes WHERE connection_id = ? AND input = 1 AND lower(repo) = ? AND (${scope.sql}) ORDER BY scope`).bind(connectionId(from), repo, ...scope.params),
+		db.prepare(`SELECT scope, repo, input, output_events FROM routes WHERE connection_id = ? AND lower(repo) = ? AND (${scope.sql}) ORDER BY scope`).bind(connectionId(from), repo.toLowerCase(), ...scope.params),
 		"routes",
 	);
 }
 
-/** How many routes to `repo` are from other accounts of the integration (all of them without `account`). Only a count leaves here. */
-export async function otherAccountRoutes(access: Access, db: D1Database, integration: string, account: string | undefined, repo: string): Promise<number> {
+/** How many routes to `repo` are from accounts of the integration other than `accounts`. Only a count leaves here. */
+export async function otherAccountRoutes(access: Access, db: D1Database, integration: string, accounts: string[], repo: string): Promise<number> {
 	mustSee(access, repo);
 	const row = await first(
 		CountRow,
 		db
-			.prepare("SELECT count(*) AS n FROM routes JOIN connections ON id = connection_id WHERE lower(repo) = ? AND input = 1 AND integration = ? AND account != ?")
-			.bind(repo, integration, account ?? ""),
+			.prepare("SELECT count(*) AS n FROM routes JOIN connections ON id = connection_id WHERE lower(repo) = ? AND integration = ? AND account NOT IN (SELECT value FROM json_each(?))")
+			.bind(repo.toLowerCase(), integration, JSON.stringify(accounts)),
 		"routes count",
 	);
 	return row?.n ?? 0;
@@ -99,12 +99,12 @@ export async function saveRoute(access: Access, db: D1Database, from: Connection
 	]);
 }
 
-/** Deletes `repo`'s routes from one account; returns how many. */
-export async function deleteRoutes(access: Access, db: D1Database, from: ConnectionKey, repo: string): Promise<number> {
+/** Deletes `repo`'s routes from one account, or only the one for `scope`; returns how many. */
+export async function deleteRoutes(access: Access, db: D1Database, from: ConnectionKey, repo: string, scope: string | null = null): Promise<number> {
 	mustSee(access, repo);
 	const [r] = await db.batch([
-		db.prepare("DELETE FROM routes WHERE connection_id = ? AND lower(repo) = ?").bind(connectionId(from), repo),
-		...old.deleteLinks(db, from, repo),
+		db.prepare("DELETE FROM routes WHERE connection_id = ?1 AND lower(repo) = ?2 AND (?3 IS NULL OR scope = ?3)").bind(connectionId(from), repo.toLowerCase(), scope),
+		...old.deleteLinks(db, from, repo.toLowerCase(), scope),
 	]);
 	return Number(r?.meta.changes ?? 0);
 }
@@ -145,10 +145,6 @@ export async function findConnection(db: D1Database, { integration, account }: C
 	const row = await first(AccountRow, db.prepare("SELECT account FROM connections WHERE id = ?").bind(id), "connections");
 	return row && { id, integration, account };
 }
-
-/** Up to two of an integration's accounts: enough to tell whether there is only one. */
-export const someAccounts = async (db: D1Database, integration: string): Promise<string[]> =>
-	(await all(AccountRow, db.prepare("SELECT account FROM connections WHERE integration = ? LIMIT 2").bind(integration), "connections")).map((r) => r.account);
 
 /** Stores an account's encrypted tokens; a missing bot user ID keeps the stored one. */
 export async function putConnection(db: D1Database, c: NewConnection): Promise<void> {

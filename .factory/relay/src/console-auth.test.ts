@@ -104,3 +104,17 @@ test("the Connect Linear callback stores the workspace in the console session wh
 	assert.match(await missing.text(), /\/install\/linear/);
 	assert.equal(missing.headers.get("set-cookie"), null);
 });
+
+test("Connect Linear returns to the page that started it, through the GitHub sign-in too", async (t) => {
+	const { e, session } = await linearEnv();
+	const next = "/r/o/r/integrations";
+	const path = `/console/auth/linear?next=${encodeURIComponent(next)}`;
+	assert.equal((await handleConsoleAuth(at(path), e)).headers.get("location"), `/console/auth/start?next=${encodeURIComponent(next)}`);
+	const start = await handleConsoleAuth(at(path, session), e);
+	const state = new URL(start.headers.get("location") ?? "").searchParams.get("state");
+	mockFetch(t, (url) =>
+		url === "https://api.linear.app/oauth/token" ? Response.json({ access_token: "user" }) : Response.json({ data: { organization: { id: "org1", name: "Acme" } } }));
+	const cookie = `${session}; ${start.headers.get("set-cookie")?.split(";")[0]}`;
+	assert.equal((await handleConsoleAuth(at(`/console/auth/linear/callback?code=c&state=${state}`, cookie), e)).headers.get("location"), next);
+	assert.equal((await handleConsoleAuth(at(`/console/auth/linear/callback?code=c&state=${state}:`, cookie), e)).status, 400);
+});

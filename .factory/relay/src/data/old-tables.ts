@@ -41,9 +41,12 @@ export const putLink = (db: D1Database, key: ConnectionKey, scope: string, repo:
 			]
 		: [];
 
-/** `repo` in lowercase. */
-export const deleteLinks = (db: D1Database, key: ConnectionKey, repo: string): D1PreparedStatement[] =>
-	isOld(key.integration) ? [db.prepare("DELETE FROM links WHERE linear_org_id = ? AND lower(repo) = ?").bind(key.account, repo)] : [];
+/** `repo` in lowercase; only the link for `scope` when there is one. */
+export const deleteLinks = (db: D1Database, key: ConnectionKey, repo: string, scope: string | null): D1PreparedStatement[] => {
+	if (!isOld(key.integration)) return [];
+	if (scope === null) return [db.prepare("DELETE FROM links WHERE linear_org_id = ? AND lower(repo) = ?").bind(key.account, repo)];
+	return [db.prepare("DELETE FROM links WHERE linear_org_id = ? AND lower(repo) = ? AND linear_team_id = ? AND linear_project_id = ?").bind(key.account, repo, ...teamAndProject(scope))];
+};
 
 export const deleteRepoLinks = (db: D1Database, repo: string): D1PreparedStatement => db.prepare("DELETE FROM links WHERE repo = ?").bind(repo);
 

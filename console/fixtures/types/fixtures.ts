@@ -6,7 +6,11 @@ export interface FixtureIssue {
 	number: number;
 	title: string;
 	min: number;
-	state: TaskState;
+	/** None until its first run saves one. */
+	state: TaskState | null;
+	/** For an issue New task created. */
+	body?: string;
+	createdAt?: string;
 }
 
 /** A workflow run: started `min` minutes ago, ran for `secs` seconds. */
@@ -45,6 +49,7 @@ export interface Dispatch {
 		issue?: number;
 		kind?: string;
 		origin?: { issue: number | null };
+		item?: { url: string; title: string; description: string } | null;
 		author?: string;
 		text?: string;
 		review?: number;
@@ -55,6 +60,9 @@ export interface Dispatch {
 
 /** The JSON bodies api.ts sends to GitHub: a dispatch, or a GraphQL query. */
 export type GitHubBody = Partial<Dispatch> & {
+	/** A new issue's. */
+	title?: string;
+	body?: string;
 	query?: string;
 	variables?: { owner: string; name: string; n?: number };
 };

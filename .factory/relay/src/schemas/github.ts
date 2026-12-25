@@ -48,7 +48,10 @@ export const Issues = z.array(Issue.extend({ number: z.number() }));
 /** `POST /repos/:repo/issues`. */
 export const CreatedIssue = z.looseObject({ number: z.number(), html_url: z.string() });
 
-/** The same, with the ID `POST /repos/:repo/issues/:n/sub_issues` takes. */
+/** `GET /repos/:repo/issues/:n`, for its text. */
+export const IssueText = z.looseObject({ title: z.string(), html_url: z.string(), body: z.string().nullish() });
+
+/** A created issue, with the ID `POST /repos/:repo/issues/:n/sub_issues` takes. */
 export const CreatedSubIssue = CreatedIssue.extend({ id: z.number() });
 
 /** `GET /repos/:repo/issues/:n/comments`. */
@@ -139,6 +142,8 @@ export const TasksQuery = z.looseObject({
 									title: z.string(),
 									url: z.string(),
 									updatedAt: z.string(),
+									createdAt: z.string().optional(),
+									state: z.string().optional(),
 									comments: z.looseObject({
 										nodes: z.array(z.looseObject({ databaseId: z.number(), body: z.string().nullish() })),
 									}),

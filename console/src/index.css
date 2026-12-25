@@ -172,6 +172,10 @@
 	background-size: 16px 16px;
 }
 
+.md img {
+	max-width: 100%;
+	border-radius: 6px;
+}
 .md p {
 	margin: 0 0 0.5rem;
 }

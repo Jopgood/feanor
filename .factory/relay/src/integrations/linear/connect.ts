@@ -4,7 +4,7 @@
 import { parse } from "../../../../runner/schemas/parse.ts";
 import { consoleCookieWithOrg, readConsoleSession } from "../../console-session.ts";
 import { findConnection } from "../../data/connections.ts";
-import { ADD_PROJECT } from "../../github-install.ts";
+import { safeNext } from "../../github-install.ts";
 import { errorData, log } from "../../log.ts";
 import type { ConsoleSession } from "../../schemas/cookies.ts";
 import { Organization, OrganizationViewer } from "../../schemas/linear.ts";
@@ -21,6 +21,21 @@ const redirect = (to: string, ...cookies: string[]) => {
 };
 const cookieOf = (request: Request, name: string) => new RegExp(`(?:^|; *)${name}=([^;]+)`).exec(request.headers.get("cookie") ?? "")?.[1];
 
+// Both flows return to the page that started them (`?next=/r/owner/name/integrations`), or to Add a
+// project. The page is kept beside the state, in its cookie: `<state>` or `<state>:<page>`.
+const nextOf = (request: Request): string | null => new URL(request.url).searchParams.get("next");
+const stateCookie = (state: string, next: string | null): string => (next ? `${state}:${encodeURIComponent(safeNext(next))}` : state);
+/** The state this browser was given, and where to return to. */
+function readState(request: Request, name: string): { state: string; next: string } {
+	const [state = "", next] = (cookieOf(request, name) ?? "").split(":");
+	try {
+		return { state, next: safeNext(next && decodeURIComponent(next)) };
+	} catch {
+		return { state, next: safeNext(null) };
+	}
+}
+const withNext = (path: string, next: string): string => `${path}?next=${encodeURIComponent(next)}`;
+
 // ---------- Add to Linear ----------
 
 const installRedirect = (request: Request) => `${new URL(request.url).origin}/install/linear/callback`;
@@ -35,13 +50,13 @@ export async function startInstall(request: Request, env: Env): Promise<Response
 		actor: "app",
 		state,
 	});
-	return redirect(`https://linear.app/oauth/authorize?${q}`, `feanor_oauth=${state}; HttpOnly; Secure; SameSite=Lax; Path=/install/linear; Max-Age=600`);
+	return redirect(`https://linear.app/oauth/authorize?${q}`, `feanor_oauth=${stateCookie(state, nextOf(request))}; HttpOnly; Secure; SameSite=Lax; Path=/install/linear; Max-Age=600`);
 }
 
 export async function finishInstall(request: Request, env: Env): Promise<Response> {
 	const q = new URL(request.url).searchParams;
 	const code = q.get("code");
-	const state = cookieOf(request, "feanor_oauth");
+	const { state, next } = readState(request, "feanor_oauth");
 	if (!code || !state || state !== q.get("state")) return text("bad install request", 400);
 	const t = await exchangeCode(env, code, installRedirect(request));
 	const { organization, viewer } = parse(
@@ -52,7 +67,7 @@ export async function finishInstall(request: Request, env: Env): Promise<Respons
 	await saveWorkspace(env, organization.id, viewer.id, t);
 	// A console user who adds Feanor to Linear is connected to that workspace too.
 	const session = readConsoleSession(env, request);
-	return redirect(ADD_PROJECT, ...(session ? [consoleCookieWithOrg(env, session, organization.id)] : []));
+	return redirect(next, ...(session ? [consoleCookieWithOrg(env, session, organization.id)] : []));
 }
 
 // ---------- Connect Linear ----------
@@ -75,7 +90,7 @@ export async function startIdentify(request: Request, env: Env): Promise<Respons
 	if (missing) return missing;
 	const state = crypto.randomUUID();
 	const q = new URLSearchParams({ client_id: env.LINEAR_CLIENT_ID ?? "", redirect_uri: userRedirect(request), response_type: "code", scope: "read", actor: "user", state });
-	return redirect(`https://linear.app/oauth/authorize?${q}`, `${STATE}=${state}; HttpOnly; Secure; SameSite=Lax; Path=${PATH}; Max-Age=600`);
+	return redirect(`https://linear.app/oauth/authorize?${q}`, `${STATE}=${stateCookie(state, nextOf(request))}; HttpOnly; Secure; SameSite=Lax; Path=${PATH}; Max-Age=600`);
 }
 
 /**
@@ -86,22 +101,22 @@ export async function finishIdentify(request: Request, env: Env, session: Consol
 	const missing = unset(env);
 	if (missing) return missing;
 	const q = new URL(request.url).searchParams;
-	const state = cookieOf(request, STATE);
+	const { state, next } = readState(request, STATE);
 	const code = q.get("code");
-	if (!code || !state || state !== q.get("state")) return page(`<p>Bad Connect Linear request. <a href="${PATH}">Start again</a>.</p>`, 400);
+	if (!code || !state || state !== q.get("state")) return page(`<p>Bad Connect Linear request. <a href="${withNext(PATH, next)}">Start again</a>.</p>`, 400);
 	let org: { id: string; name?: string | undefined };
 	try {
 		const t = await exchangeCode(env, code, userRedirect(request));
 		org = parse(Organization, await gql(t.access_token, "{ organization { id name } }"), "Linear organization").organization;
 	} catch (e) {
 		log(env, ctx, { level: "error", source: "console", kind: "error", outcome: "failed", integration: "linear", message: "Connect Linear failed", data: errorData("connect linear", e) });
-		return page(`<p>Linear didn't accept the sign-in. <a href="${PATH}">Try again</a>.</p>`, 502);
+		return page(`<p>Linear didn't accept the sign-in. <a href="${withNext(PATH, next)}">Try again</a>.</p>`, 502);
 	}
 	if (!(await findConnection(env.DB, workspace(org.id))))
 		return page(
 			`<h1 style="font-size:1.25rem">Add Feanor to ${esc(org.name ?? "your Linear workspace")} first</h1>
-<p>Feanor isn't added to this Linear workspace yet. <a href="/install/linear">Add to Linear</a>, then <a href="${PATH}">connect again</a>.</p>`,
+<p>Feanor isn't added to this Linear workspace yet. <a href="${withNext("/install/linear", next)}">Add to Linear</a>, then <a href="${withNext(PATH, next)}">connect again</a>.</p>`,
 			409,
 		);
-	return redirect(ADD_PROJECT, consoleCookieWithOrg(env, session, org.id), `${STATE}=; HttpOnly; Secure; SameSite=Lax; Path=${PATH}; Max-Age=0`);
+	return redirect(next, consoleCookieWithOrg(env, session, org.id), `${STATE}=; HttpOnly; Secure; SameSite=Lax; Path=${PATH}; Max-Age=0`);
 }

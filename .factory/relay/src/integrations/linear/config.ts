@@ -1,11 +1,11 @@
 // The only place the relay reads Linear credentials: each workspace's app token, from its connection.
 import { parse } from "../../../../runner/schemas/parse.ts";
 import { decrypt, encrypt } from "../../crypto.ts";
-import { connectionRow, putConnection, routedAccount, someAccounts } from "../../data/connections.ts";
+import { connectionRow, putConnection, routedAccounts } from "../../data/connections.ts";
 import { LinearToken } from "../../schemas/linear.ts";
 import type { Access } from "../../types/access.ts";
 import type { Env } from "../../types/env.ts";
-import type { ConnectionKey } from "../../types/integration.ts";
+import type { ConnectionKey, Origin } from "../../types/integration.ts";
 import type { AgentConfig } from "../../types/linear.ts";
 
 export const LINEAR = "linear";
@@ -26,17 +26,22 @@ export async function agentConfig(env: Env, org: string | null): Promise<AgentCo
 	return { appUserId: row.bot_user_id || undefined, appToken: token };
 }
 
-/** The config of the workspace a repository is linked to, or null when there is none. */
-export async function linkedConfig(env: Env, access: Access, repo: string): Promise<AgentConfig | null> {
-	return agentConfig(env, await routedAccount(access, env.DB, LINEAR, repo));
+/** The configs of the workspaces a task's repository is connected to, the task's own first. */
+export async function linkedConfigs(env: Env, access: Access, { repo, account }: Pick<Origin, "repo" | "account">): Promise<AgentConfig[]> {
+	const orgs = await routedAccounts(access, env.DB, LINEAR, repo);
+	orgs.sort((a, b) => Number(b === account) - Number(a === account));
+	const configs = await Promise.all(orgs.map((org) => agentConfig(env, org)));
+	return configs.filter((c) => c !== null);
 }
 
-/** The Linear workspace a repo is linked to, else the only workspace there is. */
-export async function workspaceFor(env: Env, access: Access, repo: string): Promise<string | null> {
-	const linked = await routedAccount(access, env.DB, LINEAR, repo);
-	if (linked) return linked;
-	const orgs = await someAccounts(env.DB, LINEAR);
-	return orgs.length === 1 ? (orgs[0] ?? null) : null;
+/**
+ * The workspace a task's messages go to: the one it was asked in, or for a task from before that was
+ * kept, the first its repository is connected to. Null once the repository is disconnected from it:
+ * the task then talks only in the console (specs/integrations.md, behavior 7).
+ */
+export async function workspaceFor(env: Env, access: Access, { repo, account }: Pick<Origin, "repo" | "account">): Promise<string | null> {
+	const orgs = await routedAccounts(access, env.DB, LINEAR, repo);
+	return (account ? orgs.find((o) => o === account) : orgs[0]) ?? null;
 }
 
 const tokenRequest = async (env: Env, params: Record<string, string>): Promise<LinearToken> => {

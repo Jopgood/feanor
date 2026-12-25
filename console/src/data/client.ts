@@ -11,7 +11,7 @@ export const POLL_MS = 10_000;
 export class ApiFailure extends Error {
 	kind: "offline" | "api";
 	status: number | undefined;
-	/** The error body's other fields, such as `linkedTo` on a link that would move. */
+	/** The error body's other fields, such as `linkedTo` on a connection that would move. */
 	body: Record<string, unknown> | undefined;
 
 	constructor(kind: "offline" | "api", message: string, status?: number, body?: Record<string, unknown>) {
@@ -57,6 +57,11 @@ export async function send<S extends z.ZodType>(method: "POST" | "PUT" | "DELETE
 		headers: { "Content-Type": "application/json" },
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
+}
+
+/** A file sent as it is, its own bytes the request's body. */
+export async function sendFile<S extends z.ZodType>(path: string, schema: S, file: Blob): Promise<z.infer<S>> {
+	return request(path, schema, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
 }
 
 const ErrorBody = z.looseObject({ error: z.string().optional() });
@@ -111,6 +116,9 @@ export function projectApi(repo: string, ...rest: string[]): string {
  * a view that mounts just after a route loader's prefetch doesn't ask again.
  */
 export const POLLED = { refetchInterval: POLL_MS, refetchIntervalInBackground: false, staleTime: POLL_MS, retry: false } as const;
+
+/** The options of a query read on each visit and by Check again, never on a timer or on focus. */
+export const ONCE = { refetchOnWindowFocus: false, retry: false } as const;
 
 /** The answer to an action that returns only `{ ok: true }`. */
 export const Ok = z.looseObject({ ok: z.literal(true) });

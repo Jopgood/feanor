@@ -35,7 +35,8 @@ test("the console and GitHub are always registered, and Linear only when it is s
 		assert.equal(i.can.attachments, i.attachment !== undefined, name);
 		assert.equal(i.can.reread, i.reread !== undefined, name);
 		assert.equal(i.can.output, i.announce !== undefined, name);
-		assert.equal(i.can.start, i.webhook !== undefined, name);
+		// The console's tasks start from New task, not a webhook.
+		assert.equal(i.can.start, i.webhook !== undefined || name === "console", name);
 	}
 });
 
@@ -51,6 +52,10 @@ test("describe gives a row's label and link", () => {
 	assert.equal(linear.describe({ external_ref: "not an id" }), null);
 	assert.deepEqual(github.describe({ repo: "o/r", issue: 7 }), { label: "o/r#7", url: "https://github.com/o/r/issues/7" });
 	assert.equal(github.describe({ repo: "o/r" }), null);
+	// A Linear issue's address is a link only when it is one.
+	const url = "https://linear.app/x/issue/JOP-9/a-title";
+	assert.deepEqual(linear.describe({ url }), { label: "JOP-9", url });
+	for (const bad of ["https://evil.example/x/issue/JOP-9/t", "javascript:alert(1)", "https://linear.app.evil.example/x/issue/JOP-9"]) assert.equal(linear.describe({ url: bad }), null, bad);
 });
 
 test("Linear's notify posts an error activity on the task's agent session", async (t) => {

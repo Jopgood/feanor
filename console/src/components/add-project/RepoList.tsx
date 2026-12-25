@@ -65,7 +65,7 @@ function RepoRow({ repo: r }: { repo: ProjectRepo }) {
 		<>
 			<span className="min-w-0 flex-1 truncate font-mono text-sm">{r.repo}</span>
 			{!r.admin && <span className="text-xs text-muted-foreground">Needs admin</span>}
-			<StatusBadge tone={r.linked ? "green" : "grey"}>{r.linked ? "Linked" : "Not linked"}</StatusBadge>
+			<StatusBadge tone={r.linked ? "green" : "grey"}>{r.linked ? "Connected" : "No integration"}</StatusBadge>
 		</>
 	);
 	const cls = "flex items-center gap-3 border-b px-4 py-3 last:border-b-0";

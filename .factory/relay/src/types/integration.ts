@@ -31,6 +31,16 @@ export interface Scope {
 	children: Scope[];
 }
 
+/** What an integration calls its scopes, for people. */
+export interface ScopeNames {
+	/** A top scope, such as "Team". */
+	scope: string;
+	/** One inside it, such as "Project". */
+	child: string;
+	/** All of a top scope, such as "The whole team". */
+	whole: string;
+}
+
 /** Where a task was asked from, and so where its questions and results go. */
 export interface Origin {
 	integration: string;
@@ -43,6 +53,8 @@ export interface Origin {
 	session: string | null;
 	/** The thread replies go in, when it isn't the session. */
 	thread: string | null;
+	/** The integration's account it was asked from, such as a Linear workspace; null when it has none, or from before it was kept. */
+	account?: string | null | undefined;
 }
 
 /** The item a request was made on, as the integration shows it. */
@@ -108,6 +120,8 @@ export interface Choice {
 export type OutboundMessage =
 	| { kind: "question"; text: string; options?: Choice[] }
 	| { kind: "progress" | "result" | "error"; text: string }
+	/** What someone answered in the console, with their name, so the thread there stays complete. It asks for nothing. */
+	| { kind: "answer"; text: string }
 	/** A comment on the item itself, in one of its threads when `thread` is set, not in the conversation. */
 	| { kind: "comment"; text: string; thread?: string | undefined };
 
@@ -158,7 +172,10 @@ export interface CurrentRequest {
 export type FlagCause = "run_not_started" | "run_not_ended" | "request_unanswered";
 
 /** The task a flag is about: the IDs of the row that raised it. */
-export type IntegrationTask = Pick<ActivityIds, "integration" | "account" | "external_ref" | "external_session" | "repo" | "issue" | "run_id">;
+export type IntegrationTask = Pick<ActivityIds, "integration" | "account" | "external_ref" | "external_session" | "repo" | "issue" | "run_id"> & {
+	/** The item's address, when the caller has the request: people's own text, so only a link the integration recognises may be shown. */
+	url?: string | null;
+};
 
 /** A watchdog flag, as an integration tells the person who asked. */
 export interface Flag {
@@ -180,7 +197,7 @@ export interface RowLink {
 
 /** What an integration offers. */
 export interface Capabilities {
-	/** People can ask for work there. */
+	/** People can ask for work there: through its webhook, or for the console, New task. */
 	start: boolean;
 	/** Questions and replies go back and forth there. */
 	converse: boolean;
@@ -223,8 +240,12 @@ export interface Integration {
 		start(request: Request, env: Env, session: ConsoleSession): Promise<Response>;
 		callback(request: Request, env: Env, session: ConsoleSession, ctx: ExecutionContext | undefined): Promise<Response>;
 	};
-	/** What a connection can route. */
+	/** What a connection can route. An integration with it can be connected to a repository; the others are always on. */
 	scopes?(env: Env, connection: Connection): Promise<Scope[]>;
+	/** What it calls its scopes, for the console's form. */
+	scopeNames?: ScopeNames;
+	/** An account's name for people, such as a Linear workspace's. */
+	accountName?(env: Env, connection: Connection): Promise<string>;
 	/** Tells the origin something. */
 	post(call: CallContext, origin: Origin, message: OutboundMessage): Promise<void>;
 	/** Tells an output-only connection something. */

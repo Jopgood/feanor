@@ -1,4 +1,4 @@
-import { Activity, Clock, ListTodo, Workflow, Zap } from "lucide-react";
+import { Activity, Clock, ListTodo, Plug, Workflow, Zap } from "lucide-react";
 import type { View } from "@/lib/routes";
 
 /** A repository's views, in the sidebar's order. */
@@ -8,4 +8,5 @@ export const NAV: { id: View; label: string; icon: typeof ListTodo }[] = [
 	{ id: "blueprint", label: "Blueprint", icon: Workflow },
 	{ id: "automations", label: "Automations", icon: Zap },
 	{ id: "runs", label: "Runs", icon: Clock },
+	{ id: "integrations", label: "Integrations", icon: Plug },
 ];

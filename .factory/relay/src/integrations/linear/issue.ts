@@ -10,7 +10,7 @@ import { CurrentIssue } from "../../schemas/linear.ts";
 import type { CallContext, CurrentRequest, Origin } from "../../types/integration.ts";
 import { uploadsIn } from "./attachment.ts";
 import { gql } from "./client.ts";
-import { LINEAR, linkedConfig } from "./config.ts";
+import { LINEAR, linkedConfigs } from "./config.ts";
 
 export const MAX_COMMENTS = 20;
 
@@ -20,14 +20,22 @@ const QUERY = `query($id:String!){issue(id:$id){
 }}`;
 
 export async function reread({ env, access, scope }: CallContext, origin: Origin): Promise<CurrentRequest> {
-	const cfg = await linkedConfig(env, access, origin.repo);
-	if (!cfg?.appToken) throw new StatusError(403, "repository is not linked to a Linear workspace");
+	const configs = await linkedConfigs(env, access, origin);
+	if (!configs.length) throw new StatusError(403, "repository is not linked to a Linear workspace");
 
-	let found: CurrentIssue["issue"];
-	try {
-		found = parse(CurrentIssue, await gql(cfg.appToken, QUERY, { id: origin.ref }), "Linear issue").issue;
-	} catch (e) {
-		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't read the task's Linear issue for the runner", data: errorData("runner issue", e) });
+	let found: CurrentIssue["issue"] = null;
+	let failed: unknown;
+	// The task's own workspace first; an issue another workspace holds is an error in this one.
+	for (const cfg of configs) {
+		try {
+			found = parse(CurrentIssue, await gql(cfg.appToken, QUERY, { id: origin.ref }), "Linear issue").issue;
+		} catch (e) {
+			failed ??= e;
+		}
+		if (found) break;
+	}
+	if (!found && failed !== undefined) {
+		logIn(env, scope, { kind: "error", level: "error", outcome: "failed", message: "Couldn't read the task's Linear issue for the runner", data: errorData("runner issue", failed) });
 		throw new StatusError(502, "linear request failed");
 	}
 	if (!found) throw new StatusError(404, "issue not found in the linked workspace");
