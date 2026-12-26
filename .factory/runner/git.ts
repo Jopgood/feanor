@@ -17,6 +17,13 @@ export function fetchCommit(git: Git, ref: string): string {
 	return git("rev-parse", "FETCH_HEAD").trim();
 }
 
+/** A pull request's head and its base branch as they are now, and where they parted. */
+export function pullRange(git: Git, number: number, baseRef: string): { head: string; base: string; mergeBase: string } {
+	const head = fetchCommit(git, `refs/pull/${number}/head`);
+	const base = fetchCommit(git, `refs/heads/${baseRef}`);
+	return { head, base, mergeBase: git("merge-base", base, head).trim() };
+}
+
 export const works = (run: () => unknown): boolean => {
 	try {
 		run();

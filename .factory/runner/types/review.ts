@@ -129,6 +129,8 @@ export interface ReviewJob {
 export interface Reviewer {
 	/** Gives a step when there is nothing to review, else the review to run. */
 	start: () => Promise<{ step: ReviewStep } | { job: ReviewJob }>;
+	/** Records the fixes the fixing stage just named a commit for, whether or not a review follows. It never throws. */
+	recordFixes: () => Promise<void>;
 }
 
 /** What `roundsUsed` counts from. */

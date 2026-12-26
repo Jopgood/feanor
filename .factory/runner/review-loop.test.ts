@@ -182,7 +182,9 @@ async function fakeRelay(t: TestContext): Promise<Relay> {
 				// All or nothing, as the real one: each has to be of a confirmed finding it has.
 				const known = outcomes.every((o) => relay.reviews.some((r) => r.id === o.finding.review_id && r.findings.some((f) => f.seq === o.finding.seq && f.agreed)));
 				if (!known) return reply("not found", 404);
-				relay.outcomes.push(...outcomes);
+				// As the real one: a fix with a commit it already has adds nothing.
+				const has = (o: NewOutcome) => o.source === "implement" && relay.outcomes.some((x) => x.source === "implement" && x.commit_sha === o.commit_sha && x.finding.seq === o.finding.seq);
+				relay.outcomes.push(...outcomes.filter((o) => !has(o)));
 			}
 			if (url.pathname === "/runner/event") relay.events.push(JSON.parse(body));
 			if (url.pathname === "/runner/trace") relay.steps.push(JSON.parse(body) as StepRecord); // The runner's own schema checked it.
@@ -738,6 +740,24 @@ describe("the review stage", { concurrency: 4 }, () => {
 		const k = job({ implement: [OPENED, FIXED(1, fixes)], review: [{ found: [{}] }, { found: [{ id: "r1-1", votes: none }] }], handoff: [HANDOFF] }, { relay: lossy });
 		assert.match(await k.run(), /::warning::The relay refused 1 of the outcomes/);
 		assert.equal(stateOf(k).done, true);
+	});
+
+	test("outcomes: a fix is recorded when no review follows it: not ready, waiting, or out of budget", async (t) => {
+		const fix = FIXED(1, [{ id: "r1-1", changed: true, commit: "HEAD_SHA", note: "Fixed." }, { id: "r1-2", changed: true, commit: "OLD_SHA", note: "Did it." }]);
+		const cases: [Turn, string, string][] = [
+			[{ ...fix, outputs: { ...fix.outputs, ready: false } }, "start: { to: implement }", "skipped"],
+			[{ ...fix, next: "wait", message: "Which one?" }, "start: { to: implement }", "open_bugs"],
+			// $1 a run: the review after the fix has nothing left.
+			[fix, "start: { to: implement }, budget_usd: 3", "open_bugs"],
+		];
+		for (const [turn, blueprint, status] of cases) {
+			const relay = await fakeRelay(t);
+			const j = job({ implement: [OPENED, turn], review: [{ found: [{}, { line: 9 }] }], handoff: [HANDOFF] }, { relay, blueprint });
+			await j.run();
+			assert.equal(j.runs("review").length, 1);
+			assert.equal(review(j).status, status);
+			assert.deepEqual(relay.outcomes.map((o) => [o.source, o.outcome, o.finding.seq, "commit_sha" in o && o.commit_sha]), [["implement", "fixed", 1, j.sh("git rev-parse work")]]);
+		}
 	});
 
 	test("outcomes: a pull request closed without merging gets none", async (t) => {

@@ -502,7 +502,21 @@ export function reviewSections(def: Pick<Definition, "factory">, stageName: stri
 	return { rules: beforeReviewSection(review), fixes: bugs ? fixSection(review, bugs) : "", outputs: [READY_OUTPUT, ...(bugs ? [FIXES_OUTPUT] : [])] };
 }
 
+/** The most bytes `claude`'s prompt can have: it is one argument, and Linux refuses one of 128 KiB with its closing NUL. */
+export const MAX_PROMPT_BYTES = 128 * 1024 - 1;
+
+/** A stage's prompt. `feedback` gets only the room the rest leaves, so it never makes a prompt too long to run. */
 export function buildPrompt(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[] = [], current?: CurrentIssue, problems: readonly TaskActivityRow[] = [], feedback: FeedbackResponse | null = null): string {
+	const prompt = (section: string, outputs: readonly string[]) => promptWith(def, stageName, stage, state, uploads, current, problems, section, outputs);
+	const without = prompt("", []);
+	if (!feedback) return without;
+	const section = feedbackSection(feedback, MAX_PROMPT_BYTES - Buffer.byteLength(prompt("", FEEDBACK_OUTPUTS)));
+	if (section) return prompt(section, FEEDBACK_OUTPUTS);
+	console.log(`::warning::The prompt of \`${stageName}\` has no room for the findings and comments on the pull request, so the stage runs without them.`);
+	return without;
+}
+
+function promptWith(def: Definition, stageName: string, stage: Stage, state: TaskState, uploads: Upload[], current: CurrentIssue | undefined, problems: readonly TaskActivityRow[], feedback: string, feedbackOutputs: readonly string[]): string {
 	const routeLines = routes(stage)
 		.map((r) => `- \`${r.stage}\`${r.when ? `: ${r.when}` : ""}${r.gate === "approval" ? " (The runner takes this route only after the requester's explicit approval.)" : ""}`)
 		.join("\n");
@@ -533,7 +547,7 @@ ${(stage.inputs ?? "request: the requester's ask.").trim()}
 ${JSON.stringify({ request: state.request, ...(state.earlier && { earlier_task: state.earlier }), previous_stage_outputs: state.outputs, conversation: state.thread }, null, 2)}
 \`\`\`
 
-${current && origin ? `${issueSection(current, name, rereadCommand(origin))}\n\n` : ""}${uploads.length ? `## ${name} attachments\n\nImages and files attached in ${name}, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}${problemsSection(problems)}${feedbackSection(feedback)}## Finish
+${current && origin ? `${issueSection(current, name, rereadCommand(origin))}\n\n` : ""}${uploads.length ? `## ${name} attachments\n\nImages and files attached in ${name}, downloaded for you. Open them with the Read tool; the links themselves need credentials.\n\n${uploads.map((u) => `- ${u.url} → \`${u.path}\``).join("\n")}\n\n` : ""}${problemsSection(problems)}${feedback}## Finish
 
 End your final reply with exactly one fenced \`json\` block:
 
@@ -542,7 +556,7 @@ End your final reply with exactly one fenced \`json\` block:
 \`\`\`
 
 \`outputs\` holds these fields:
-${[(stage.outputs ?? "report: what you did, and links.").trim(), ...review.outputs, ...(feedback ? FEEDBACK_OUTPUTS : [])].join("\n")}
+${[(stage.outputs ?? "report: what you did, and links.").trim(), ...review.outputs, ...feedbackOutputs].join("\n")}
 
 \`next\` is \`"wait"\` or one of these routes:
 ${routeLines}
@@ -1054,6 +1068,12 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 			await ensureAppToken();
 			await feedback.recordStage(said, shown, run.trace?.id ?? null);
 		}
+		// Now, since a review may not follow: the stage can wait, or the budget or a stop can end the task.
+		for (const [reviewName, { config }] of Object.entries(def.reviews ?? {}))
+			if (config.fix === name) {
+				await ensureAppToken();
+				await reviewerOf(reviewName)?.recordFixes();
+			}
 		if (stops) break;
 	}
 	console.log(

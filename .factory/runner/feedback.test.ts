@@ -10,7 +10,7 @@ import { createFeedback, sendOutcomes } from "./feedback.ts";
 import { gitIn } from "./git.ts";
 import { type CommentAnswer, FeedbackUpload, type NewOutcome, OutcomesUpload, type ReviewComment } from "./schemas/feedback.ts";
 import type { TaskState } from "./schemas/state.ts";
-import { buildPrompt, loadFactory } from "./run-stage.ts";
+import { buildPrompt, loadFactory, MAX_PROMPT_BYTES } from "./run-stage.ts";
 import { findingMarker } from "./outcomes.ts";
 import { runStage } from "./testing.ts";
 
@@ -124,6 +124,25 @@ test("triage gets the section too, and a run no review started gets none", () =>
 	const prompt = (feedback: { findings: []; comments: ReviewComment[] } | null) => buildPrompt(def, "triage", stage, { issue: 5, request: "r" }, [], undefined, [], feedback);
 	assert.match(prompt({ findings: [], comments: [comment] }), /## Findings and comments on the pull request/);
 	assert.doesNotMatch(prompt(null), /Findings and comments|\noutcomes: /);
+});
+
+test("the section takes only the room the prompt has, in bytes, and is left out with its outputs when there is none", (t) => {
+	const logged = t.mock.method(console, "log", () => {});
+	const def = loadFactory(join(import.meta.dirname, ".."));
+	const stage = def.factory.blueprint?.stages?.implement ?? assert.fail("no implement");
+	const comments = Array.from({ length: 20 }, (_, i): ReviewComment => ({ kind: "line", github_id: i, author: "jim", path: "a.ts", line: 3, body: "é€".repeat(300), url: "https://x", finding: null, created_at: i }));
+	const findings = Array.from({ length: 20 }, (_, seq) => ({ ...FINDING, seq, verdict: "bug" as const, severity: "high" as const, file: "a.ts", line: 3, title: "漢".repeat(200), detail: "漢".repeat(600), outcome: null }));
+	const prompt = (request: string, some = true) => buildPrompt(def, "implement", stage, { issue: 5, request }, [], undefined, [], some ? { findings, comments } : null);
+	const bare = Buffer.byteLength(prompt("", false));
+	const sizes = [40_000, 20_000, 8_000, 1_000, 0].map((room) => {
+		const request = "x".repeat(MAX_PROMPT_BYTES - bare - room);
+		const text = prompt(request);
+		assert.ok(Buffer.byteLength(text) <= MAX_PROMPT_BYTES, `${room}: ${Buffer.byteLength(text)}`);
+		if (room <= 1_000) assert.equal(text, prompt(request, false));
+		return text.match(/"id": "line\//g)?.length ?? 0;
+	});
+	assert.ok((sizes[0] ?? 0) > (sizes[2] ?? 0) && (sizes[2] ?? 0) > 0, String(sizes));
+	assert.equal(logged.mock.calls.filter((c) => /has no room for the findings and comments/.test(String(c.arguments[0]))).length, 2);
 });
 
 const env = { FEANOR_RELAY_URL: "https://relay.example", ACTIONS_ID_TOKEN_REQUEST_URL: "https://tok.example/", ACTIONS_ID_TOKEN_REQUEST_TOKEN: "r" };

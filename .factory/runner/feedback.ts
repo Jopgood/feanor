@@ -1,7 +1,7 @@
 // Records what happened to a review's findings and what people said about them, in the relay
 // (specs/review-measures.md, "Runner: recording"). The decisions are in outcomes.ts. Every text is
 // redacted before it leaves the job. Nothing here throws: a failure is a warning, and the task goes on.
-import { fetchCommit, gitIn, pullCommit } from "./git.ts";
+import { gitIn, pullCommit, pullRange } from "./git.ts";
 import { openFeedback, reviewComments, stageFeedback } from "./outcomes.ts";
 import { findKnownValue, knownSecrets, redactor } from "./redact.ts";
 import { causeText, oidcToken, refused, relayUrl, retryingFetch, sendRelay } from "./report.ts";
@@ -88,8 +88,7 @@ export function createFeedback({ repo, issue, pr, review, gh, checkout, relay }:
 			try {
 				if (!range) {
 					const { base } = parse(PullBase, JSON.parse(gh(["api", api])), `GitHub pull request ${repo}#${pr}`);
-					const head = fetchCommit(git, `refs/pull/${pr}/head`);
-					range = { head, mergeBase: git("merge-base", fetchCommit(git, `refs/heads/${base.ref}`), head).trim() };
+					range = pullRange(git, pr, base.ref);
 				}
 				return pullCommit(git, named, range);
 			} catch (e) {

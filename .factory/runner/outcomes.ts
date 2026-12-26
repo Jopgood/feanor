@@ -74,13 +74,13 @@ export function reviewComments(review: WrittenReview, all: readonly PullComment[
 export const commentId = (c: CommentRef): string => `${c.kind}/${c.github_id}`;
 export const findingId = (f: FindingRef): string => `${f.review_id}/${f.seq}`;
 
-/** The most characters of findings, and of comments, a prompt shows: it is one command-line argument. */
+/** The most bytes of findings, and of comments, a prompt shows: it is one command-line argument. */
 const MAX_SHOWN = 12_000;
 
-/** The first of `items` that fit in the prompt. */
-function fitting<T>(items: readonly T[]): T[] {
-	let left = MAX_SHOWN;
-	return items.filter((item) => (left -= JSON.stringify(item).length) >= 0);
+/** The first of `items` that fit in `max` bytes. */
+function fitting<T>(items: readonly T[], max: number): T[] {
+	let left = max;
+	return items.filter((item) => (left -= Buffer.byteLength(JSON.stringify(item))) >= 0);
 }
 
 /** What a stage can settle: the open findings, those an unanswered comment is about, and the unanswered comments. Null when there is nothing. */
@@ -92,13 +92,25 @@ export function openFeedback({ findings, comments }: FeedbackResponse): Feedback
 	return sorted.length || comments.length ? { findings: sorted, comments } : null;
 }
 
-/** The prompt's section on them, or empty with none. JSON, so no text can close the block. */
-export function feedbackSection(feedback: FeedbackResponse | null): string {
-	if (!feedback) return "";
+/**
+ * The prompt's section on them, or empty with none. `room` is how many bytes the prompt has left: the
+ * section shows fewer of them to fit, and is empty when not one does.
+ */
+export function feedbackSection(feedback: FeedbackResponse | null, room = Infinity): string {
+	for (let max = MAX_SHOWN; feedback && max > 100; max /= 2) {
+		const text = sectionOf(feedback, max);
+		if (Buffer.byteLength(text) <= room) return text;
+	}
+	return "";
+}
+
+/** The section with at most `max` bytes of each, or empty when none fits. JSON, so no text can close the block. */
+function sectionOf(feedback: FeedbackResponse, max: number): string {
 	const findings = feedback.findings.map((f) => ({ id: findingId(f), verdict: f.verdict, severity: f.severity, file: f.file, line: f.line, title: clip(f.title, 300), detail: clip(f.detail, 600), outcome: f.outcome?.outcome ?? "open" }));
 	// Newest first: those are what this run was started for.
 	const comments = feedback.comments.toReversed().map((c) => ({ id: commentId(c), author: c.author, ...(c.path && { path: c.path, line: c.line }), body: clip(c.body, 1500), url: c.url, ...(c.finding && { replies_to_finding: findingId(c.finding) }) }));
-	const shown = { findings: fitting(findings), comments: fitting(comments) };
+	const shown = { findings: fitting(findings, max), comments: fitting(comments, max) };
+	if (!shown.findings.length && !shown.comments.length) return "";
 	const left = findings.length - shown.findings.length + comments.length - shown.comments.length;
 	return `## Findings and comments on the pull request
 

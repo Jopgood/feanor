@@ -11,7 +11,7 @@ import type * as z from "zod";
 import { tokenFile } from "./app-token.ts";
 import { routes } from "./blueprint.ts";
 import { sendOutcomes } from "./feedback.ts";
-import { fetchCommit, type Git, gitIn, pullCommit, works } from "./git.ts";
+import { fetchCommit, type Git, gitIn, pullCommit, pullRange, works } from "./git.ts";
 import { fixOutcomes, reviewOutcomes } from "./outcomes.ts";
 import { findKnownValue, knownSecrets, redactor } from "./redact.ts";
 import { causeText, oidcToken, refused, relayUrl, retryingFetch, sendRelay } from "./report.ts";
@@ -363,7 +363,23 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		await recordOutcomes(plan, plan.open, findings, traceId);
 	};
 
-	/** What the fixing stage says it fixed, then what the review found: the review has the last word. A failed one has no findings. */
+	const fixesSaid = (): FixAnswers => fixAnswers(config.fix ? { fixes: redact(state.outputs?.[config.fix]?.fixes) } : undefined);
+
+	const recordFixes = async (): Promise<void> => {
+		const before = previous();
+		const fixes = fixesSaid();
+		const open = (before?.open_bugs ?? []).filter((b) => fixes.get(b.id)?.changed && fixes.get(b.id)?.commit);
+		const ref = pullRefs(before?.pr, repo).find((r) => r.repo.toLowerCase() === repo.toLowerCase());
+		if (!ctx.viaRelay || !before || !ref || !open.length) return;
+		try {
+			const range = { ...pullRange(git, ref.number, readPull(ref).base.ref), reviewed: before.head };
+			await sendOutcomes(ref.number, fixOutcomes(open, fixes, (named) => pullCommit(git, named, range)), ctx.relay);
+		} catch (e) {
+			warn(`Recording the fixes of ${ref.url} failed: ${causeText(e)}`);
+		}
+	};
+
+	/** What the fixing stage says it fixed, in case `recordFixes` failed (the relay adds nothing twice), then what the review found: the review has the last word. A failed one has no findings. */
 	const recordOutcomes = (plan: Omit<Plan, "open">, open: readonly OpenBug[], findings: readonly Finding[], traceId: string | null): Promise<void> =>
 		sendOutcomes(plan.pull.number, [...fixOutcomes(open, plan.answers, (named) => pullCommit(git, named, plan)), ...reviewOutcomes(open, findings, plan.answers, traceId)], ctx.relay);
 
@@ -493,14 +509,12 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 			earlier = finished.flatMap((r) => notesOf(r.findings));
 			const used = roundsUsed({ stored: mine, runs: state.runs, review: name, fix: config.fix });
 
-			const head = fetchCommit(git, `refs/pull/${pull.number}/head`);
-			const base = fetchCommit(git, `refs/heads/${pull.base.ref}`);
-			const mergeBase = git("merge-base", base, head).trim();
+			const { head, base, mergeBase } = pullRange(git, pull.number, pull.base.ref);
 
 			// A job that died after storing a review left the task state behind it.
 			const newest = finished.at(-1);
 			const behind = newest && newest.round > (before?.rounds ?? 0) ? newest : null;
-			const answers = fixAnswers(config.fix ? { fixes: redact(state.outputs?.[config.fix]?.fixes) } : undefined);
+			const answers = fixesSaid();
 			const open = withReasons(behind ? openFrom(finished) : (before?.open_bugs ?? []), answers);
 			const rounds = behind?.round ?? before?.rounds ?? 0;
 			const last = stored?.last_reviewed_sha ?? null;
@@ -596,7 +610,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		}
 	};
 
-	return { start };
+	return { start, recordFixes };
 }
 
 /** The open bugs after this task's stored reviews, oldest first: each review's bugs replace the ones before. */
