@@ -59,13 +59,13 @@ const HOOK_FILES = ["hooks/block-merge.ts", "hooks/settings.json", "schemas/hook
 /** How long `claude` waits for its background subagents after its last turn; its own default is 10 minutes. */
 const WAIT_MS = 30 * 60 * 1000;
 const RULE_FILES = ["AGENTS.md", "REVIEW.md"];
-/** A review that failed is tried this many times in all, unless its budget stopped it. */
+/** A review that failed is tried this many times in all, unless its own budget stopped it. */
 const MAX_ATTEMPTS = 2;
 
 const warn = (text: string): void => console.log(`::warning::${text.replace(/\s*\n\s*/g, " ")}`);
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** The run stopped at its budget, so the same budget would stop another try. */
+/** The run stopped at its limit: the stage's own budget, or what was left of the task's. */
 class BudgetStop extends Error {}
 
 /**
@@ -452,7 +452,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 			open_bugs: bugsForState(r.open),
 		});
 
-	/** A try that failed: once more unless its budget stopped it, then the task goes on without a complete review. */
+	/** A try that failed: once more unless the stage's own budget stopped it (the same budget would stop it again), then the task goes on without a complete review. */
 	const fail = async (e: unknown, known: { pull: ReviewedPull; others: string[] } | null, plan: Plan | null, diff: Diff | null, earlier: readonly Note[]): Promise<ReviewStep> => {
 		const reason = String(redact(errorText(e))).replace(/\s*\n\s*/g, " ").slice(0, 300);
 		const before = previous();
@@ -556,7 +556,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 
 			const now = plan;
 			const covered = diff;
-			const finish: ReviewJob["finish"] = async (run) => {
+			const finish: ReviewJob["finish"] = async (run, taskLimit) => {
 				try {
 					const results = readRun(run, () => readFindings(folder, config, open, redact));
 					noSecrets(JSON.stringify(results.findings));
@@ -574,6 +574,12 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 					if (back) return sendBack(now, { head, rounds: round, fixed: allFixed, open: bugs, notes: uniqueNotes([...earlier, ...notes]) });
 					return end(now, { openBugs: bugs, fixed: allFixed, rounds: round, head, incomplete: null }, earlier);
 				} catch (e) {
+					// A raise gives the next try a higher limit, so this isn't a failed try: the budget check before it
+					// asks for one. Each try spends some of the task's budget, so this can't go on for ever.
+					if (taskLimit && e instanceof BudgetStop && run.cost > 0) {
+						warn(`The review stopped at what was left of the task's budget, and runs again when there is enough: ${String(redact(e.message))}`);
+						return step(name, "", previous(), true);
+					}
 					return await fail(e, { pull, others }, now, covered, earlier);
 				}
 			};

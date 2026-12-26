@@ -420,6 +420,39 @@ describe("the review stage", { concurrency: 4 }, () => {
 		}
 	});
 
+	test("stopped by what was left of the task's budget: the task waits for a raise, then the review runs", async (t) => {
+		// The task has $4 left after implement, less than the stage's own $10.
+		const over = { total_cost_usd: 4.2 };
+		const reported: Turn = { fail: true, result: { ...over, subtype: "error_max_budget_usd", result: null } };
+		const silent: Turn = { omit: ["finders/regressions.json"], result: { ...over, subtype: "success" } };
+		const other: Turn = { fail: true, result: { total_cost_usd: 0.5 } };
+		// The last: a try that failed for another reason first, so the stop is the second in a row.
+		for (const [turns, withRelay] of [[[reported], true], [[silent], true], [[reported], false], [[other, { ...reported, result: { ...reported.result, total_cost_usd: 3.6 } }], true]] as const) {
+			const relay = withRelay ? await fakeRelay(t) : undefined;
+			const j = job({ implement: [OPENED], review: [...turns, {}], handoff: [HANDOFF] }, { ...(relay && { relay }), blueprint: "start: { to: implement }, budget_usd: 5" });
+			const out = await j.run();
+			const tries = turns.map(() => "review");
+			assert.deepEqual(stages(j), ["implement", ...tries]);
+			assert.match(out, /::warning::The review stopped at what was left of the task's budget, and runs again when there is enough: it reached its budget of \$[34]\.\d\d/);
+			assert.equal(stateOf(j).waiting, "review");
+			assert.match(said(j).at(-1) ?? "", /Reply "raise the budget to \$/);
+			assert.deepEqual([j.github().reviews.length, j.github().ready], [0, 0], "nothing is given up");
+			assert.deepEqual(relay?.reviews ?? [], []);
+			await j.run("raise the budget to $19");
+			assert.deepEqual(stages(j).slice(0, turns.length + 2), ["implement", ...tries, "review"]);
+			assert.equal(review(j).status, "clean");
+			assert.equal(j.github().ready, 1);
+		}
+	});
+
+	test("the stage's own budget stops it while the task has more left: not tried again", async (t) => {
+		const relay = await fakeRelay(t);
+		const j = job({ implement: [OPENED], review: [{ fail: true, result: { total_cost_usd: 10.34, subtype: "error_max_budget_usd", result: null } }, {}], handoff: [HANDOFF] }, { relay, blueprint: "start: { to: implement }, budget_usd: 50" });
+		await j.run();
+		assert.deepEqual(stages(j), ["implement", "review", "handoff"]);
+		assert.equal(review(j).status, "incomplete");
+	});
+
 	test("at its budget with complete results: it counts as a review", async () => {
 		const j = job({ implement: [OPENED], review: [{ result: { subtype: "success", total_cost_usd: 10.34 } }], handoff: [HANDOFF] });
 		await j.run();

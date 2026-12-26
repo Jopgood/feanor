@@ -985,7 +985,8 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 				warnMerge(e);
 			}
 		await logRows(stageStarted(task.issue, name, settings.model));
-		const limit = runLimit(budgetLeft(budget.check.spent, budget.check.budget), stage.budget_usd);
+		const left = budgetLeft(budget.check.spent, budget.check.budget);
+		const limit = runLimit(left, stage.budget_usd);
 		const capture = { issue: task.issue, images: def.factory.traces?.images === true };
 		const { worker, prompt, options } = review
 			? { worker: { worker: () => ({ meta: {}, body: review.worker }) }, prompt: review.prompt, options: { ...capture, ...review.options } }
@@ -1016,7 +1017,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		let reviewed: ReviewStep | null = null;
 		if (review && !merge) {
 			await ensureAppToken();
-			reviewed = await review.finish(run);
+			reviewed = await review.finish(run, left !== null && left < (stage.budget_usd ?? Infinity));
 			run.failed = reviewed.failed;
 		}
 		review?.close();

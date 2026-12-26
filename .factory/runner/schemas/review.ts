@@ -22,7 +22,7 @@ export const Verdict = z.enum(["bug", "nit", "pre_existing"]);
 export type Verdict = z.infer<typeof Verdict>;
 export const Severity = z.enum(["high", "medium", "low"]);
 export type Severity = z.infer<typeof Severity>;
-/** `fix`: bugs went back to be fixed. `done`: the last review of its task. `failed`: it failed twice, or stopped at its budget. */
+/** `fix`: bugs went back to be fixed. `done`: the last review of its task. `failed`: it failed twice, or stopped at its own budget. */
 export const ReviewOutcome = z.enum(["fix", "done", "failed"]);
 export type ReviewOutcome = z.infer<typeof ReviewOutcome>;
 
