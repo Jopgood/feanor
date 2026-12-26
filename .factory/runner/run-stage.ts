@@ -634,6 +634,19 @@ function spawnClaude(bin: string, args: string[], env: NodeJS.ProcessEnv, out: n
 	});
 }
 
+/** Why a run of `claude` failed, or undefined when it didn't. */
+function runError(code: number | null, final: ResultLine | undefined): string | undefined {
+	const exit = code === null ? "`claude` could not run or was killed" : `\`claude\` exited with code ${code}`;
+	if (!final) return `${exit}${code === null ? "" : ","} without a result`;
+	if (final.is_error) {
+		const text = (final.result || (final.errors ?? []).join("; ")).trim();
+		// An API error's subtype is still `success`.
+		const kind = final.subtype && final.subtype !== "success" ? `\`${final.subtype}\`` : "an error";
+		return `\`claude\` ended with ${kind}${text && `: ${text}`}`;
+	}
+	return code === 0 ? undefined : `${exit} after its result`;
+}
+
 /**
  * Runs one stage with `claude` (`FACTORY_CLAUDE_BIN` in tests). The merge hook finds itself
  * through `FEANOR_HOOKS_DIR`, and the default branch through `FEANOR_DEFAULT_BRANCH` when known.
@@ -675,12 +688,17 @@ export async function runClaude(
 	const ended = Date.now();
 	console.log("::endgroup::");
 	const final = await lastResult(files.transcript);
-	const failed = code !== 0 || !final || Boolean(final.is_error);
+	const error = runError(code, final);
+	const failed = error !== undefined;
 	writeHeader(dir, { ...header, ended_at: ended, status: failed ? "failed" : "ok" });
 	return {
 		text: final?.result ?? "",
 		cost: final?.total_cost_usd ?? 0,
 		failed,
+		subtype: final?.subtype,
+		error,
+		// As `claude` was given it.
+		limit: maxBudgetUsd === null ? null : Number(maxBudgetUsd.toFixed(2)),
 		started_at: new Date(started).toISOString(),
 		duration_ms: ended - started,
 		trace: { id: header.id, dir },
@@ -967,7 +985,8 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 				warnMerge(e);
 			}
 		await logRows(stageStarted(task.issue, name, settings.model));
-		const limit = runLimit(budgetLeft(budget.check.spent, budget.check.budget), stage.budget_usd);
+		const left = budgetLeft(budget.check.spent, budget.check.budget);
+		const limit = runLimit(left, stage.budget_usd);
 		const capture = { issue: task.issue, images: def.factory.traces?.images === true };
 		const { worker, prompt, options } = review
 			? { worker: { worker: () => ({ meta: {}, body: review.worker }) }, prompt: review.prompt, options: { ...capture, ...review.options } }
@@ -998,7 +1017,7 @@ export async function main(eventPath: string = process.env.GITHUB_EVENT_PATH ?? 
 		let reviewed: ReviewStep | null = null;
 		if (review && !merge) {
 			await ensureAppToken();
-			reviewed = await review.finish(run);
+			reviewed = await review.finish(run, left !== null && left < (stage.budget_usd ?? Infinity));
 			run.failed = reviewed.failed;
 		}
 		review?.close();

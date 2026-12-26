@@ -114,7 +114,7 @@ test("blueprint: both presets have a review, and one setting changes only itself
 	assert.deepEqual([b?.next, b?.config.fix], ["end", "bare"]);
 	const mine = load("  stages: { review: { review: { max_rounds: 1 } } }\n");
 	assert.deepEqual(mine.reviews?.review?.config, { ...p?.config, max_rounds: 1 });
-	assert.equal(mine.factory.blueprint?.stages?.review?.budget_usd, 3);
+	assert.equal(mine.factory.blueprint?.stages?.review?.budget_usd, 10);
 });
 
 test("blueprint: a repository's own stage named review stays its own", () => {

@@ -40,6 +40,8 @@ interface Turn {
 	found?: Found[];
 	/** Ends with an error. */
 	fail?: boolean;
+	/** Changes to its result line, such as the subtype and the cost. Null leaves a field out. */
+	result?: Record<string, unknown>;
 	/** Files the review leaves out. */
 	omit?: string[];
 	/** Shell run in the review's working directory; its output is kept. */
@@ -101,7 +103,7 @@ if (process.env.FEANOR_REVIEW) {
 }
 fs.writeFileSync(dir + "/runs/" + String(seen).padStart(2, "0") + "-" + stage + ".json", JSON.stringify(record));
 const result = "done\\n\`\`\`json\\n" + JSON.stringify({ outputs: turn.outputs || {}, next: turn.next || "end", message: turn.message || "" }) + "\\n\`\`\`";
-console.log(JSON.stringify({ type: "result", result, total_cost_usd: 1, is_error: Boolean(turn.fail) }));
+console.log(JSON.stringify({ type: "result", result, total_cost_usd: 1, is_error: Boolean(turn.fail), ...turn.result }, (k, v) => v === null ? undefined : v));
 process.exit(turn.fail ? 1 : 0);
 `;
 
@@ -394,6 +396,85 @@ describe("the review stage", { concurrency: 4 }, () => {
 		assert.equal(stateOf(j).done, true);
 	});
 
+	test("stopped by its budget: not tried again, and the review says so with the amount spent", async (t) => {
+		const over = { total_cost_usd: 10.34 };
+		const cases: [Turn, RegExp][] = [
+			// The files are complete, but how the run ended comes first.
+			[{ fail: true, result: { ...over, subtype: "error_max_budget_usd", result: null } }, /it reached its budget of \$10\.00, with \$10\.34 spent\.\n/],
+			// `claude` can stop its subagents at the budget and still end without an error.
+			[{ omit: ["finders/regressions.json"], result: { ...over, subtype: "success" } }, /it reached its budget of \$10\.00, with \$10\.34 spent \(the regressions lens has no report\)\.\n/],
+		];
+		for (const [turn, why] of cases) {
+			const relay = await fakeRelay(t);
+			const j = job({ implement: [OPENED], review: [turn, {}], handoff: [HANDOFF] }, { relay });
+			const out = await j.run();
+			assert.deepEqual(stages(j), ["implement", "review", "handoff"]);
+			assert.match(out, /::warning::The review stopped and isn't tried again: it reached its budget/);
+			const body = j.github().reviews[0]?.body ?? "";
+			assert.match(body, /^## Feanor review\nNot fully reviewed: the review stopped because it reached/);
+			assert.match(body, why);
+			assert.match(said(j)[0] ?? "", /is not fully reviewed: the review stopped because it reached its budget of \$10\.00, with \$10\.34 spent/);
+			assert.deepEqual([review(j).status, j.github().ready, stateOf(j).done], ["incomplete", 1, true]);
+			assert.deepEqual(relay.reviews.map((r) => r.outcome), ["failed"]);
+			assert.deepEqual(relay.steps.map((s) => [s.result, s.cost_usd]), [["review", 1], ["failed", 10.34], ["end", 1]]);
+		}
+	});
+
+	test("stopped by what was left of the task's budget: the task waits for a raise, then the review runs", async (t) => {
+		// The task has $4 left after implement, less than the stage's own $10.
+		const over = { total_cost_usd: 4.2 };
+		const reported: Turn = { fail: true, result: { ...over, subtype: "error_max_budget_usd", result: null } };
+		const silent: Turn = { omit: ["finders/regressions.json"], result: { ...over, subtype: "success" } };
+		const other: Turn = { fail: true, result: { total_cost_usd: 0.5 } };
+		// The last: a try that failed for another reason first, so the stop is the second in a row.
+		for (const [turns, withRelay] of [[[reported], true], [[silent], true], [[reported], false], [[other, { ...reported, result: { ...reported.result, total_cost_usd: 3.6 } }], true]] as const) {
+			const relay = withRelay ? await fakeRelay(t) : undefined;
+			const j = job({ implement: [OPENED], review: [...turns, {}], handoff: [HANDOFF] }, { ...(relay && { relay }), blueprint: "start: { to: implement }, budget_usd: 5" });
+			const out = await j.run();
+			const tries = turns.map(() => "review");
+			assert.deepEqual(stages(j), ["implement", ...tries]);
+			assert.match(out, /::warning::The review stopped at what was left of the task's budget, and runs again when there is enough: it reached its budget of \$[34]\.\d\d/);
+			assert.equal(stateOf(j).waiting, "review");
+			assert.match(said(j).at(-1) ?? "", /Reply "raise the budget to \$/);
+			assert.deepEqual([j.github().reviews.length, j.github().ready], [0, 0], "nothing is given up");
+			assert.deepEqual(relay?.reviews ?? [], []);
+			await j.run("raise the budget to $19");
+			assert.deepEqual(stages(j).slice(0, turns.length + 2), ["implement", ...tries, "review"]);
+			assert.equal(review(j).status, "clean");
+			assert.equal(j.github().ready, 1);
+		}
+	});
+
+	test("the stage's own budget stops it while the task has more left: not tried again", async (t) => {
+		const relay = await fakeRelay(t);
+		const j = job({ implement: [OPENED], review: [{ fail: true, result: { total_cost_usd: 10.34, subtype: "error_max_budget_usd", result: null } }, {}], handoff: [HANDOFF] }, { relay, blueprint: "start: { to: implement }, budget_usd: 50" });
+		await j.run();
+		assert.deepEqual(stages(j), ["implement", "review", "handoff"]);
+		assert.equal(review(j).status, "incomplete");
+	});
+
+	test("at its budget with complete results: it counts as a review", async () => {
+		const j = job({ implement: [OPENED], review: [{ result: { subtype: "success", total_cost_usd: 10.34 } }], handoff: [HANDOFF] });
+		await j.run();
+		assert.equal(review(j).status, "clean");
+	});
+
+	test("any other failure is tried once more, and its reason has claude's own error, redacted", async () => {
+		const cases: [Turn, string][] = [
+			[{ fail: true, result: { subtype: "success", result: `API Error: 401\nbad key ${SECRETS.ANTHROPIC_API_KEY}` } }, "`claude` ended with an error: API Error: 401 bad key [redacted:ANTHROPIC_API_KEY]"],
+			[{ fail: true, result: { subtype: "error_during_execution", result: null, errors: ["Request was aborted."] } }, "`claude` ended with `error_during_execution`: Request was aborted."],
+			[{ fail: true, result: { type: "other" } }, "`claude` exited with code 1, without a result"],
+			[{ fail: true, result: { is_error: false } }, "`claude` exited with code 1 after its result"],
+		];
+		for (const [turn, why] of cases) {
+			const j = job({ implement: [OPENED], review: [turn, turn], handoff: [HANDOFF] });
+			const out = await j.run();
+			assert.deepEqual(stages(j), ["implement", "review", "review", "handoff"]);
+			assert.ok(out.includes(`::warning::The review failed and runs once more: ${why}`), out);
+			assert.ok(j.github().reviews[0]?.body.includes(`Not fully reviewed: the review failed twice (${why}).`), j.github().reviews[0]?.body);
+		}
+	});
+
 	test("a report that isn't JSON, a lost open bug and dropped findings each fail the run", async () => {
 		const broken: [Turn, RegExp][] = [
 			[{ omit: ["findings.json"], found: [{}] }, /findings\.json is missing/],
@@ -569,10 +650,10 @@ describe("the review stage", { concurrency: 4 }, () => {
 		assert.equal(stateOf(j).waiting, "review");
 		assert.match(said(j)[0] ?? "", /`review` didn't start/);
 		assert.ok(!readdirSync(join(j.root, "temp")).some((f) => f.startsWith("feanor-review-")));
-		await j.run("raise the budget to $9");
+		await j.run("raise the budget to $19");
 		assert.deepEqual(stages(j), ["implement", "review", "handoff"]);
 		const args = j.runs("review")[0]?.args ?? [];
-		assert.equal(args[args.indexOf("--max-budget-usd") + 1], "3.00", "the stage's own limit, below what is left");
+		assert.equal(args[args.indexOf("--max-budget-usd") + 1], "10.00", "the stage's own limit, below what is left");
 	});
 
 	test("bare: off, it is one stage as before; on, bugs go back to it and review ends the task", async () => {
