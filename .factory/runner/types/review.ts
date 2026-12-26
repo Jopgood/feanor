@@ -121,7 +121,7 @@ export interface ReviewJob {
 	worker: string;
 	options: RunOptions;
 	/** Reads the results and decides the step. */
-	finish: (run: Pick<ClaudeRun, "failed">) => Promise<ReviewStep>;
+	finish: (run: Pick<ClaudeRun, "failed" | "subtype" | "error" | "cost" | "limit">) => Promise<ReviewStep>;
 	/** Removes the working folder. */
 	close: () => void;
 }

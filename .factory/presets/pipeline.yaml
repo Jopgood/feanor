@@ -59,7 +59,7 @@ stages:
     worker: reviewer
     model: opus
     # The most one review run may cost.
-    budget_usd: 3
+    budget_usd: 10
     review:
       # One finder each, from lenses/<name>.md.
       lenses: [regressions, security, intent, rules]

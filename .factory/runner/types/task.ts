@@ -41,6 +41,12 @@ export interface ClaudeRun {
 	text: string;
 	cost: number;
 	failed: boolean;
+	/** The result line's `subtype`. */
+	subtype?: string | undefined;
+	/** Why it failed, when it did. Not redacted. */
+	error?: string | undefined;
+	/** The most this run was allowed to cost, or null with no limit. */
+	limit?: number | null;
 	/** ISO 8601, when `claude` started. */
 	started_at: string;
 	duration_ms: number;

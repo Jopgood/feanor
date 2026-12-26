@@ -8,7 +8,11 @@ export const StreamLine = z.looseObject({ type: z.string() });
 /** The final `{"type":"result"}` line. */
 export const ResultLine = z.looseObject({
 	type: z.literal("result"),
+	/** How the run ended, such as `error_max_budget_usd`. An API error still says `success`, with `is_error` true and its text in `result`. */
+	subtype: z.string().optional(),
 	result: z.string().optional(),
+	/** What went wrong, on the `error_*` subtypes, which have no `result`. */
+	errors: z.array(z.string()).optional().catch(undefined),
 	total_cost_usd: z.number().optional(),
 	is_error: z.boolean().optional(),
 });

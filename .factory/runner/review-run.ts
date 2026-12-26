@@ -59,11 +59,32 @@ const HOOK_FILES = ["hooks/block-merge.ts", "hooks/settings.json", "schemas/hook
 /** How long `claude` waits for its background subagents after its last turn; its own default is 10 minutes. */
 const WAIT_MS = 30 * 60 * 1000;
 const RULE_FILES = ["AGENTS.md", "REVIEW.md"];
-/** A review that failed is tried this many times in all. */
+/** A review that failed is tried this many times in all, unless its budget stopped it. */
 const MAX_ATTEMPTS = 2;
 
 const warn = (text: string): void => console.log(`::warning::${text.replace(/\s*\n\s*/g, " ")}`);
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The run stopped at its budget, so the same budget would stop another try. */
+class BudgetStop extends Error {}
+
+/**
+ * The results of a finished run, from `read`. Throws the cause when there are none: how the run ended
+ * comes before what its files lack.
+ */
+export function readRun<T>(run: Parameters<ReviewJob["finish"]>[0], read: () => T): T {
+	const usd = (n: number) => `$${n.toFixed(2)}`;
+	const stopped = (why = "") => new BudgetStop(`it reached its budget${run.limit == null ? "" : ` of ${usd(run.limit)}`}, with ${usd(run.cost)} spent${why && ` (${why})`}`);
+	if (run.subtype === "error_max_budget_usd") throw stopped();
+	try {
+		if (run.failed) throw new Error(run.error ?? "`claude` did not finish cleanly");
+		return read();
+	} catch (e) {
+		// At its budget, `claude` stops its background subagents but can still end without an error.
+		if (run.limit != null && run.cost >= run.limit) throw stopped(errorText(e));
+		throw e;
+	}
+}
 
 // ---------- the definition ----------
 
@@ -431,22 +452,23 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 			open_bugs: bugsForState(r.open),
 		});
 
-	/** A try that failed: once more, then the task goes on without a complete review. */
+	/** A try that failed: once more unless its budget stopped it, then the task goes on without a complete review. */
 	const fail = async (e: unknown, known: { pull: ReviewedPull; others: string[] } | null, plan: Plan | null, diff: Diff | null, earlier: readonly Note[]): Promise<ReviewStep> => {
-		const reason = String(redact(errorText(e).replace(/\s*\n\s*/g, " "))).slice(0, 300);
+		const reason = String(redact(errorText(e))).replace(/\s*\n\s*/g, " ").slice(0, 300);
 		const before = previous();
-		if (++failures < MAX_ATTEMPTS) {
+		const budget = e instanceof BudgetStop;
+		if (!budget && ++failures < MAX_ATTEMPTS) {
 			warn(`The review failed and runs once more: ${reason}`);
 			return step(name, "", before, true);
 		}
 		failures = 0;
-		warn(`The review failed again: ${reason}`);
-		const incomplete = `the review failed twice (${reason}).`;
-		if (!known) return { ...skip(`the review failed twice (${reason})`, before?.pr ?? null), failed: true };
+		warn(budget ? `The review stopped and isn't tried again: ${reason}` : `The review failed again: ${reason}`);
+		const why = budget ? `the review stopped because ${reason}` : `the review failed twice (${reason})`;
+		if (!known) return { ...skip(why, before?.pr ?? null), failed: true };
 		const rounds = plan?.rounds ?? before?.rounds ?? 0;
 		if (plan) await store(plan, randomUUID(), diff ?? { base: plan.mergeBase, full: true }, plan.used + 1, "failed", []);
 		const open = plan?.open ?? before?.open_bugs ?? [];
-		return { ...end({ ...known, mergeBase: plan?.mergeBase ?? null }, { openBugs: open, fixed: before?.fixed ?? 0, rounds, head: plan ? plan.reviewed : (before?.head ?? null), incomplete }, earlier), failed: true };
+		return { ...end({ ...known, mergeBase: plan?.mergeBase ?? null }, { openBugs: open, fixed: before?.fixed ?? 0, rounds, head: plan ? plan.reviewed : (before?.head ?? null), incomplete: `${why}.` }, earlier), failed: true };
 	};
 
 	const start = async (): Promise<{ step: ReviewStep } | { job: ReviewJob }> => {
@@ -534,10 +556,9 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 
 			const now = plan;
 			const covered = diff;
-			const finish = async (run: { failed: boolean }): Promise<ReviewStep> => {
+			const finish: ReviewJob["finish"] = async (run) => {
 				try {
-					if (run.failed) throw new Error("`claude` did not finish cleanly");
-					const results = readFindings(folder, config, open, redact);
+					const results = readRun(run, () => readFindings(folder, config, open, redact));
 					noSecrets(JSON.stringify(results.findings));
 					failures = 0;
 					dropped += results.dropped;

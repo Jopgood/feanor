@@ -225,7 +225,7 @@ blueprint:
 3. **Bugs go back** to implement in one batch, at most twice. Each later review covers only the new commits, and checks those bugs again.
 4. **You get one GitHub review** at the end, on the pull request, with a line comment for each bug that is still open. Nits and problems that were there before are listed in its summary. The pull request is then marked ready, even with bugs open, and the handoff says how many.
 
-The review is skipped when there is no open pull request in the repository, or the stage before didn't say its work is complete; the pull request then stays a draft. A review that fails is tried once more. If it fails again, the GitHub review starts with "Not fully reviewed" and why. After your own review, only the new commits are reviewed.
+The review is skipped when there is no open pull request in the repository, or the stage before didn't say its work is complete; the pull request then stays a draft. A review that fails is tried once more, unless it stopped at its budget: the same budget would stop it again. If it can't finish, the GitHub review starts with "Not fully reviewed" and why, with the amount spent when the budget stopped it. After your own review, only the new commits are reviewed.
 
 **`REVIEW.md`** at your repository's root says what matters in a review there and what to ignore. It is optional. It and `AGENTS.md` are read from the default branch, so a pull request can't loosen its own review.
 
@@ -234,7 +234,7 @@ Settings, under `blueprint.stages.review`. Set only the ones you want to change:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `model` | `opus` | The model for the review and its subagents. |
-| `budget_usd` | `3` | The most one review run may cost. With the default rounds there are at most 3 runs, or 6 if each is tried again. |
+| `budget_usd` | `10` | The most one review run may cost. With the default rounds there are at most 3 runs, or 6 if each is tried again after a failure that wasn't its budget. |
 | `review.lenses` | all four | One finder each, from `lenses/<name>.md`. Add a file to your `.factory/lenses/` for a lens of your own, or to replace one. |
 | `review.verifiers`, `review.quorum` | `3`, `2` | How many vote, and how many must agree. |
 | `review.max_rounds` | `2` | How many times bugs go back (0 to 5). |
