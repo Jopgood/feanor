@@ -101,6 +101,14 @@ export const PullRequest = z.looseObject({
 	deletions: z.number().optional(),
 });
 
+/** `GET /repos/:repo/pulls/:n`, for how it ended. `merge_commit_sha` is a test merge until `merged_at` is set. */
+export const PullEnd = z.looseObject({ state: z.string(), merged_at: z.string().nullable(), merge_commit_sha: z.string().nullable() });
+
+/** `GET /repos/:repo/commits`. */
+export const Commits = z.array(
+	z.looseObject({ sha: z.string(), commit: z.looseObject({ message: z.string(), committer: z.looseObject({ date: z.string().optional() }).nullable() }) }),
+);
+
 /** `GET /repos/:repo/pulls/:n/reviews`. */
 export const Review = z.looseObject({
 	id: z.number(),

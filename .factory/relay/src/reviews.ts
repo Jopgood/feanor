@@ -29,7 +29,7 @@ export async function handleReview(env: Env, access: RunAccess, body: string, no
 }
 
 /** A query parameter that must be a positive whole number, or null. */
-function positive(params: URLSearchParams, name: string): number | null {
+export function positive(params: URLSearchParams, name: string): number | null {
 	const raw = params.get(name) ?? "";
 	const n = Number(raw);
 	return /^\d+$/.test(raw) && Number.isSafeInteger(n) && n > 0 ? n : null;

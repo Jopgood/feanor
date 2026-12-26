@@ -22,7 +22,8 @@
 		"UPLOAD_RETENTION_DAYS": "90"
 	},
 	// The watchdog (src/watchdog.ts): every 5 minutes it flags work that started and never finished,
-	// tells the task's integration, and prunes old activity rows and run traces.
+	// tells the task's integration, and prunes old activity rows and run traces. The pull request watch
+	// (src/pull-watch.ts) runs with it: merges and reverts, at most hourly per repository.
 	"triggers": { "crons": ["*/5 * * * *"] },
 	// D1, with migrations/ applied. Without database_id, `wrangler deploy` creates the database the
 	// first time (named after the Worker) and writes its ID back here; a deploy from the dashboard or

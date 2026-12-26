@@ -16,7 +16,7 @@ const text = (max: number) => z.string().min(1).max(max);
 const whole = z.number().int().nonnegative();
 const positive = z.number().int().positive();
 /** A full commit SHA, SHA-1 or SHA-256. */
-const Sha = z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, "must be a full commit SHA");
+export const Sha = z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, "must be a full commit SHA");
 
 export const Verdict = z.enum(["bug", "nit", "pre_existing"]);
 export type Verdict = z.infer<typeof Verdict>;
@@ -59,6 +59,17 @@ export const Finding = z.looseObject({
 });
 export type Finding = z.infer<typeof Finding>;
 
+/** The settings a review ran with. */
+export const ReviewSettings = z.looseObject({
+	model: text(100).nullish(),
+	effort: text(100).nullish(),
+	lenses: z.array(text(100)).max(100),
+	verifiers: positive,
+	quorum: positive,
+	budget_usd: z.number().nonnegative().nullish(),
+});
+export type ReviewSettings = z.infer<typeof ReviewSettings>;
+
 export const Review = z.looseObject({
 	id: z.uuid(),
 	/** The GitHub tracking issue. */
@@ -73,6 +84,10 @@ export const Review = z.looseObject({
 	/** Whether it covered the whole pull request, not only the changes since the last review. */
 	full_diff: z.boolean(),
 	outcome: ReviewOutcome,
+	/** The blueprint's preset, the review stage's trace, and its settings. Null for a review from before they were sent. */
+	preset: text(100).nullish(),
+	trace_id: z.uuid().nullish(),
+	settings: ReviewSettings.nullish(),
 });
 export type Review = z.infer<typeof Review>;
 

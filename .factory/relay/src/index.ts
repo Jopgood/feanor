@@ -7,12 +7,13 @@
 //   POST /github        GitHub App webhooks: installs, and pull request reviews → `github-review` (see github-app.ts).
 //   POST /runner/*      runner output, authenticated by Actions OIDC (see runner.ts).
 //   PUT /runner/transcript  a trace's transcript, streamed to R2 (see traces.ts).
-//   GET /runner/attachment|issue|steps|activity   reads for the runner, same authentication.
+//   GET /runner/attachment|issue|steps|activity|reviews|feedback   reads for the runner, same authentication.
 //   GET /install/<integration>  an integration's own install ("Add to Linear"); /install/github the GitHub App's.
 //   GET /signin/github   the console's sign-in, then Add a project (see github-install.ts).
 //   /console/auth/*      "Sign in with GitHub" for the console (see console-auth.ts).
 //   /api/*               The console API, behind that sign-in: see api.ts, and projects.ts for Add a project.
-//   cron (every 5 minutes)  The watchdog (see watchdog.ts): flags work that never finished, prunes old activity and traces.
+//   cron (every 5 minutes)  The watchdog (see watchdog.ts): flags work that never finished, prunes old activity and traces;
+//                        and, on its own, the pull request watch (see pull-watch.ts): merges and reverts.
 //   GET anything else    The console's static build (console/dist), for a signed-in user;
 //                        without a session, a redirect to /console/auth/start.
 //
@@ -34,6 +35,7 @@ import { sendDispatch } from "./dispatch.ts";
 import { sendEvent } from "./factory-events.ts";
 import { handleGithub } from "./github-app.ts";
 import { integrations } from "./integrations/index.ts";
+import { watchPulls } from "./pull-watch.ts";
 import { handleRunner } from "./runner.ts";
 import { handleGithubInstall, handleSignin } from "./github-install.ts";
 import { BodyError, parseBody } from "./body.ts";
@@ -128,9 +130,10 @@ export default {
 	fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
 		return answerBodyErrors(request, env, ctx, () => route(request, env, ctx));
 	},
-	// The cron trigger in wrangler.jsonc: the watchdog and pruning.
+	// The cron trigger in wrangler.jsonc: the watchdog and pruning, and the pull request watch. Neither waits for the other or fails it.
 	scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
 		ctx.waitUntil(runWatchdog(env, systemAccess("watchdog"), ctx, { now: controller.scheduledTime, runConclusion }));
+		ctx.waitUntil(watchPulls(env, systemAccess("pull watch"), ctx, { now: controller.scheduledTime }));
 	},
 } satisfies ExportedHandler<Env>;
 
@@ -147,7 +150,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext | undefin
 	}
 	if (pathname === "/signin/github") return handleSignin(request);
 	// Routed before a body is read: a transcript streams to R2, and the others have none.
-	if (["/runner/attachment", "/runner/issue", "/runner/transcript"].includes(pathname) || (["/runner/activity", "/runner/reviews", "/runner/steps"].includes(pathname) && request.method === "GET"))
+	if (["/runner/attachment", "/runner/issue", "/runner/transcript"].includes(pathname) || (["/runner/activity", "/runner/feedback", "/runner/reviews", "/runner/steps"].includes(pathname) && request.method === "GET"))
 		return handleRunner(request, env, "", ctx);
 	if (request.method === "GET" || request.method === "HEAD") return serveConsole(request, env);
 	if (request.method !== "POST") return new Response("ok");

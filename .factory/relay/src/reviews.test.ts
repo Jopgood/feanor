@@ -36,8 +36,10 @@ const finding = (seq: number, over: Partial<Finding> = {}): Finding => ({
 	],
 	carried_from: null, ...over,
 });
+/** What a runner from before `0012_review_outcomes.sql` doesn't send. */
+const UNSENT = { preset: null, trace_id: null, settings: null };
 const upload = (over: Partial<Review> = {}, findings: Finding[] = [finding(0), finding(1, { agreed: false, votes_real: 0, votes: [], line: null, carried_from: { review_id: randomUUID(), seq: 4 } })]): ReviewUpload => ({
-	review: { id: randomUUID(), issue: 9, pr: 20, run_url: "https://github.com/o/r/actions/runs/77", round: 1, base_sha: sha("a"), head_sha: sha("b"), full_diff: true, outcome: "fix", ...over },
+	review: { ...UNSENT, id: randomUUID(), issue: 9, pr: 20, run_url: "https://github.com/o/r/actions/runs/77", round: 1, base_sha: sha("a"), head_sha: sha("b"), full_diff: true, outcome: "fix", ...over },
 	findings,
 });
 
@@ -70,6 +72,17 @@ test("a review and its findings are stored and read back, for the token's reposi
 	assert.deepEqual({ ...env.DB.raw.prepare("SELECT DISTINCT repo FROM reviews").get() }, { repo: "o/r" });
 	// Read back whatever case the token's repository has.
 	assert.deepEqual(plain(await read(env, undefined, run({ repository: "O/R" }))), [one, two]);
+});
+
+test("a review keeps its preset, trace and settings, and one sent without them reads back null", async (t) => {
+	const { env } = setup(t);
+	const settings = { model: "opus", effort: null, lenses: ["regressions", "intent"], verifiers: 3, quorum: 2, budget_usd: 10 };
+	const full = upload({ preset: "pipeline", trace_id: randomUUID(), settings });
+	const { preset: _p, trace_id: _t, settings: _s, ...old } = upload({ round: 2 }).review;
+	assert.equal((await post(env, full)).status, 200);
+	assert.equal((await post(env, { review: old, findings: [] })).status, 200);
+	assert.deepEqual(plain(await read(env)), [full, { review: { ...old, ...UNSENT }, findings: [] }]);
+	assert.equal((await post(env, upload({ settings: { ...settings, quorum: 0 } }))).status, 400);
 });
 
 test("the last reviewed commit is the pull request's, in any task, and skips failed reviews", async (t) => {
@@ -130,7 +143,7 @@ test("a review whose findings can't be stored isn't stored either", async (t) =>
 	const body = upload();
 	// Past the route's schema, so the findings' insert is what fails.
 	await assert.rejects(saveReview(SYSTEM, env.DB, "o/r", { ...body, findings: [finding(0), finding(0)] }, T0), /UNIQUE/);
-	assert.deepEqual([count("reviews"), count("findings")], [0, 0]);
+	assert.deepEqual([count("reviews"), count("findings"), count("pull_requests")], [0, 0, 0]);
 	assert.equal((await post(env, body)).status, 200, "and it can be sent again");
 });
 
