@@ -1,6 +1,7 @@
 // D1 rows, for the columns each query selects (migrations/).
 import * as z from "zod";
-import { Finding, Review } from "../../../runner/schemas/review.ts";
+import { ReviewComment, StoredOutcome } from "../../../runner/schemas/feedback.ts";
+import { Finding, Review, ReviewSettings } from "../../../runner/schemas/review.ts";
 import { StepRecord } from "../../../runner/schemas/step.ts";
 import { Span, Trace } from "../../../runner/schemas/trace.ts";
 
@@ -122,8 +123,14 @@ export type ExpiredTraceRow = z.infer<typeof ExpiredTraceRow>;
 /** An activity row's ID and the trace found for it. */
 export const RowTraceRow = z.looseObject({ id: z.string(), trace_id: z.string().nullable() });
 
-/** A `reviews` row, with `full_diff` as the runner sent it. */
-export const ReviewRow = z.looseObject({ ...Review.shape, repo: z.string(), full_diff: flag, created_at: z.number() });
+/** A `reviews` row, with `full_diff` and `settings` as the runner sent them. */
+export const ReviewRow = z.looseObject({
+	...Review.shape,
+	repo: z.string(),
+	full_diff: flag,
+	settings: z.string().nullable().transform((s): unknown => (s === null ? null : JSON.parse(s))).pipe(ReviewSettings.nullable()),
+	created_at: z.number(),
+});
 
 /** A `findings` row, with `agreed`, `votes` and `carried_from` as the runner sent them. */
 export const FindingRow = z.looseObject({
@@ -133,6 +140,24 @@ export const FindingRow = z.looseObject({
 	votes: json.pipe(Finding.shape.votes),
 	carried_from: z.string().nullable().transform((s): unknown => (s === null ? null : JSON.parse(s))).pipe(Finding.shape.carried_from),
 });
+export type FindingRow = z.infer<typeof FindingRow>;
+
+/** A `finding_outcomes` row. */
+export const OutcomeRow = z.looseObject({ ...StoredOutcome.shape, review_id: z.string(), seq: z.number() });
+export type OutcomeRow = z.infer<typeof OutcomeRow>;
+
+/** A `review_comments` row, without its answer. */
+export const CommentRow = z.looseObject({ ...ReviewComment.omit({ finding: true }).shape, review_id: z.string().nullable(), seq: z.number().nullable() });
+
+/** `SELECT kind, github_id FROM review_comments`. */
+export const CommentKeyRow = z.looseObject({ kind: z.string(), github_id: z.number() });
+
+/** `SELECT pr FROM pull_requests`. */
+export const PullNumberRow = z.looseObject({ pr: z.number() });
+
+/** A merged `pull_requests` row that may still be reverted. */
+export const MergedPullRow = z.looseObject({ pr: z.number(), merged_at: z.number(), merge_sha: z.string().nullable(), read_to: z.number() });
+export type MergedPullRow = z.infer<typeof MergedPullRow>;
 
 /** `SELECT head_sha FROM reviews`. */
 export const HeadRow = z.looseObject({ head_sha: z.string() });

@@ -21,6 +21,9 @@
 //   PUT /runner/transcript?trace=<id>   that trace's gzipped transcript, streamed to R2 (traces.ts)
 //   /runner/reviews   ReviewUpload             one review of a pull request and its findings, stored in D1 (reviews.ts)
 //   GET /runner/reviews?pr=<n>&issue=<tracking issue>   the pull request's last reviewed commit and the task's reviews (reviews.ts)
+//   /runner/outcomes  OutcomesUpload           what happened to a pull request's findings, stored in D1 (feedback.ts)
+//   /runner/feedback  FeedbackUpload           people's comments on a pull request, and what runs did about them (feedback.ts)
+//   GET /runner/feedback?pr=<n>   the pull request's findings with their outcomes, and its unanswered comments (feedback.ts)
 //   /runner/budget    {issue, budget_usd}      the requester's raise of the task's budget, stored in D1 (steps.ts)
 //
 // Every route takes only a token from Feanor's own workflow: a `job_workflow_ref` of
@@ -34,6 +37,7 @@ import { installationToken } from "./config.ts";
 import { AccessError, runAccess } from "./data/access.ts";
 import { originOf, originOfRef } from "./data/origins.ts";
 import { StatusError } from "./errors.ts";
+import { handleFeedback, handleFeedbackRead, handleOutcomes } from "./feedback.ts";
 import { integrations } from "./integrations/index.ts";
 import { handleRunnerActivity, handleRunnerLog } from "./runner-activity.ts";
 import { errorData, logIn, withIds } from "./log.ts";
@@ -222,8 +226,8 @@ async function callerAccess(request: Request, env: Env, scope: LogScope): Promis
 	return runAccess({ repo: claims.repository, runId: claims.run_id === undefined ? null : String(claims.run_id) });
 }
 
-/** The method each read or write route takes; `message`, `activity`, `state`, `steps` and `reviews` are posts too, and `activity`, `steps` and `reviews` are also reads. */
-const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", trace: "POST", spans: "POST", transcript: "PUT", budget: "POST", "sub-issues": "POST", event: "POST", token: "POST" };
+/** The method each read or write route takes; `message`, `activity`, `state`, `steps`, `reviews` and `feedback` are posts too, and all but the first and third are also reads. */
+const METHODS: Record<string, string> = { attachment: "GET", issue: "GET", trace: "POST", spans: "POST", transcript: "PUT", budget: "POST", outcomes: "POST", "sub-issues": "POST", event: "POST", token: "POST" };
 
 /**
  * Every `/runner` route. The token's `run` access is built once, here, and each route reads and
@@ -244,13 +248,14 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	const route = new URL(request.url).pathname.replace(/^\/runner\//, "");
 	let scope: LogScope = { ctx, source: "runner" };
 	const method = METHODS[route];
-	const read = ["activity", "reviews", "steps"].includes(route) && request.method === "GET";
-	if (method === undefined && !read && !["message", "activity", "state", "steps", "reviews"].includes(route)) return text("not found", 404);
+	const read = ["activity", "feedback", "reviews", "steps"].includes(route) && request.method === "GET";
+	if (method === undefined && !read && !["message", "activity", "state", "steps", "reviews", "feedback"].includes(route)) return text("not found", 404);
 	if (method !== undefined && request.method !== method) return text("method not allowed", 405);
 	const access = await callerAccess(request, env, scope);
 	if (access instanceof Response) return access;
 	const repo = access.repo;
 	if (read && route === "steps") return handleSteps(request, env, access);
+	if (read && route === "feedback") return handleFeedbackRead(request, env, access);
 	if (read) return route === "reviews" ? handleReviews(request, env, access) : handleRunnerActivity(request, env, access);
 	scope = withIds(scope, { repo });
 	const call: CallContext = { env, access, scope };
@@ -262,6 +267,8 @@ async function runnerRoute(request: Request, env: Env, body: string, ctx?: Execu
 	if (route === "spans") return handleSpans(env, scope, access, body);
 	if (route === "transcript") return handleTranscript(request, env, scope, access);
 	if (route === "reviews") return handleReview(env, access, body);
+	if (route === "outcomes") return handleOutcomes(env, access, jsonOf(body));
+	if (route === "feedback") return handleFeedback(env, access, jsonOf(body));
 	if (route === "budget") return handleBudget(env, access, body);
 	if (route === "sub-issues") return handleSubIssues(call, access, body);
 	if (route === "token") {
