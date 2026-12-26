@@ -124,6 +124,43 @@ export const ReviewCommentPages = z.array(
 	),
 );
 
+/** The `author_association`s of people whose words count. */
+export const TRUSTED: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+const Author = z.looseObject({ login: z.string().min(1), type: z.string().optional() }).nullish();
+
+/** `gh api repos/…/pulls/N/reviews/M`, to record it. */
+export const WrittenReview = z.looseObject({
+	id: z.number(),
+	user: Author,
+	author_association: z.string().optional(),
+	body: z.string().nullish(),
+	html_url: z.string(),
+	submitted_at: z.string().nullish(),
+});
+export type WrittenReview = z.infer<typeof WrittenReview>;
+
+/** One line comment of a pull request. A reply names the first comment of its thread. */
+export const PullComment = z.looseObject({
+	id: z.number(),
+	pull_request_review_id: z.number().nullish(),
+	in_reply_to_id: z.number().nullish(),
+	user: Author,
+	author_association: z.string().optional(),
+	path: z.string(),
+	line: z.number().nullish(),
+	original_line: z.number().nullish(),
+	body: z.string().nullish(),
+	html_url: z.string(),
+	created_at: z.string(),
+});
+export type PullComment = z.infer<typeof PullComment>;
+/** `gh api --paginate --slurp repos/…/pulls/N/comments`. */
+export const PullCommentPages = z.array(z.array(PullComment));
+
+/** `gh api repos/…/pulls/N`: the branch it merges into. */
+export const PullBase = z.looseObject({ base: z.looseObject({ ref: z.string().min(1) }) });
+
 /** The Actions OIDC token endpoint (`ACTIONS_ID_TOKEN_REQUEST_URL`). */
 export const OidcTokenResponse = z.looseObject({ value: z.string() });
 

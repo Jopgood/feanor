@@ -179,7 +179,7 @@ test("bugs on the diff are line comments, and the others go in the summary", () 
 	const { comments, outside } = splitBugs([on, ...off], new Map([["a.ts", new Set([3])]]));
 	assert.deepEqual(comments.map(({ body: _, ...c }) => c), [{ path: "a.ts", line: 3, side: "RIGHT" }]);
 	assert.deepEqual(outside.map((b) => b.id), ["b", "c", "d"]);
-	assert.equal(lineCommentBody(on), "**Bug · high · security:** Bug a\n\nAnyone can read it.\n\nVerifiers: 3 of 3 agreed. Not changed: It is intended.");
+	assert.equal(lineCommentBody(on), "**Bug · high · security:** Bug a\n\nAnyone can read it.\n\nVerifiers: 3 of 3 agreed. Not changed: It is intended.\n\n<!-- feanor-finding review=6f1c2f0e-3f0b-4c55-9a51-0d6b8a6e2b10 seq=1 -->");
 	const body = reviewBody(report({ openBugs: [on, ...off] }), outside, "<!-- m -->");
 	assert.match(body, /^## Feanor review\n4 open bugs\nReviewed up to abc, in 1 round\. 0 bugs found and fixed\.\n\n### Bugs outside the diff\n- `a\.ts:99`: Bug b/);
 	assert.match(body, /- `a\.ts`: Bug d/);

@@ -246,7 +246,14 @@ To turn the review off in `pipeline`, set `stages: { implement: { to: handoff } 
 
 **What it can't do.** The review never pushes. Its run gets no GitHub or OIDC token and no git credentials, the files that hold the App's token are taken away while it runs, and the hook blocks `git push` and `gh`. This is not a sandbox: it runs as the same user as the runner, so code that set out to read another process's memory or environment could. Known secrets are redacted from findings before they are stored or posted.
 
-**Where it is kept.** Every review and all its findings and votes, rejected ones included, are in the relay's D1 (`migrations/0008_reviews.sql`). So are the outcomes of findings, review comments, and whether each reviewed pull request was merged or reverted (`migrations/0012_review_outcomes.sql`); nothing deletes them on a schedule. The relay stores outcomes and comments from its API, but the runner doesn't send any yet. Without a relay it still works: each review covers the whole pull request, and rounds are counted from the task state.
+**Where it is kept.** Every review and all its findings and votes, rejected ones included, are in the relay's D1 (`migrations/0008_reviews.sql`). So are the outcomes of findings, review comments, and whether each reviewed pull request was merged or reverted (`migrations/0012_review_outcomes.sql`); nothing deletes them on a schedule. Without a relay it still works: each review covers the whole pull request, and rounds are counted from the task state, but no outcomes or comments are kept.
+
+**What happened to each finding.** It is recorded as `fixed`, `wrong`, `unimportant` or `open`.
+
+- **By Feanor:** a later review no longer finds the bug (`fixed`, or `wrong` when the fixing stage had changed nothing for it), or still does (`open`). A fixing stage that names its commit makes it `fixed` until the next review, once the runner has checked that the commit is on the pull request's branch.
+- **By you:** reply to the finding's line comment, in your own words, that it is wrong or doesn't matter. The stage that handles your review records it, and it counts over anything Feanor sets later. A reply that isn't clear records nothing, and neither does resolving the thread.
+
+When your review starts a run, its summary and line comments are recorded too, with known secrets and common token formats redacted, and then what the run did about each.
 
 ### Run traces
 

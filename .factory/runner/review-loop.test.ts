@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
+import { type NewOutcome, OutcomesUpload } from "./schemas/feedback.ts";
 import { ReviewUpload, type StoredReview } from "./schemas/review.ts";
 import { ReviewOutputs } from "./schemas/review-files.ts";
 import type { StepRecord } from "./schemas/step.ts";
@@ -102,7 +103,9 @@ if (process.env.FEANOR_REVIEW) {
 	if (all.length) for (const n of [1, 2, 3]) write("votes/" + n + ".json", { votes: all.map((f) => ({ id: f.id, real: Boolean(f.votes[n - 1]), verdict: f.votes[n - 1] || null, severity: f.votes[n - 1] ? "high" : null, reason: "Checked " + f.title })) });
 }
 fs.writeFileSync(dir + "/runs/" + String(seen).padStart(2, "0") + "-" + stage + ".json", JSON.stringify(record));
-const result = "done\\n\`\`\`json\\n" + JSON.stringify({ outputs: turn.outputs || {}, next: turn.next || "end", message: turn.message || "" }) + "\\n\`\`\`";
+const git = (c) => { try { return sh(c, process.env.GITHUB_WORKSPACE).trim(); } catch { return ""; } };
+const outputs = JSON.parse(JSON.stringify(turn.outputs || {}).replaceAll("HEAD_SHA", git("git rev-parse work")).replaceAll("OLD_SHA", git("git rev-parse main")));
+const result = "done\\n\`\`\`json\\n" + JSON.stringify({ outputs, next: turn.next || "end", message: turn.message || "" }) + "\\n\`\`\`";
 console.log(JSON.stringify({ type: "result", result, total_cost_usd: 1, is_error: Boolean(turn.fail), ...turn.result }, (k, v) => v === null ? undefined : v));
 process.exit(turn.fail ? 1 : 0);
 `;
@@ -149,6 +152,8 @@ interface Relay {
 	bodies: string[];
 	/** What `/runner/event` was sent. */
 	events: unknown[];
+	/** What `/runner/outcomes` stored, in order. */
+	outcomes: NewOutcome[];
 	/** Which `/runner/reviews` calls fail. */
 	broken: "" | "GET" | "POST" | "both";
 	/** The requester's raise. */
@@ -156,7 +161,7 @@ interface Relay {
 }
 
 async function fakeRelay(t: TestContext): Promise<Relay> {
-	const relay: Relay = { url: "", reviews: [], steps: [], bodies: [], events: [], broken: "", budget: null };
+	const relay: Relay = { url: "", reviews: [], steps: [], bodies: [], events: [], outcomes: [], broken: "", budget: null };
 	const server = createServer((req, res) => {
 		let body = "";
 		req.on("data", (c) => (body += String(c)));
@@ -172,6 +177,13 @@ async function fakeRelay(t: TestContext): Promise<Relay> {
 			if (url.pathname === "/runner/spans") return reply({ transcript: "no-bucket" });
 			if (url.pathname === "/runner/steps") return reply({ steps: relay.steps, budget_usd: relay.budget });
 			if (url.pathname === "/runner/budget") relay.budget = (JSON.parse(body) as { budget_usd: number }).budget_usd; // The runner's own request.
+			if (url.pathname === "/runner/outcomes") {
+				const { outcomes } = OutcomesUpload.parse(JSON.parse(body));
+				// All or nothing, as the real one: each has to be of a confirmed finding it has.
+				const known = outcomes.every((o) => relay.reviews.some((r) => r.id === o.finding.review_id && r.findings.some((f) => f.seq === o.finding.seq && f.agreed)));
+				if (!known) return reply("not found", 404);
+				relay.outcomes.push(...outcomes);
+			}
 			if (url.pathname === "/runner/event") relay.events.push(JSON.parse(body));
 			if (url.pathname === "/runner/trace") relay.steps.push(JSON.parse(body) as StepRecord); // The runner's own schema checked it.
 			if (url.pathname === "/runner/reviews") {
@@ -352,7 +364,7 @@ describe("the review stage", { concurrency: 4 }, () => {
 		const { reviews, ready } = j.github();
 		assert.deepEqual([reviews.length, ready], [1, 1]);
 		assert.deepEqual(reviews[0]?.comments?.map((c) => [c.path, c.line]), [["a.ts", 2]]);
-		assert.match(reviews[0]?.comments?.[0]?.body ?? "", /^\*\*Bug · high · regressions:\*\* Stays\n\nIt breaks\.\n\nVerifiers: 3 of 3 agreed\. Not changed: It is intended\.$/);
+		assert.match(reviews[0]?.comments?.[0]?.body ?? "", /^\*\*Bug · high · regressions:\*\* Stays\n\nIt breaks\.\n\nVerifiers: 3 of 3 agreed\. Not changed: It is intended\.\n\n<!-- feanor-finding review=[0-9a-f-]{36} seq=1 -->$/);
 		assert.match(reviews[0]?.body ?? "", /2 open bugs\n[\s\S]*### Bugs outside the diff\n- `a\.ts:30`: Off the diff/);
 		assert.deepEqual([review(j).status, review(j).open_bugs.length, review(j).rounds], ["open_bugs", 2, 3]);
 	});
@@ -681,6 +693,73 @@ describe("the review stage", { concurrency: 4 }, () => {
 		await j.run();
 		assert.equal(j.runs().length, 13);
 		assert.equal(stateOf(j).done, true);
+	});
+
+	// ---------- outcomes ----------
+
+	const outcomes = (relay: Relay) => relay.outcomes.map((o) => `${o.source} ${o.outcome}`);
+	const none: Found["votes"] = [false, false, false];
+
+	test("outcomes: a claimed fix the next review rejects is open again, then a real one is fixed, on one finding through three rounds", async (t) => {
+		const relay = await fakeRelay(t);
+		// The fix rounds name their commit as the fake `claude` can't: the branch's head once it is pushed.
+		const fix = (n: number): Turn => ({ ...FIXED(n, [{ id: "r1-1", changed: true, commit: "HEAD_SHA", note: `Fix ${n}` }]) });
+		const j = job({ implement: [OPENED, fix(1), fix(2)], review: [{ found: [{}] }, { found: [{ id: "r1-1" }] }, { found: [{ id: "r1-1", votes: none }] }], handoff: [HANDOFF] }, { relay });
+		await j.run();
+		const [one, two, three] = relay.reviews;
+		assert.ok(one && two && three);
+		assert.deepEqual(outcomes(relay), ["implement fixed", "review open", "implement fixed", "review fixed"]);
+		assert.deepEqual(relay.outcomes.map((o) => ("commit_sha" in o ? o.commit_sha : null)), [two.head_sha, null, three.head_sha, null]);
+		// Each names a finding that is stored and confirmed, and the review's own trace.
+		assert.deepEqual(relay.outcomes.map((o) => o.finding.review_id), [one.id, one.id, two.id, two.id]);
+		assert.deepEqual(relay.outcomes.map((o) => o.trace_id ?? null), [null, two.trace_id, null, three.trace_id]);
+		assert.equal(new Set(relay.reviews.map((r) => r.trace_id)).size, 3);
+		const { settings, preset } = one;
+		assert.deepEqual([preset, settings], ["pipeline", { model: "opus", effort: null, lenses: ["regressions", "security", "intent", "rules"], verifiers: 3, quorum: 2, budget_usd: 10 }]);
+	});
+
+	test("outcomes: unchanged and then not real is wrong, and a commit that isn't the fix proves nothing", async (t) => {
+		const relay = await fakeRelay(t);
+		const j = job({ implement: [OPENED, FIXED(1, [{ id: "r1-1", changed: false, note: "It is intended." }, { id: "r1-2", changed: true, commit: "OLD_SHA", note: "Did it." }])], review: [{ found: [{}, { line: 9 }] }, { found: [{ id: "r1-1", votes: none }, { id: "r1-2", votes: none }] }], handoff: [HANDOFF] }, { relay });
+		await j.run();
+		assert.deepEqual(outcomes(relay), ["review wrong", "review fixed"]);
+		assert.equal(relay.outcomes[0]?.note, "It is intended.");
+	});
+
+	test("outcomes: a fix is still recorded when the next review fails, and a lost review doesn't lose the others", async (t) => {
+		const relay = await fakeRelay(t);
+		const fixes = [{ id: "r1-1", changed: true, commit: "HEAD_SHA", note: "Fixed." }];
+		const j = job({ implement: [OPENED, FIXED(1, fixes)], review: [{ found: [{}] }, { fail: true }, { fail: true }], handoff: [HANDOFF] }, { relay });
+		await j.run();
+		assert.deepEqual([outcomes(relay), relay.reviews.at(-1)?.outcome, typeof relay.reviews.at(-1)?.trace_id], [["implement fixed"], "failed", "string"]);
+
+		const lossy = await fakeRelay(t);
+		lossy.broken = "POST";
+		const k = job({ implement: [OPENED, FIXED(1, fixes)], review: [{ found: [{}] }, { found: [{ id: "r1-1", votes: none }] }], handoff: [HANDOFF] }, { relay: lossy });
+		assert.match(await k.run(), /::warning::The relay refused 1 of the outcomes/);
+		assert.equal(stateOf(k).done, true);
+	});
+
+	test("outcomes: a pull request closed without merging gets none", async (t) => {
+		const relay = await fakeRelay(t);
+		const closing = "node -e \"const f=process.env.FAKE_DIR+'/github.json',fs=require('fs'),w=JSON.parse(fs.readFileSync(f));w.pull.state='closed';fs.writeFileSync(f,JSON.stringify(w))\"";
+		const j = job({ implement: [OPENED, { ...FIXED(1), shell: closing }], review: [{ found: [{}] }], handoff: [HANDOFF] }, { relay });
+		await j.run();
+		assert.deepEqual([review(j).status, relay.outcomes, relay.reviews.length], ["skipped", [], 1]);
+	});
+
+	test("outcomes: a job that died after storing its review leaves them to the next one", async (t) => {
+		const relay = await fakeRelay(t);
+		const j = job({ implement: [OPENED, FIXED(1)], review: [{ found: [{}] }, { found: [{ id: "r1-1", votes: none }] }], handoff: [HANDOFF] }, { relay });
+		await j.run();
+		const [first, second] = relay.reviews;
+		assert.ok(first && second);
+		relay.outcomes.length = 0;
+		const bug = { id: "r1-1", lens: "regressions", severity: "high" as const, file: "a.ts", line: 2, title: "Problem 1", detail: "", votes_real: 3, votes: 3, review_id: first.id, seq: 1 };
+		died(j, (s) => ({ ...s, done: false, next: "review", runs: s.runs?.slice(0, 4), outputs: { ...s.outputs, review: { ...review(j), head: first.head_sha, rounds: 1, status: "open_bugs", open_bugs: [bug] } } }));
+		j.script({ handoff: [{}, HANDOFF] });
+		await j.run("@factory go on");
+		assert.deepEqual([outcomes(relay), relay.outcomes[0]?.trace_id], [["review fixed"], second.trace_id]);
 	});
 
 	// ---------- limits ----------

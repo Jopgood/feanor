@@ -41,7 +41,13 @@ export type FileVote = z.infer<typeof FileVote>;
 export const VerifierVotes = z.looseObject({ votes: z.array(FileVote) });
 
 /** One entry of the fixing stage's `fixes` output. */
-export const Fix = z.looseObject({ id: z.string(), changed: z.boolean(), note: z.string() });
+export const Fix = z.looseObject({
+	id: z.string(),
+	changed: z.boolean(),
+	note: z.string(),
+	/** The commit that fixed it, as the stage named it: git.ts checks it. */
+	commit: z.string().nullish().catch(null),
+});
 export type Fix = z.infer<typeof Fix>;
 
 /** A confirmed bug that isn't fixed yet. */

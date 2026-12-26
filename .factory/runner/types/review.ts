@@ -121,7 +121,7 @@ export interface ReviewJob {
 	worker: string;
 	options: RunOptions;
 	/** Reads the results and decides the step. `taskLimit`: the run's limit was what was left of the task's budget, not the stage's own. */
-	finish: (run: Pick<ClaudeRun, "failed" | "subtype" | "error" | "cost" | "limit">, taskLimit: boolean) => Promise<ReviewStep>;
+	finish: (run: Pick<ClaudeRun, "failed" | "subtype" | "error" | "cost" | "limit" | "trace">, taskLimit: boolean) => Promise<ReviewStep>;
 	/** Removes the working folder. */
 	close: () => void;
 }
