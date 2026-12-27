@@ -16,8 +16,10 @@ import { writeState } from "./state.ts";
  * `state` is the task's saved state, or its comment's body as an older runner wrote it, and `rows` its
  * activity (read with `status`). Returns the prompts `claude` got, the relay's activity reads, what was
  * posted to the relay by route, the comments on the issue, the states saved and the run's log.
+ * `github` answers `gh api` by path, without the query; `outputs` is what `claude` gives; and `relay` answers
+ * the routes it knows instead of the stub, null for the others.
  */
-export async function runStage(t: TestContext, { action, payload, state, rows = [], status = 200, item }: { action: string; payload: unknown; state: TaskState | string | null; rows?: TaskActivityRow[]; status?: number; item?: OriginItem }) {
+export async function runStage(t: TestContext, { action, payload, state, rows = [], status = 200, item, github = {}, outputs = {}, env = {}, relay }: { action: string; payload: unknown; state: TaskState | string | null; rows?: TaskActivityRow[]; status?: number; item?: OriginItem; github?: Record<string, unknown>; outputs?: Record<string, unknown>; env?: Record<string, string>; relay?: (method: string, path: string, body: string) => Promise<Response | null> }) {
 	const dir = mkdtempSync(join(tmpdir(), "run-stage-"));
 	const reads: string[] = [];
 	const posts: { url: string; body: Record<string, unknown> }[] = [];
@@ -40,7 +42,12 @@ export async function runStage(t: TestContext, { action, payload, state, rows = 
 			req.on("data", (d) => (text += String(d)));
 			// The runner's own JSON bodies; the transcript is a PUT.
 			req.on("end", () => posts.push({ url, body: JSON.parse(text || "{}") as Record<string, unknown> }));
+			if (relay) {
+				req.on("end", () => void relay("POST", url, text).then(async (r) => (r ? res.writeHead(r.status).end(await r.text()) : send(url === "/runner/token" ? 500 : 200, {}))));
+				return;
+			}
 		}
+		if (req.method === "GET" && relay) return void relay("GET", url, "").then(async (r) => (r ? res.writeHead(r.status).end(await r.text()) : send(404, {})));
 		// No App token: the runner keeps the one it has, and leaves git's config alone.
 		return send(url === "/runner/token" ? 500 : 200, {});
 	});
@@ -60,11 +67,13 @@ export async function runStage(t: TestContext, { action, payload, state, rows = 
 	const written = join(dir, "written.jsonl");
 	script("gh", `const a = process.argv.slice(2);
 const save = (kind) => require("node:fs").appendFileSync(${JSON.stringify(written)}, JSON.stringify({ kind, body: require("node:fs").readFileSync(0, "utf8") }) + "\\n");
-if (a.includes("--paginate")) console.log(${JSON.stringify(JSON.stringify([comments]))});
+const github = ${JSON.stringify(github)}, path = (a.find((x) => x.startsWith("repos/")) || "").split("?")[0];
+if (path in github && !a.includes("POST")) console.log(JSON.stringify(a.includes("--paginate") ? [github[path]] : github[path]));
+else if (a.includes("--paginate")) console.log(${JSON.stringify(JSON.stringify([comments]))});
 else if (a.includes("PATCH") || a.includes("POST")) { save("state"); console.log('{"id":1}'); }
 else if (a[0] === "issue") { save("comment"); console.log(""); }
 else process.exit(1);`);
-	const reply = "Done.\n```json\n" + JSON.stringify({ outputs: {}, next: "end", message: "ok" }) + "\n```";
+	const reply = "Done.\n```json\n" + JSON.stringify({ outputs, next: "end", message: "ok" }) + "\n```";
 	const prompts = join(dir, "prompts.jsonl");
 	script("claude", `require("node:fs").appendFileSync(${JSON.stringify(prompts)}, JSON.stringify(process.argv[process.argv.indexOf("-p") + 1]) + "\\n");
 console.log(${JSON.stringify(JSON.stringify({ type: "result", result: reply, total_cost_usd: 0.01 }))});`);
@@ -84,6 +93,7 @@ console.log(${JSON.stringify(JSON.stringify({ type: "result", result: reply, tot
 			FEANOR_RELAY_URL: `http://127.0.0.1:${port}`,
 			ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/oidc`,
 			ACTIONS_ID_TOKEN_REQUEST_TOKEN: "req",
+			...env,
 		},
 	});
 	let log = "";

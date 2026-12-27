@@ -2,7 +2,6 @@
 // `claude`'s finders and verifiers, reads what they wrote, stores the review in the relay, and posts
 // one GitHub review when the rounds end. The decisions are in review.ts, and the prompts in
 // review-prompt.ts. run-stage.ts runs `claude` in between, with the gates every stage has.
-import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +10,9 @@ import { fileURLToPath } from "node:url";
 import type * as z from "zod";
 import { tokenFile } from "./app-token.ts";
 import { routes } from "./blueprint.ts";
+import { sendOutcomes } from "./feedback.ts";
+import { fetchCommit, type Git, gitIn, pullCommit, pullRange, works } from "./git.ts";
+import { fixOutcomes, reviewOutcomes } from "./outcomes.ts";
 import { findKnownValue, knownSecrets, redactor } from "./redact.ts";
 import { causeText, oidcToken, refused, relayUrl, retryingFetch, sendRelay } from "./report.ts";
 import { pullRefs } from "./rules.ts";
@@ -43,7 +45,7 @@ import { reviewAgents, reviewPrompt } from "./review-prompt.ts";
 import { PostedReview, PostedReviewPages, ReviewedPull } from "./schemas/github.ts";
 import { ReviewConfig, type Blueprint } from "./schemas/blueprint.ts";
 import { parse } from "./schemas/parse.ts";
-import { type Finding, type ReviewOutcome, ReviewsResponse, type StoredReview } from "./schemas/review.ts";
+import { type Finding, type ReviewOutcome, type ReviewSettings, ReviewsResponse, type StoredReview } from "./schemas/review.ts";
 import { FinderReport, MergedFindings, type OpenBug, type ReviewOutputs, VerifierVotes } from "./schemas/review-files.ts";
 import { resolveSettings } from "./settings.ts";
 import { runEntries } from "./state.ts";
@@ -51,7 +53,7 @@ import { heldTokens, heldTokensFile } from "./trace-capture.ts";
 import type { Definition } from "./types/definition.ts";
 import type { PullRef } from "./types/gates.ts";
 import type { Env, RelayOptions } from "./types/io.ts";
-import type { Note, ReviewBrief, ReviewContext, ReviewDefinition, Reviewer, ReviewFolder, ReviewJob, ReviewReport, ReviewStep, VoteSet } from "./types/review.ts";
+import type { FixAnswers, Note, ReviewBrief, ReviewContext, ReviewDefinition, Reviewer, ReviewFolder, ReviewJob, ReviewReport, ReviewStep, VoteSet } from "./types/review.ts";
 
 const runnerDir = dirname(fileURLToPath(import.meta.url));
 /** What the hook runs from, besides `node_modules`. */
@@ -118,30 +120,6 @@ export function loadReviews(def: Pick<Definition, "factory" | "worker" | "prompt
 }
 
 // ---------- git ----------
-
-/** Runs git in the checkout. A stage can have left hooks there, and they would run with the job's tokens. */
-function gitIn(cwd: string) {
-	return (...args: string[]): string => {
-		const r = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", maxBuffer: 1 << 30 });
-		if (r.status !== 0) throw new Error(`git ${args.find((a) => !a.startsWith("-")) ?? ""} failed: ${(r.stderr || errorText(r.error)).trim().slice(0, 300)}`);
-		return r.stdout;
-	};
-}
-type Git = ReturnType<typeof gitIn>;
-
-function fetchCommit(git: Git, ref: string): string {
-	git("fetch", "--quiet", "--no-tags", "origin", ref);
-	return git("rev-parse", "FETCH_HEAD").trim();
-}
-
-const works = (run: () => unknown): boolean => {
-	try {
-		run();
-		return true;
-	} catch {
-		return false;
-	}
-};
 
 /** Without the settings and tools of whoever configured this git, which can change a diff's form. */
 const DIFF = ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
@@ -303,6 +281,8 @@ interface Plan {
 	rounds: number;
 	/** The last reviewed commit, or null. */
 	reviewed: string | null;
+	/** What the fixing stage says it did about `open`. Empty when a newer review has already judged it. */
+	answers: FixAnswers;
 }
 
 /** A review stage of one job. It remembers what D1 may not have: nits found so far, and a failed try. */
@@ -359,10 +339,20 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		if (found) throw new Error(`the value of ${found} was still in it after redaction`);
 	};
 
-	/** Stores a review. A failure only means the next review covers more. */
-	const store = async (plan: Plan, id: string, diff: Pick<Diff, "base" | "full">, round: number, outcome: ReviewOutcome, findings: Finding[]): Promise<void> => {
+	/** What the review ran with. Its budget is the stage's own, not the task's. */
+	const settings: ReviewSettings = {
+		model: def.settings.model,
+		effort: def.settings.effort,
+		lenses: config.lenses.map((l) => l.slice(0, 100)),
+		verifiers: config.verifiers,
+		quorum: config.quorum,
+		budget_usd: ctx.blueprint.stages[name]?.budget_usd ?? null,
+	};
+
+	/** Stores a review, then what it and the fixes before it mean for the earlier findings. A failure only means the next review covers more. */
+	const store = async (plan: Plan, id: string, diff: Pick<Diff, "base" | "full">, round: number, outcome: ReviewOutcome, findings: Finding[], traceId: string | null): Promise<void> => {
 		if (!ctx.viaRelay) return;
-		const review = { id, issue, pr: plan.pull.number, run_url: ctx.runUrl, round, base_sha: diff.base, head_sha: plan.head, full_diff: diff.full, outcome };
+		const review = { id, issue, pr: plan.pull.number, run_url: ctx.runUrl, round, base_sha: diff.base, head_sha: plan.head, full_diff: diff.full, outcome, preset: def.settings.preset, trace_id: traceId, settings };
 		try {
 			const r = await sendRelay("POST", "reviews", "application/json", JSON.stringify({ review, findings }), ctx.relay);
 			// 409: the first try of a request that failed on the network was stored after all.
@@ -370,7 +360,28 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		} catch (e) {
 			warn(`Storing the review failed, so the next one may cover more: ${causeText(e)}`);
 		}
+		await recordOutcomes(plan, plan.open, findings, traceId);
 	};
+
+	const fixesSaid = (): FixAnswers => fixAnswers(config.fix ? { fixes: redact(state.outputs?.[config.fix]?.fixes) } : undefined);
+
+	const recordFixes = async (): Promise<void> => {
+		const before = previous();
+		const fixes = fixesSaid();
+		const open = (before?.open_bugs ?? []).filter((b) => fixes.get(b.id)?.changed && fixes.get(b.id)?.commit);
+		const ref = pullRefs(before?.pr, repo).find((r) => r.repo.toLowerCase() === repo.toLowerCase());
+		if (!ctx.viaRelay || !before || !ref || !open.length) return;
+		try {
+			const range = { ...pullRange(git, ref.number, readPull(ref).base.ref), reviewed: before.head };
+			await sendOutcomes(ref.number, fixOutcomes(open, fixes, (named) => pullCommit(git, named, range)), ctx.relay);
+		} catch (e) {
+			warn(`Recording the fixes of ${ref.url} failed: ${causeText(e)}`);
+		}
+	};
+
+	/** What the fixing stage says it fixed, in case `recordFixes` failed (the relay adds nothing twice), then what the review found: the review has the last word. A failed one has no findings. */
+	const recordOutcomes = (plan: Omit<Plan, "open">, open: readonly OpenBug[], findings: readonly Finding[], traceId: string | null): Promise<void> =>
+		sendOutcomes(plan.pull.number, [...fixOutcomes(open, plan.answers, (named) => pullCommit(git, named, plan)), ...reviewOutcomes(open, findings, plan.answers, traceId)], ctx.relay);
 
 	/** Posts the GitHub review, unless this task already did on this commit, and gives its address. */
 	const postReview = (pull: ReviewedPull, report: ReviewReport, commit: string | null, mergeBase: string | null): string => {
@@ -453,7 +464,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		});
 
 	/** A try that failed: once more unless the stage's own budget stopped it (the same budget would stop it again), then the task goes on without a complete review. */
-	const fail = async (e: unknown, known: { pull: ReviewedPull; others: string[] } | null, plan: Plan | null, diff: Diff | null, earlier: readonly Note[]): Promise<ReviewStep> => {
+	const fail = async (e: unknown, known: { pull: ReviewedPull; others: string[] } | null, plan: Plan | null, diff: Diff | null, earlier: readonly Note[], traceId: string | null = null): Promise<ReviewStep> => {
 		const reason = String(redact(errorText(e))).replace(/\s*\n\s*/g, " ").slice(0, 300);
 		const before = previous();
 		const budget = e instanceof BudgetStop;
@@ -466,7 +477,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		const why = budget ? `the review stopped because ${reason}` : `the review failed twice (${reason})`;
 		if (!known) return { ...skip(why, before?.pr ?? null), failed: true };
 		const rounds = plan?.rounds ?? before?.rounds ?? 0;
-		if (plan) await store(plan, randomUUID(), diff ?? { base: plan.mergeBase, full: true }, plan.used + 1, "failed", []);
+		if (plan) await store(plan, randomUUID(), diff ?? { base: plan.mergeBase, full: true }, plan.used + 1, "failed", [], traceId);
 		const open = plan?.open ?? before?.open_bugs ?? [];
 		return { ...end({ ...known, mergeBase: plan?.mergeBase ?? null }, { openBugs: open, fixed: before?.fixed ?? 0, rounds, head: plan ? plan.reviewed : (before?.head ?? null), incomplete: `${why}.` }, earlier), failed: true };
 	};
@@ -498,20 +509,20 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 			earlier = finished.flatMap((r) => notesOf(r.findings));
 			const used = roundsUsed({ stored: mine, runs: state.runs, review: name, fix: config.fix });
 
-			const head = fetchCommit(git, `refs/pull/${pull.number}/head`);
-			const base = fetchCommit(git, `refs/heads/${pull.base.ref}`);
-			const mergeBase = git("merge-base", base, head).trim();
+			const { head, base, mergeBase } = pullRange(git, pull.number, pull.base.ref);
 
 			// A job that died after storing a review left the task state behind it.
 			const newest = finished.at(-1);
 			const behind = newest && newest.round > (before?.rounds ?? 0) ? newest : null;
-			const answers = fixAnswers(config.fix ? { fixes: redact(state.outputs?.[config.fix]?.fixes) } : undefined);
+			const answers = fixesSaid();
 			const open = withReasons(behind ? openFrom(finished) : (before?.open_bugs ?? []), answers);
 			const rounds = behind?.round ?? before?.rounds ?? 0;
 			const last = stored?.last_reviewed_sha ?? null;
 			const reviewed = behind?.head_sha ?? before?.head ?? last;
-			plan = { pull, others, head, mergeBase, open, used, rounds, reviewed };
+			plan = { pull, others, head, mergeBase, open, used, rounds, reviewed, answers: behind ? new Map() : answers };
 			const fixed = Math.max(before?.fixed ?? 0, behind ? fixedIn(finished) : 0);
+			// That job may not have recorded what the review meant for the bugs before it. The relay adds nothing twice.
+			if (behind && before) await recordOutcomes({ ...plan, reviewed: before.head, answers }, before.open_bugs, behind.findings, behind.trace_id ?? null);
 			if (reviewed === head && rounds > 0) {
 				if (behind?.outcome === "fix" && config.fix !== false && used > fixRuns({ runs: state.runs, review: name, fix: config.fix }))
 					return { step: sendBack(plan, { head, rounds, fixed, open, notes: earlier }) };
@@ -557,6 +568,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 			const now = plan;
 			const covered = diff;
 			const finish: ReviewJob["finish"] = async (run, taskLimit) => {
+				const traceId = run.trace?.id ?? null;
 				try {
 					const results = readRun(run, () => readFindings(folder, config, open, redact));
 					noSecrets(JSON.stringify(results.findings));
@@ -569,7 +581,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 					const allFixed = fixed + open.filter((b) => !bugs.some((x) => x.id === b.id)).length;
 					const next = chooseRoute(bugs.length, used, config, def.next);
 					const back = next !== def.next;
-					await store(now, id, covered, round, back ? "fix" : "done", findings);
+					await store(now, id, covered, round, back ? "fix" : "done", findings, traceId);
 					notes.push(...notesOf(findings));
 					if (back) return sendBack(now, { head, rounds: round, fixed: allFixed, open: bugs, notes: uniqueNotes([...earlier, ...notes]) });
 					return end(now, { openBugs: bugs, fixed: allFixed, rounds: round, head, incomplete: null }, earlier);
@@ -580,7 +592,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 						warn(`The review stopped at what was left of the task's budget, and runs again when there is enough: ${String(redact(e.message))}`);
 						return step(name, "", previous(), true);
 					}
-					return await fail(e, { pull, others }, now, covered, earlier);
+					return await fail(e, { pull, others }, now, covered, earlier, traceId);
 				}
 			};
 			return {
@@ -598,7 +610,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		}
 	};
 
-	return { start };
+	return { start, recordFixes };
 }
 
 /** The open bugs after this task's stored reviews, oldest first: each review's bugs replace the ones before. */

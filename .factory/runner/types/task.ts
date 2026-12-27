@@ -1,6 +1,7 @@
 // What one GitHub Actions event asks the runner to do, and the state it works on.
 import type { ResultOption } from "../schemas/claude.ts";
 import type { Settings } from "./definition.ts";
+import type { StartedBy } from "./feedback.ts";
 import type { GateName } from "./gates.ts";
 import type { FactoryEventPayload } from "../schemas/factory-event.ts";
 import type { OriginItem, SubIssue } from "../schemas/relay.ts";
@@ -14,6 +15,8 @@ export interface Task {
 	stop?: boolean;
 	retry?: boolean;
 	review?: boolean;
+	/** The review on GitHub that started it. */
+	startedBy?: StartedBy;
 	actor?: string;
 	/** Where this event came from. Unset when it was typed elsewhere (the console, a review): the task keeps its own. */
 	origin?: TaskOrigin;

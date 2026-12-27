@@ -6,6 +6,7 @@ import { type Finding, MAX_DETAIL, MAX_TITLE, type Severity, type StoredReview, 
 import { Fix, type MergedFinding, type MergedFindings, type OpenBug, ReviewOutputs } from "./schemas/review-files.ts";
 import type { ReviewConfig } from "./schemas/blueprint.ts";
 import type { StageOutputs } from "./schemas/state.ts";
+import { findingMarker } from "./outcomes.ts";
 import { runEntries } from "./state.ts";
 import type { FixAnswers, LineComment, Note, ReviewReport, RoundInput, VoteSet } from "./types/review.ts";
 
@@ -214,8 +215,8 @@ const place = (f: { file: string; line: number | null }): string => `\`${f.file}
 
 const reasonOf = (b: OpenBug): string => (b.reason ? ` Not changed: ${b.reason}` : "");
 
-/** One open bug's line comment. */
-export const lineCommentBody = (b: OpenBug): string => `**Bug · ${b.severity} · ${b.lens}:** ${b.title}\n\n${b.detail.trim()}\n\nVerifiers: ${b.votes_real} of ${b.votes} agreed.${reasonOf(b)}`;
+/** One open bug's line comment. The marker says which finding a reply to it is about. */
+export const lineCommentBody = (b: OpenBug): string => `**Bug · ${b.severity} · ${b.lens}:** ${b.title}\n\n${b.detail.trim()}\n\nVerifiers: ${b.votes_real} of ${b.votes} agreed.${reasonOf(b)}\n\n${findingMarker(b)}`;
 
 /** The open bugs as a list, for the summary and for a message. */
 export const bugList = (bugs: readonly OpenBug[]): string => list(bugs.map((b) => `- ${place(b)}: ${b.title} (${b.severity}, ${b.lens})${reasonOf(b)}`));
