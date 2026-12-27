@@ -10,6 +10,7 @@ import { StatusBadge as ToneBadge } from "@feanor/status-badge";
 import { Button } from "@/components/ui/button";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { DeliverySteps } from "@/components/DeliverySteps";
+import { TaskReviews } from "@/components/reviews/TaskReviews";
 import { StepsTable } from "@/components/StepsTable";
 import { Card } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -269,6 +270,7 @@ function Detail({
 				<TabsContent value="overview">
 					<PullRequestPanel repo={repo} issue={task.issue} onError={onError} />
 					<DeliverySteps repo={repo} issue={task.issue} onError={onError} />
+					<TaskReviews repo={repo} issue={task.issue} />
 					<StepsTable repo={repo} issue={task.issue} />
 
 					<Separator />

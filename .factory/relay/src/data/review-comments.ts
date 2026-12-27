@@ -2,7 +2,7 @@
 // `review_comments`, each recorded once, with what a run did about it. Repositories are stored lowercase.
 import type { CommentRef, FeedbackUpload, ReviewComment } from "../../../runner/schemas/feedback.ts";
 import { all } from "../db.ts";
-import { CommentKeyRow, CommentRow } from "../schemas/d1.ts";
+import { AnsweredCommentRow, CommentKeyRow, CommentRow } from "../schemas/d1.ts";
 import type { Access } from "../types/access.ts";
 import { AccessError, mustSee, repoWhere } from "./access.ts";
 import { jsonChunks } from "./json-rows.ts";
@@ -63,4 +63,14 @@ export async function unansweredComments(access: Access, db: D1Database, repo: s
 		"review comments",
 	);
 	return rows.map(({ review_id, seq, ...c }) => ({ ...c, finding: review_id !== null && seq !== null ? { review_id, seq } : null }));
+}
+
+/** A task's comments with what a run did about each, oldest first. */
+export function taskComments(access: Access, db: D1Database, repo: string, issue: number): Promise<AnsweredCommentRow[]> {
+	const scope = repoWhere(access);
+	return all(
+		AnsweredCommentRow,
+		db.prepare(`SELECT * FROM review_comments WHERE repo = ? AND issue = ? AND (${scope.sql}) ORDER BY created_at, github_id`).bind(repo.toLowerCase(), issue, ...scope.params),
+		"a task's review comments",
+	);
 }

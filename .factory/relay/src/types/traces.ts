@@ -30,8 +30,8 @@ export interface TraceView {
 }
 
 /**
- * A step's trace. `expired` when it is older than the retention period; `missing` when the step is
- * from before traces, or its upload failed.
+ * The trace of a step, a review, an outcome or an answered comment. `expired` when it is older than the
+ * retention period; `missing` when there is none: from before traces, or its upload failed.
  */
 export interface StepTrace {
 	id: string | null;

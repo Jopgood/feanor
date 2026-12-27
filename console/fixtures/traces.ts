@@ -21,6 +21,7 @@ export const stepTraceIds: Record<string, string> = {
 	"902 spec": id(902),
 	"702 implement": id(702),
 	"1002 implement": id(1002),
+	"1002 review": id(1004),
 	"1002 handoff": id(1003),
 	"201 triage": id(201),
 };
@@ -138,7 +139,17 @@ const TRACES: FixtureTrace[] = [
 				.end("PR #12 keeps the note when its thread fails to load.", total),
 	},
 	{
-		id: id(1003), repo: "Jopgood/feanor", issue: 10, runId: 1002, stage: "handoff", model: "sonnet", min: 1437, ms: 24_000, cost: 0.11, status: "ok",
+		id: id(1004), repo: "Jopgood/feanor", issue: 10, runId: 1002, stage: "review", model: "opus", min: 1437, ms: 330_000, cost: 2.75, status: "ok",
+		write: (s, total) =>
+			s
+				.prompt("# Review\n\nReview pull request #12.")
+				.turn({ secs: 30, cost: 1.3, text: "I'll read the diff, then the code around it.", calls: [{ id: "r1", name: "Bash", input: { command: "git diff origin/main...HEAD", description: "Read the diff" } }] })
+				.result("r1", "src/NoteView.tsx | 4 ++--\nsrc/hooks/use-thread.ts | 9 +++++----")
+				.turn({ secs: 60, cost: 1.4, text: "Four bugs are confirmed." })
+				.end("Four bugs are confirmed.", total),
+	},
+	{
+		id: id(1003), repo: "Jopgood/feanor", issue: 10, runId: 1002, stage: "handoff", model: "sonnet", min: 1431, ms: 24_000, cost: 0.11, status: "ok",
 		write: (s, total) =>
 			s
 				.prompt("# Handoff\n\nTell the requester what was delivered.")

@@ -5,6 +5,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { automationsQuery, blueprintQuery } from "./blueprint.ts";
 import { pullRequestQuery } from "./pull-requests.ts";
+import { taskReviewsQuery } from "./reviews.ts";
 import { runsQuery } from "./runs.ts";
 import { taskQuery } from "./steps.ts";
 import { tasksQuery } from "./tasks.ts";
@@ -18,10 +19,11 @@ export function prefetchRepo(client: QueryClient, repo: string): void {
 	void client.prefetchQuery(automationsQuery(repo));
 }
 
-/** A task's detail and pull request. */
+/** A task's detail, pull request and findings. */
 export function prefetchTask(client: QueryClient, repo: string, issue: number): void {
 	void client.prefetchQuery(taskQuery(repo, issue));
 	void client.prefetchQuery(pullRequestQuery(repo, issue));
+	void client.prefetchQuery(taskReviewsQuery(repo, issue));
 }
 
 /** A trace and its spans. Its transcript, which can be large, waits until a span is opened. */

@@ -1,12 +1,13 @@
 // What happened to each finding (specs/review-measures.md, behaviors 4–7): `finding_outcomes`, which
 // is only added to. It has no `repo` column, so an outcome is always written and read through its
 // finding's review. An outcome belongs to the finding as first reported, whichever round it names.
-import type { NewOutcome, OutcomeSource, OutcomesUpload } from "../../../runner/schemas/feedback.ts";
+import type { FindingRef, NewOutcome, Outcome, OutcomeSource, OutcomesUpload } from "../../../runner/schemas/feedback.ts";
 import { all } from "../db.ts";
 import { StatusError } from "../errors.ts";
-import { OutcomeRow } from "../schemas/d1.ts";
+import { MeasuredOutcome, OutcomeRow } from "../schemas/d1.ts";
 import type { Access } from "../types/access.ts";
 import { AccessError, mustSee, repoWhere } from "./access.ts";
+import { MERGED_SINCE } from "./pull-requests.ts";
 import { firstReported, pullFindings } from "./reviews.ts";
 
 /**
@@ -33,15 +34,43 @@ const INSERT = `INSERT INTO finding_outcomes (review_id, seq, outcome, source, s
 export async function saveOutcomes(access: Access, db: D1Database, repo: string, { pr, outcomes }: OutcomesUpload, now: number): Promise<void> {
 	mustSee(access, repo);
 	if (!outcomes.length) return;
-	const first = firstReported(await pullFindings(access, db, repo, pr));
+	const target = await targets(access, db, repo, pr);
 	const insert = (o: NewOutcome): D1PreparedStatement => {
-		const finding = first(o.finding);
-		if (!finding) throw new AccessError();
-		if (!finding.agreed) throw new StatusError(400, `finding ${finding.review_id}/${finding.seq} was rejected, so it has no outcome`);
+		const finding = target(o.finding);
 		const [by, comment, commit] = o.source === "reply" ? [o.set_by, o.comment, null] : [null, null, o.commit_sha ?? null];
 		return db.prepare(INSERT).bind(finding.review_id, finding.seq, o.outcome, o.source, by, o.note ?? null, commit, comment?.kind ?? null, comment?.github_id ?? null, o.trace_id ?? null, now);
 	};
 	await db.batch(outcomes.map(insert));
+}
+
+/** Finds the finding of `pr` that an outcome belongs to, or throws when there is none or it can't have one. */
+async function targets(access: Access, db: D1Database, repo: string, pr: number): Promise<(ref: FindingRef) => FindingRef> {
+	const first = firstReported(await pullFindings(access, db, repo, pr));
+	return (ref) => {
+		const finding = first(ref);
+		if (!finding) throw new AccessError();
+		if (!finding.agreed) throw new StatusError(400, `finding ${finding.review_id}/${finding.seq} was rejected, so it has no outcome`);
+		return finding;
+	};
+}
+
+/** Stores the outcome `by` (a GitHub login) picked in the console for a finding of `repo`'s pull request. Each pick is kept. */
+export async function saveConsoleOutcome(access: Access, db: D1Database, repo: string, pr: number, ref: FindingRef, { outcome, note, by }: { outcome: Outcome; note: string | null; by: string }, now: number): Promise<void> {
+	mustSee(access, repo);
+	const finding = (await targets(access, db, repo, pr))(ref);
+	await db.prepare("INSERT INTO finding_outcomes (review_id, seq, outcome, source, set_by, note, created_at) VALUES (?, ?, ?, 'console', ?, ?, ?)").bind(finding.review_id, finding.seq, outcome, by, note, now).run();
+}
+
+/** The outcomes set for findings of `repo`'s pull requests merged since `since`, in the order they were set. */
+export function mergedOutcomes(access: Access, db: D1Database, repo: string, since: number): Promise<MeasuredOutcome[]> {
+	const scope = repoWhere(access, "r.repo");
+	return all(
+		MeasuredOutcome,
+		db
+			.prepare(`SELECT o.review_id, o.seq, o.outcome, o.source FROM finding_outcomes o JOIN reviews r ON r.id = o.review_id ${MERGED_SINCE} WHERE r.repo = ? AND (${scope.sql}) ORDER BY o.id`)
+			.bind(since, repo.toLowerCase(), ...scope.params),
+		"outcomes of merged pull requests",
+	);
 }
 
 /** Every outcome set for a pull request's findings, in the order they were set. */

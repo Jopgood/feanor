@@ -122,6 +122,12 @@ async function transcript(env: Env, row: TraceRow): Promise<Response> {
 	});
 }
 
+/** Tells what became of a trace made at `at` (epoch ms), given the IDs still `stored`. */
+export function stepTrace(env: Pick<Env, "TRACE_RETENTION_DAYS">, stored: ReadonlySet<string>, now: number): (id: string | null, at: number) => StepTrace {
+	const before = expiry(traceRetentionDays(env), now);
+	return (id, at) => ({ id, status: id && stored.has(id) ? "stored" : id && before !== null && at < before ? "expired" : "missing" });
+}
+
 /** A task's steps with the state of each one's trace, and its traces that were cut off, which have no step. */
 export async function withTraces(
 	env: Env,
@@ -133,16 +139,11 @@ export async function withTraces(
 ): Promise<Pick<TaskDetail, "steps" | "interruptedTraces">> {
 	const traces = await taskTraces(access, env.DB, repo, issue);
 	const stored = new Set(traces.map((t) => t.id));
-	const before = expiry(traceRetentionDays(env), now);
-	const status = (id: string | null, s: StepRecord): StepTrace["status"] => {
-		if (id && stored.has(id)) return "stored";
-		return id && before !== null && Date.parse(s.started_at) + s.duration_ms < before ? "expired" : "missing";
-	};
+	const trace = stepTrace(env, stored, now);
 	return {
 		steps: steps.map((s) => {
 			const { trace_id, ...step } = s;
-			const id = trace_id ?? null;
-			return { ...step, trace: { id, status: status(id, s) } };
+			return { ...step, trace: trace(trace_id ?? null, Date.parse(s.started_at) + s.duration_ms) };
 		}),
 		interruptedTraces: traces.filter((t) => t.status === "interrupted").map((t) => summary(repo, t)),
 	};

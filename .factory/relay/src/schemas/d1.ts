@@ -1,6 +1,6 @@
 // D1 rows, for the columns each query selects (migrations/).
 import * as z from "zod";
-import { ReviewComment, StoredOutcome } from "../../../runner/schemas/feedback.ts";
+import { CommentAnswer, CommentRef, Outcome, OutcomeSource, ReviewComment, StoredOutcome } from "../../../runner/schemas/feedback.ts";
 import { Finding, Review, ReviewSettings } from "../../../runner/schemas/review.ts";
 import { StepRecord } from "../../../runner/schemas/step.ts";
 import { Span, Trace } from "../../../runner/schemas/trace.ts";
@@ -131,6 +131,10 @@ export const ReviewRow = z.looseObject({
 	settings: z.string().nullable().transform((s): unknown => (s === null ? null : JSON.parse(s))).pipe(ReviewSettings.nullable()),
 	created_at: z.number(),
 });
+export type ReviewRow = z.infer<typeof ReviewRow>;
+
+/** `SELECT pr, issue FROM reviews`. */
+export const ReviewedPullRow = z.looseObject({ pr: z.number(), issue: z.number() });
 
 /** A `findings` row, with `agreed`, `votes` and `carried_from` as the runner sent them. */
 export const FindingRow = z.looseObject({
@@ -143,11 +147,29 @@ export const FindingRow = z.looseObject({
 export type FindingRow = z.infer<typeof FindingRow>;
 
 /** A `finding_outcomes` row. */
-export const OutcomeRow = z.looseObject({ ...StoredOutcome.shape, review_id: z.string(), seq: z.number() });
+export const OutcomeRow = z.looseObject({
+	...StoredOutcome.shape,
+	review_id: z.string(),
+	seq: z.number(),
+	/** The reply it was read from, in `review_comments`. */
+	comment_kind: CommentRef.shape.kind.nullable(),
+	comment_id: z.number().nullable(),
+});
 export type OutcomeRow = z.infer<typeof OutcomeRow>;
 
 /** A `review_comments` row, without its answer. */
 export const CommentRow = z.looseObject({ ...ReviewComment.omit({ finding: true }).shape, review_id: z.string().nullable(), seq: z.number().nullable() });
+
+/** A whole `review_comments` row. The answer is null until a run handles it. */
+export const AnsweredCommentRow = z.looseObject({
+	...CommentRow.shape,
+	pr: z.number(),
+	result: CommentAnswer.shape.result.nullable(),
+	note: z.string().nullable(),
+	commit_sha: z.string().nullable(),
+	trace_id: z.string().nullable(),
+});
+export type AnsweredCommentRow = z.infer<typeof AnsweredCommentRow>;
 
 /** `SELECT kind, github_id FROM review_comments`. */
 export const CommentKeyRow = z.looseObject({ kind: z.string(), github_id: z.number() });
@@ -158,6 +180,27 @@ export const PullNumberRow = z.looseObject({ pr: z.number() });
 /** A merged `pull_requests` row that may still be reverted. */
 export const MergedPullRow = z.looseObject({ pr: z.number(), merged_at: z.number(), merge_sha: z.string().nullable(), read_to: z.number() });
 export type MergedPullRow = z.infer<typeof MergedPullRow>;
+
+/** A `pull_requests` row, as a task's page reads it. */
+export const PullRow = z.looseObject({ pr: z.number(), state: z.enum(["open", "merged", "closed"]), merged_at: z.number().nullable(), reverted_at: z.number().nullable() });
+export type PullRow = z.infer<typeof PullRow>;
+
+// ---------- what the measures read (measures.ts), of merged pull requests ----------
+
+export const MeasuredPull = z.looseObject({ pr: z.number(), reverted_at: z.number().nullable() });
+export type MeasuredPull = z.infer<typeof MeasuredPull>;
+
+export const MeasuredReview = z.looseObject({ id: z.string(), pr: z.number(), round: z.number(), outcome: Review.shape.outcome, preset: z.string().nullable() });
+export type MeasuredReview = z.infer<typeof MeasuredReview>;
+
+export const MeasuredFinding = z.looseObject({ pr: z.number(), review_id: z.string(), seq: z.number(), verdict: Finding.shape.verdict, agreed: flag, carried_from: FindingRow.shape.carried_from });
+export type MeasuredFinding = z.infer<typeof MeasuredFinding>;
+
+export const MeasuredOutcome = z.looseObject({ review_id: z.string(), seq: z.number(), outcome: Outcome, source: OutcomeSource });
+export type MeasuredOutcome = z.infer<typeof MeasuredOutcome>;
+
+/** `SELECT id FROM traces`. */
+export const TraceIdRow = z.looseObject({ id: z.string() });
 
 /** `SELECT head_sha FROM reviews`. */
 export const HeadRow = z.looseObject({ head_sha: z.string() });

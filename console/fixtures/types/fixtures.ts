@@ -1,4 +1,6 @@
 // The fixtures server's seeded data and the GitHub calls its fake answers.
+import type { FindingRef, Outcome } from "../../../.factory/runner/schemas/feedback.ts";
+import type { Severity, Verdict } from "../../../.factory/runner/schemas/review.ts";
 import type { TaskOrigin, TaskState } from "../../../.factory/runner/schemas/state.ts";
 
 /** A tracking issue: `min` is how many minutes ago it was updated. */
@@ -163,4 +165,33 @@ export interface FixtureTrace {
 	/** Its full content isn't stored, as on a relay with no bucket. */
 	noTranscript?: boolean;
 	write(script: TraceScript, cost: number): TraceScript;
+}
+
+/** A seeded finding: a confirmed bug unless it says otherwise. */
+export interface SeedFinding {
+	title: string;
+	detail?: string;
+	verdict?: Verdict;
+	severity?: Severity;
+	lens?: string;
+	file?: string;
+	line?: number;
+	agreed?: boolean;
+	/** The finding it checks again. */
+	from?: FindingRef;
+	/** Set in the console once the reviews are stored. */
+	outcome?: Outcome | undefined;
+}
+
+/** A merged pull request that is only on the Reviews page. */
+export interface SeedPull {
+	pr: number;
+	/** How many days ago it was merged. */
+	days: number;
+	preset: string | null;
+	/** What its first review found. */
+	found: SeedFinding[];
+	/** The bugs open after each review, or null for one that failed. */
+	rounds: (number | null)[];
+	reverted?: boolean;
 }

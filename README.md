@@ -252,8 +252,13 @@ To turn the review off in `pipeline`, set `stages: { implement: { to: handoff } 
 
 - **By Feanor:** a later review no longer finds the bug (`fixed`, or `wrong` when the fixing stage had changed nothing for it), or still does (`open`). A fixing stage that names its commit makes it `fixed` until the next review, once the runner has checked that the commit is on the pull request's branch.
 - **By you:** reply to the finding's line comment, in your own words, that it is wrong or doesn't matter. The stage that handles your review records it, and it counts over anything Feanor sets later. A reply that isn't clear records nothing, and neither does resolving the thread.
+- **In the console:** a task's page lists its findings, each with its outcome, who or what set it and **Change outcome**, which takes a note too. Anyone who can push to the repository can use it, after the merge as well, and it counts over anything Feanor sets later.
 
-When your review starts a run, its summary and line comments are recorded too, with known secrets and common token formats redacted, and then what the run did about each.
+A finding still open when its pull request is merged reads "Left open at merge", and those of one that was closed read "Closed without merging".
+
+When your review starts a run, its summary and line comments are recorded too, with known secrets and common token formats redacted, and then what the run did about each. They are on the task's page too.
+
+**The Reviews page** of a repository in the console shows how the reviews of its merged pull requests turned out, for each preset, over 30 days, 90 days or all time: how many confirmed bugs were fixed, wrong, didn't matter or were left open, how many rounds it took to pass, and how many pull requests were reverted or not fully reviewed. Nits and pre-existing problems are in a table of their own. A pull request counts for the preset of its first review, and a merge or a revert can take an hour to show.
 
 ### Run traces
 

@@ -29,6 +29,7 @@ import type { Env } from "../../.factory/relay/src/types/env.ts";
 import type { AuthFn } from "../../.factory/relay/src/types/config.ts";
 import { seedActivity } from "./activity.ts";
 import { appPrivateKey, isProject, linear, ORG, projectsGitHub, secretBodyProblem, seedProjects } from "./projects.ts";
+import { seedReviews } from "./reviews.ts";
 import { seedTraces, stepTraceIds } from "./traces.ts";
 import type { Dispatch, FixtureIssue, FixturePull, FixtureRepo, FixtureRun, GitHubBody, ProjectBody } from "./types/fixtures.ts";
 
@@ -105,6 +106,14 @@ const feanorIssues: FixtureIssue[] = process.env.FIXTURES_EMPTY ? [] : [
 		}),
 	},
 	{
+		number: 6, title: "Remember the last open folder", min: 7000,
+		state: state({
+			issue: 6, done: true, next: "end", request: "author: @ada\ntitle: Remember the last open folder",
+			outputs: { triage: { goal: "Change" }, implement: { pr: "https://github.com/Jopgood/feanor/pull/18" } }, runs: [{ url: run(601), stage: "implement" }],
+			thread: [{ from: "factory/handoff", text: "Delivered: **PR #18** is ready for review." }],
+		}),
+	},
+	{
 		number: 2, title: 'Add "Copy folder path" to sidebar folder menus', min: 2880,
 		state: state({
 			issue: 2, origin: inLinear("l2"), done: true, next: "end", request: "author: James",
@@ -119,7 +128,7 @@ const feanorRuns: FixtureRun[] = process.env.FIXTURES_EMPTY ? [] : [
 	{ id: 902, name: "factory #9 linear-comment", status: "completed", conclusion: "success", min: 14, secs: 148 },
 	{ id: 901, name: "factory #9 linear-issue", status: "completed", conclusion: "success", min: 22, secs: 61 },
 	{ id: 702, name: "factory #7 linear-comment", status: "completed", conclusion: "failure", min: 62, secs: 412 },
-	{ id: 1002, name: "factory #10 linear-comment", status: "completed", conclusion: "success", min: 1450, secs: 933 },
+	{ id: 1002, name: "factory #10 linear-comment", status: "completed", conclusion: "success", min: 1452, secs: 1290 },
 	{ id: 500, name: "factory #- schedule", status: "completed", conclusion: "skipped", min: 30, secs: 3 },
 ];
 
@@ -178,12 +187,13 @@ const ls = (repo: string, p: string) => readdirSync(join(root(repo), p), { withF
 
 
 // Pull requests for the panel: #5 a draft with a held check, #12 ready with review
-// threads, #13 merged. Tasks with no pull request (7, 8) show no panel.
+// threads, #13 merged, #18 closed. Tasks with no pull request (7, 8) show no panel.
 const PULL = "https://github.com/Jopgood/feanor/pull";
 const at = (min: number): string => ago(min);
 const pulls: Record<string, FixturePull> = {
 	5: { title: "Spec: border gap between tab bar and sidebar", draft: true, state: "open", changed_files: 1, additions: 64, deletions: 0, sha: "s5" },
 	12: { title: "JOP-10 Opening a comment thread keeps the note", draft: false, state: "open", changed_files: 6, additions: 148, deletions: 31, sha: "s12" },
+	18: { title: "Remember the last open folder", draft: false, state: "closed", changed_files: 2, additions: 31, deletions: 3, sha: "s18" },
 	19: { title: "Spec: export notes as PDF", draft: false, state: "closed", merged: true, changed_files: 1, additions: 88, deletions: 0, sha: "s19" },
 	20: { title: "JOP-15 Render a note to PDF", draft: false, state: "closed", merged: true, changed_files: 5, additions: 210, deletions: 12, sha: "s20" },
 	13: { title: "Add Copy folder path to sidebar folder menus", draft: false, state: "closed", merged: true, changed_files: 3, additions: 42, deletions: 4, sha: "s13" },
@@ -357,7 +367,10 @@ if (!process.env.FIXTURES_EMPTY) {
 }
 // Run traces: the relay's own SQL and a bucket in memory (specs/run-traces.md).
 const TRACES = fakeR2();
-if (!process.env.FIXTURES_EMPTY) await seedTraces(DB, TRACES);
+if (!process.env.FIXTURES_EMPTY) {
+	await seedTraces(DB, TRACES);
+	await seedReviews(DB);
+}
 
 /** #14's delivery steps, mirrored as Linear sub-issues. Only the first has started. */
 async function seedDelivery(): Promise<void> {
@@ -383,8 +396,9 @@ function seedSteps(db: typeof DB.raw): void {
 		[FEANOR, 7, null, "triage", 701, "builder", "sonnet", null, 0.21, 70, 41_000, "implement", 0],
 		[FEANOR, 7, null, "implement", 702, "builder", "opus", "xhigh", 3.12, 63, 409_000, "failed", 0],
 		[FEANOR, 10, "l10", "triage", 1001, "builder", "sonnet", null, 0.29, 1460, 52_000, "implement", 0],
-		[FEANOR, 10, "l10", "implement", 1002, "builder", "opus", "high", 4.06, 1452, 871_000, "handoff", 0],
-		[FEANOR, 10, "l10", "handoff", 1002, "foreman", "sonnet", null, 0.11, 1437, 24_000, "end", 0],
+		[FEANOR, 10, "l10", "implement", 1002, "builder", "opus", "high", 4.06, 1452, 871_000, "review", 0],
+		[FEANOR, 10, "l10", "review", 1002, "reviewer", "opus", "high", 2.75, 1437, 330_000, "handoff", 0],
+		[FEANOR, 10, "l10", "handoff", 1002, "foreman", "sonnet", null, 0.11, 1431, 24_000, "end", 0],
 		// Older than the retention period, so its trace has been deleted.
 		[FEANOR, 2, "l2", "triage", 201, "builder", "sonnet", null, 0.33, 40 * 1440, 47_000, "implement", 0],
 		[MARKY, 3, "l3", "triage", 301, "builder", "sonnet", "medium", 0.44, 13, 93_000, "wait", 1],
