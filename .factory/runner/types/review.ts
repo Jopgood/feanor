@@ -1,4 +1,5 @@
 // The review stage (review.ts, review-prompt.ts and review-run.ts; specs/review-stage.md).
+import type { Git } from "../git.ts";
 import type { ReviewConfig, RunnableBlueprint } from "../schemas/blueprint.ts";
 import type { Finding, StoredReview } from "../schemas/review.ts";
 import type { Fix, OpenBug, ReviewOutputs } from "../schemas/review-files.ts";
@@ -34,6 +35,46 @@ export interface ReviewFolder {
 	finders: string;
 	findings: string;
 	votes: string;
+}
+
+/** What one review covers. */
+export interface ReviewDiff {
+	base: string;
+	/** Whether it is the whole pull request. */
+	full: boolean;
+	files: string[];
+	text: string;
+}
+
+/** What one review is of (review-run.ts `prepareReview`). */
+export interface ReviewInput {
+	/** The review stage's name. */
+	name: string;
+	def: ReviewDefinition;
+	repo: string;
+	/** Git in the repository to check the head commit out from. */
+	git: Git;
+	pull: { title: string; html_url: string; body?: string | null | undefined };
+	head: string;
+	diff: ReviewDiff;
+	/** `request.json`. */
+	request: Record<string, unknown>;
+	/** `issue.json`, when the task was asked outside GitHub. */
+	issue?: unknown;
+	/** The rule files' texts, by name. */
+	rules: ReadonlyMap<string, string>;
+	/** Confirmed bugs to check again, and what the fixing stage said about them. */
+	open?: readonly OpenBug[];
+	answers?: FixAnswers;
+}
+
+/** A review's working folder, and what `claude` runs with in it. */
+export interface PreparedReview {
+	folder: ReviewFolder;
+	prompt: string;
+	options: RunOptions;
+	/** Removes the folder. It can be called twice. */
+	close: () => void;
 }
 
 /** What the stage's agents are told about one review. */

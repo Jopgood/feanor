@@ -159,3 +159,13 @@ test("the run job's last step reports how the run ended, whatever happened befor
 	// The stop job reports no run of its own.
 	assert.ok(!(wf.jobs.stop?.steps ?? []).some((s) => s.name === "Report run end"));
 });
+
+test("the review eval only starts by hand, can only read, and leaves no credentials for a review to find", () => {
+	const wf = load(".github/workflows/review-eval.yml");
+	assert.deepEqual(Object.keys(wf.on), ["workflow_dispatch"]);
+	assert.deepEqual(wf.permissions, { contents: "read" });
+	const steps = wf.jobs.eval?.steps ?? [];
+	assert.equal(steps.find((s) => s.uses?.startsWith("actions/checkout"))?.with?.["persist-credentials"], false);
+	// An input in a script would be run as shell.
+	for (const s of steps) assert.doesNotMatch(s.run ?? "", /\$\{\{/);
+});

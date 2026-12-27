@@ -1,0 +1,49 @@
+# A pull request with known bugs, for the incident eval (.factory/runner/eval.ts).
+# The review sees everything above `bugs`; only the judge sees the rest.
+pull: https://github.com/Jopgood/feanor/pull/87
+base: a7d5c2681e6277bbafd1188637f84fc156458dd0
+head: f83ede4ae883a4843d4dfef971c55bad8cd530a3
+title: JOP-79 Add the console access function, scoped routes and sign-in API
+description: |
+  Closes #85
+
+  Part of JOP-51 (step 1 of 3). Spec: `specs/console-all-repositories.md`, Delivery step 1.
+
+  ## What changes
+  - `console-auth.js` (new): GitHub sign-in for the console (`/console/auth/start|callback|signout`), a signed `feanor_console` cookie holding login, id and the encrypted user token, and `visibleRepos(env, user)`: linked + App installed + readable with the user's token, cached 60 s per user.
+  - `api.js`: every `/api` call needs the session (401 otherwise). New `/api/me`, `/api/repos`, `/api/tasks?scope=all` and `/api/repos/:owner/:repo/...` for all existing reads and actions. Hidden or unlinked repositories are 404 on reads and actions. The actor is the GitHub login. Removed `isLocal`, `CONSOLE_USER`, `resolveRepo` and the `?repo=` / `GITHUB_REPO` / first-linked fallbacks.
+  - `scope=all`: waiting/running/failed tasks you requested (unknown or Linear requesters included), each with its `repo`; a failing repository gives `errors: [{repo, message}]` and the rest still load (10 s per-repository timeout).
+  - `index.js` routes `/console/auth/*`; `setup.js` exports `safeNext`.
+  - Fixtures server signs a fake session in its own script; README and `.dev.vars.example` updated.
+
+  ## Not in this PR
+  Hosting (static assets, wrangler `GITHUB_REPO` var removal) is step 2; the console UI is step 3. Until then the console UI still calls the old unscoped routes, so it won't load data against this Worker. The sign-in needs the GitHub App to list `<worker>/console/auth/callback` as a callback URL.
+
+  ## Verification
+  - `node --test .factory/runner/*.test.mjs` (45) and `.factory/relay/src/*.test.js` (122) pass; `pnpm --dir console build` and `test` pass.
+  - New relay tests cover `visibleRepos` (allowed / no access / not linked), 60 s cache and revoked access, 401 (none, forged, expired), 404 on hidden repositories for every read and action, the actor, and the `scope=all` rows and partial results.
+  - Visual proof: none; no UI change (one sidebar label), and the UI can't talk to the new routes until step 3. The API is covered by tests.
+
+  ## Impact
+  **Verdict: medium 👀.** Touches auth and access control, and changes every API path. Access is tightened (session plus per-user GitHub check on every route, localhost rule gone), but the console UI is out of step until step 3. The user's OAuth token is stored encrypted in a signed HttpOnly cookie; it is never logged or returned. Visibility is cached per Worker isolate, so revocation takes up to about 60 s.
+
+  ## Rollback cost
+  **Verdict: low ✅.** Code only: no migrations, no stored data format changes, and sessions are a new cookie. Reverting restores the old routes.
+
+  🤖 Generated with [Claude Code](https://claude.com/claude-code)
+request: |
+  JOP-79 Add the console access function, scoped routes and sign-in API
+
+  Tracking issue for Linear [JOP-79](https://linear.app/jopgood/issue/JOP-79/add-the-console-access-function-scoped-routes-and-sign-in-api), opened by Feanor.
+
+  Step 1 of 3 of JOP-51 (<issue id="d1693550-6d6c-484e-894a-68954bb81ee0" label="JOP-51" href="https://linear.app/jopgood/issue/JOP-51/make-the-console-one-place-for-every-linked-repository" />).
+
+  The spec is approved: `specs/console-all-repositories.md`. Implement only this step, in its own pull request. It needs no new spec.
+
+  Ships the relay side of JOP-51 (spec: specs/console-all-repositories.md, Delivery step 1). Add `console-auth.js` with the GitHub OAuth console session and `visibleRepos`. A repository is visible when it is linked, has the App installed, and the signed-in user has read access, checked with the user's token and cached for 60s. Add the scoped routes `/api/repos/:owner/:repo/...`, `/api/repos`, and `/api/tasks?scope=all`. The all-repositories list returns the tasks you requested that are waiting, running or failed, labelled by repository, with partial results and `errors` when a repository fails. Use the GitHub login as the actor. Remove `CONSOLE_USER`, the `GITHUB_REPO` fallback and the localhost-only rule. This is the first step, so it builds on nothing earlier. Done when the relay tests from the spec's Validation section pass. They cover `visibleRepos` (linked and allowed, linked but no access, not linked), cache expiry and revoked access, 401 without a session, 404 for hidden repositories on reads and actions, the actor being the GitHub login, and the `scope=all` rows and partial results. The AGENTS.md checks must also pass.
+bugs:
+  - id: session-outlives-token
+    title: After 8 hours the console still looks signed in, but every GitHub call fails and the repository list is empty.
+    cause: The console's session cookie lasts a week (`MAX_AGE`), but the GitHub App's user token inside it expires after 8 hours. The sign-in ignores the token's `expires_in`, nothing refreshes it, and a 401 from GitHub reads as a repository the user can't see, not as a session that ended.
+    fix: 9df9f3080f11499afb3384a0b1a9ca8aebb51002
+    fixed_in: https://github.com/Jopgood/feanor/pull/139

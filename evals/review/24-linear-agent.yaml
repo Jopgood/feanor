@@ -1,0 +1,69 @@
+# A pull request with known bugs, for the incident eval (.factory/runner/eval.ts).
+# The review sees everything above `bugs`; only the judge sees the rest.
+pull: https://github.com/Jopgood/feanor/pull/24
+base: 2bb672be9e70351648addb848dddb2d53c0b0f99
+head: d648207019e9d8b4c0aec22879a07e3547cff472
+title: JOP-39 Add the Linear app install and agent sessions
+description: |
+  Part of JOP-37 (step 2 of 6, JOP-39). Tracking issue: #23.
+
+  Makes `feanor` a native Linear agent in hosted mode (`FEANOR_MODE=hosted`).
+
+  ## What changed
+  - `GET /install/linear` + `/install/linear/callback`: "Add to Linear" OAuth (`actor=app`, scopes `read,write,app:assignable,app:mentionable`, state cookie). The app token and refresh token are stored AES-GCM encrypted in D1 `workspaces` (migration `0002_agent.sql` adds `app_user_id`, `expires_at`). `agentConfig` hosted mode reads them and refreshes a day before expiry.
+  - `POST /linear-agent`: verifies Linear's signature and timestamp (401 otherwise, no side effects); dedupes on `Linear-Delivery` in `events`; ignores guests and Feanor's own activity; posts a first `thought` activity *before* dispatching (well inside 10 s); then dispatches `linear-agent` with the tracking issue (found in D1, Linear attachments, or opened). `created` and `prompted` both go to the runner; a reply resumes the waiting stage, or starts a follow-up if the run finished. A failed dispatch posts an `error` activity and frees the delivery id so Linear's retry works. Comment/Issue events keep poking `linear-poll`; comments mentioning the app are left to the session event.
+  - Runner: handles the `linear-agent` event and posts stage messages as activities (`runner/activity.mjs`: wait → `elicitation`, final → `response` with PR links, failure → `error`, otherwise `thought`) when `LINEAR_APP_TOKEN` is set (self-host path; hosted runner reporting is step 4).
+  - Hosted `githubAuth` reads `GITHUB_REPO`/`GITHUB_TOKEN` until step 3 (GitHub App).
+  - Single mode: new routes return as before (404 for `/linear-agent`); no behaviour change.
+
+  ## Verification
+  - `node --test .factory/runner/*.test.mjs .factory/relay/src/*.test.js`: 49 pass. New `linear-agent.test.js` covers bad signature → 401, a valid `created` → first activity then one dispatch, repeated delivery id → nothing, guest and own activity ignored, failed dispatch → error activity, encrypted storage, install redirect, single mode 404.
+  - `pnpm --dir console build` and `test` pass (console untouched).
+
+  **Not verified (no Linear workspace available):** the real payloads. The shapes (`agentSession.{id,issue,creator}`, `agentActivity.content.body`, `Linear-Delivery` header, `guest` on the actor, token lifetime/refresh response, picked-mention link form in `isMention`) follow Linear's docs and are **unverified**. The "capture real payloads first" item and the test-workspace checks (picker, 10 s activity, elicitation round trip, delegation) still need to be run live.
+
+  ## Visual proof
+  No UI change; the Worker can't be run against Linear here. Evidence is the relay tests above.
+
+  ## Impact
+  **Verdict: medium 👀.** Touches auth/secrets (OAuth tokens, encryption, webhook verification) and the runner's event handling, but only in hosted mode or for the new `linear-agent` event; single mode routes are unchanged. Adds one optional workflow env var.
+
+  ## Rollback cost
+  **Verdict: low ✅.** Revert the PR. The migration only adds nullable columns; an installed workspace row stays unused.
+
+  **Merge risk: medium** (live payload shapes unverified).
+
+  🤖 Generated with [Claude Code](https://claude.com/claude-code)
+request: |
+  JOP-39 Add the Linear app install and agent sessions
+
+  Tracking issue for Linear [JOP-39](https://linear.app/jopgood/issue/JOP-39/add-the-linear-app-install-and-agent-sessions), opened by Feanor.
+
+  Step 2 of 6 of [JOP-37](https://linear.app/jopgood/issue/JOP-37/using-when-notifying-factory-has-conflicts-in-linear) ([https://linear.app/jopgood/issue/JOP-37/using-when-notifying-factory-has-conflicts-in-linear](<https://linear.app/jopgood/issue/JOP-37/using-when-notifying-factory-has-conflicts-in-linear>)).
+
+  The spec is approved: `specs/feanor-app.md`. Implement only this step, in its own pull request. It needs no new spec.
+
+  Makes `feanor` a native Linear agent, building on step 1's `agentConfig` seam, `isMention` and D1 schema.
+
+  **Ships**
+
+  * The "Add to Linear" OAuth install (`actor=app`), with the workspace's app token stored encrypted in D1 (`workspaces`).
+  * A `POST /linear-agent` route on the relay Worker for agent-session events (`created`, `prompted`), plus Comment and Issue events for the `factory` label. It verifies Linear's signature and timestamp.
+  * A first agent activity within 10 seconds of a session starting, so Linear never shows Feanor as unresponsive.
+  * Stage messages mapped to activities: a waiting stage posts an `elicitation`, the final handoff a `response` with PR links, and failures an `error`.
+  * Replies in the session (`prompted`) forwarded to the waiting stage, or starting a follow-up if the run has finished. Each event handled once, keyed on its delivery id (`events`).
+  * Guests and Feanor's own activities ignored.
+
+  **First:** capture real Linear payloads (the picked-mention link, `AgentSessionEvent` fields, token lifetime) and adjust `isMention` and the tests to match. The spec couldn't verify them.
+
+  **Done when**
+
+  * The relay tests cover `/linear-agent`: bad signatures get 401, a valid `created` event posts the first activity and dispatches once, a repeated delivery id does nothing, and guests and own activities are ignored.
+  * On a test workspace: the `@fe` picker shows `feanor`; a mention starts a run whose session shows activity within 10 seconds; a spec question appears as an elicitation, and a reply in the session resumes the stage; delegating an issue starts a run.
+  * Single-tenant mode (`FEANOR_MODE=single`) behaves exactly as before.
+bugs:
+  - id: answers-after-the-work
+    title: 'Some tasks started from Linear never run: the session stays on "Thinking…".'
+    cause: "`/linear-agent` does all its work (the first activity, the tracking issue, the dispatch) before it answers the webhook, instead of answering first and going on in `ctx.waitUntil`. Linear drops a webhook after about 5 seconds, and Cloudflare then cancels the unfinished request partway. The delivery is already recorded, so Linear's retry is dropped as a duplicate."
+    fix: a8e13f656a01b310b54f30ed30454b9422421209
+    fixed_in: https://github.com/Jopgood/feanor/pull/131
