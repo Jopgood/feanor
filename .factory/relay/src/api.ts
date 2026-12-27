@@ -28,7 +28,7 @@ import { errorData, log, logIn } from "./log.ts";
 import { integrations } from "./integrations/index.ts";
 import { askAgain, CONSOLE, createTask, pendingState } from "./new-task.ts";
 import { handleProjects, sameOrigin } from "./projects.ts";
-import { ActionBody, AutomationFrontmatter, NewTaskBody, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
+import { ActionBody, AutomationFrontmatter, NewTaskBody, OutcomeBody, Trigger, WorkerFrontmatter } from "./schemas/api.ts";
 import {
 	CheckRuns,
 	ContentsDir,
@@ -39,6 +39,7 @@ import {
 	ThreadsQuery,
 	WorkflowRuns,
 } from "./schemas/github.ts";
+import { readReviews, setOutcome } from "./reviews-api.ts";
 import { stepRequest, stepTaskViews } from "./step-tasks.ts";
 import { taskPullRequest } from "./task-pr.ts";
 import { tracesApi, withTraces } from "./traces.ts";
@@ -881,6 +882,17 @@ export async function handleApi(
 		// A stage run's trace (traces.ts), from the relay's own storage: it needs no GitHub token.
 		const trace = get ? await tracesApi(env, access, repo, rest) : null;
 		if (trace) return trace;
+		// Reviews, their findings and the measures (reviews-api.ts), also from the relay's own storage.
+		const reviews = get ? await readReviews(env, access, repo, rest, searchParams) : null;
+		if (reviews) return json(reviews);
+		const readBody = () => request.json().catch(() => ({})); // no body, or one that isn't JSON, is an empty one; JSON of the wrong shape is a 400
+		if (request.method === "POST" && rest[0] === "findings" && rest.length === 4 && rest[3] === "outcome") {
+			sameOrigin(request);
+			const scope: LogScope = { ctx, source: "console", ids: { repo } };
+			const set = async () => setOutcome(env, access, scope, repo, rest[1] ?? "", rest[2] ?? "", parseBody(OutcomeBody, await readBody(), "request body"));
+			await logged({ env, access, scope }, "set outcome", set);
+			return json({ ok: true });
+		}
 		if (rest[0] === "uploads") {
 			if (!get) sameOrigin(request);
 			const upload = await uploadsApi(request, env, access, repo, rest);
@@ -919,7 +931,6 @@ export async function handleApi(
 		}
 
 		const at = new URL(request.url).origin;
-		const readBody = () => request.json().catch(() => ({})); // no body, or one that isn't JSON, is an empty one; JSON of the wrong shape is a 400
 		if (request.method === "POST" && rest[0] === "tasks" && rest.length === 1) {
 			sameOrigin(request);
 			const trace: ActionTrace = { env, access, scope: { ctx, source: "console", ids: { repo } } };

@@ -4,7 +4,7 @@
 // (traces.ts); a row's `transcript_bytes` says whether it is there.
 import { Span, type TraceSpans } from "../../../runner/schemas/trace.ts";
 import { all, first } from "../db.ts";
-import { ExpiredTraceRow, RepoRow, RowTraceRow, SpanRow, TraceRow, TraceSummaryRow } from "../schemas/d1.ts";
+import { ExpiredTraceRow, RepoRow, RowTraceRow, SpanRow, TraceIdRow, TraceRow, TraceSummaryRow } from "../schemas/d1.ts";
 import type { Access } from "../types/access.ts";
 import type { StageRow } from "../types/traces.ts";
 import { AccessError, canSee, mustSee, repoWhere } from "./access.ts";
@@ -71,6 +71,18 @@ export function runTraces(access: Access, db: D1Database, t: Pick<TraceRow, "id"
 export function taskTraces(access: Access, db: D1Database, repo: string, issue: number): Promise<TraceSummaryRow[]> {
 	const scope = repoWhere(access);
 	return all(TraceSummaryRow, db.prepare(`SELECT ${SUMMARY} FROM traces WHERE repo = ? AND issue = ? AND (${scope.sql}) ORDER BY started_at, id`).bind(repo.toLowerCase(), issue, ...scope.params), "task traces");
+}
+
+/** Those of `ids` that are still stored for `repo`. */
+export async function storedTraces(access: Access, db: D1Database, repo: string, ids: readonly string[]): Promise<Set<string>> {
+	if (!ids.length) return new Set();
+	const scope = repoWhere(access);
+	const rows = await all(
+		TraceIdRow,
+		db.prepare(`SELECT id FROM traces WHERE id IN (SELECT value FROM json_each(?)) AND repo = ? AND (${scope.sql})`).bind(JSON.stringify(ids), repo.toLowerCase(), ...scope.params),
+		"stored traces",
+	);
+	return new Set(rows.map((r) => r.id));
 }
 
 /**

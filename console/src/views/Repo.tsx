@@ -16,6 +16,7 @@ import { useWhere } from "@/hooks/use-where";
 import { findRepo, repoKey, repoParams } from "@/lib/routes";
 import { NoAccess } from "@/views/AllRepos";
 import { Integrations } from "@/views/Integrations";
+import { Reviews } from "@/views/Reviews";
 import { Tasks } from "@/views/Tasks";
 import { Automations, BlueprintView, Runs } from "@/views/Tables";
 
@@ -81,8 +82,8 @@ export function RepoLayout() {
 		noAccess,
 	});
 
-	// Activity and Integrations load their own data; their banner is the repository list's.
-	const active = view === "activity" || view === "integrations" || !view ? null : { tasks, runs, blueprint, automations }[view];
+	// Activity, Reviews and Integrations load their own data; their banner is the repository list's.
+	const active = view === "activity" || view === "reviews" || view === "integrations" || !view ? null : { tasks, runs, blueprint, automations }[view];
 	const banner = actionError ?? apiError(failure(active?.error ?? null), listError);
 
 	if (noAccess) return <NoAccess repo={repoKey(params)} />;
@@ -160,6 +161,12 @@ export function RepoRuns() {
 			{(d) => <Runs runs={d.runs} onOpenTask={(n) => void navigate({ to: "/r/$owner/$name/tasks/$issue", params: { ...repoParams(repo), issue: n } })} />}
 		</Polled>
 	);
+}
+
+/** How the repository's reviews turned out. */
+export function RepoReviews() {
+	const { repo } = useRepo();
+	return <Reviews key={repo} repo={repo} />;
 }
 
 /** What the repository is connected to. Another repository starts afresh. */

@@ -1,5 +1,7 @@
 // `/api` request bodies (the console), parsed after the session check.
 import * as z from "zod";
+import { Outcome } from "../../../runner/schemas/feedback.ts";
+import { MAX_DETAIL } from "../../../runner/schemas/review.ts";
 import { OUTPUT_EVENTS } from "../types/integration.ts";
 
 /** `POST /api/repos/:owner/:repo/tasks/:n/(reply|approve|retry|stop)`. Only reply reads `text`. */
@@ -9,6 +11,10 @@ export type ActionBody = z.infer<typeof ActionBody>;
 /** `POST /api/repos/:owner/:repo/tasks`: New task. The description is markdown. */
 export const NewTaskBody = z.looseObject({ title: z.string(), description: z.string().optional() });
 export type NewTaskBody = z.infer<typeof NewTaskBody>;
+
+/** `POST /api/repos/:owner/:repo/findings/:review/:seq/outcome`. */
+export const OutcomeBody = z.looseObject({ outcome: Outcome, note: z.string().max(MAX_DETAIL).nullish() });
+export type OutcomeBody = z.infer<typeof OutcomeBody>;
 
 // ---------- integrations (connections-api.ts) ----------
 

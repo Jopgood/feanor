@@ -7,6 +7,7 @@ import { connectMutation, disconnectMutation } from "./integrations.ts";
 import { createTaskMutation, uploadMutation } from "./new-task.ts";
 import { mergeSetupPrMutation, openSetupPrMutation, putSecretMutation } from "./projects.ts";
 import { sendReviewMutation } from "./pull-requests.ts";
+import { setOutcomeMutation } from "./reviews.ts";
 import { startStepMutation } from "./steps.ts";
 import { taskActionMutation } from "./tasks.ts";
 
@@ -68,6 +69,16 @@ test("sending a review invalidates the same keys as a task action", async () => 
 	await run(client, sendReviewMutation(client, "Jopgood/feanor", 9), undefined);
 	assert.deepEqual(calls, ["POST /api/repos/Jopgood/feanor/tasks/9/review"]);
 	assert.deepEqual(sorted(invalidated), sorted(taskKeys("Jopgood/feanor", 9)));
+});
+
+test("setting an outcome invalidates the task's findings and the measures of every period", async () => {
+	const calls = answer({ ok: true });
+	const { client, invalidated } = spyClient();
+	await run(client, setOutcomeMutation(client, "Jopgood/feanor", 9), { finding: { review_id: "r1", seq: 2 }, outcome: "wrong", note: "" });
+	assert.deepEqual(calls, ["POST /api/repos/Jopgood/feanor/findings/r1/2/outcome"]);
+	const r = keys.repo("Jopgood/feanor");
+	assert.deepEqual(sorted(invalidated), sorted([r.taskReviews(9), r.allReviews()]));
+	for (const days of [30, null]) assert.deepEqual(r.reviews(days).slice(0, 3), r.allReviews(), "a prefix of each period's key");
 });
 
 test("a failed task action invalidates nothing", async () => {

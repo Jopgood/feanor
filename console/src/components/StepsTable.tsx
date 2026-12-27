@@ -1,14 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 import { StatusBadge as ToneBadge } from "@feanor/status-badge";
+import { TraceLink, TraceOrWhy } from "@/components/TraceLink";
 import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { type ApiFailure, failure } from "@/data/client";
 import { type TaskDetail, taskQuery } from "@/data/steps";
-import { repoParams } from "@/lib/routes";
-import { noTraceLabel, resultLabel, stepRows, stepTime, stepTotals, usd } from "@/lib/steps";
+import { resultLabel, stepRows, stepTime, stepTotals, usd } from "@/lib/steps";
 import { TRACE_STATUS } from "@/lib/trace-status";
 import { UNKNOWN } from "@/lib/trace-tree";
 
@@ -68,12 +67,11 @@ function StepsBody({ repo, data, error }: { repo: string; data: TaskDetail | nul
 								cost={t.cost_usd === null ? UNKNOWN : usd(t.cost_usd)}
 								ms={t.duration_ms}
 								result={TRACE_STATUS.interrupted}
-								trace={<TraceLink repo={repo} id={t.id} stage={t.stage} />}
+								trace={<TraceLink repo={repo} id={t.id} of={t.stage} />}
 							/>
 						);
 					}
 					const { step: s } = r;
-					const missing = noTraceLabel(s.trace.status);
 					return (
 						<Row
 							key={s.trace.id ?? i}
@@ -84,7 +82,7 @@ function StepsBody({ repo, data, error }: { repo: string; data: TaskDetail | nul
 							cost={usd(s.cost_usd)}
 							ms={s.duration_ms}
 							result={resultLabel(s.result)}
-							trace={missing === null && s.trace.id ? <TraceLink repo={repo} id={s.trace.id} stage={s.stage} /> : <span className="text-muted-foreground">{missing}</span>}
+							trace={<TraceOrWhy repo={repo} trace={s.trace} of={s.stage} />}
 						/>
 					);
 				})}
@@ -100,14 +98,6 @@ function StepsBody({ repo, data, error }: { repo: string; data: TaskDetail | nul
 				</TableRow>
 			</TableFooter>
 		</Table>
-	);
-}
-
-function TraceLink({ repo, id, stage }: { repo: string; id: string; stage: string }) {
-	return (
-		<Link className="text-link hover:underline" to="/r/$owner/$name/traces/$trace" params={{ ...repoParams(repo), trace: id }} search={{}} aria-label={`Open the ${stage} trace`}>
-			Open trace
-		</Link>
 	);
 }
 

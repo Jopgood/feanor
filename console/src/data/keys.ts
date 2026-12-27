@@ -21,12 +21,18 @@ export const keys = {
 		task: (issue: number) => ["repo", lower(repo), "task", issue] as const,
 		/** A task's pull request. */
 		pr: (issue: number) => ["repo", lower(repo), "task", issue, "pr"] as const,
+		/** A task's findings, their outcomes and the review comments. */
+		taskReviews: (issue: number) => ["repo", lower(repo), "task", issue, "reviews"] as const,
 		/** A task's timeline: its activity, oldest first. */
 		activity: (issue: number) => ["repo", lower(repo), "task", issue, "activity"] as const,
 		/** A run trace and its spans. */
 		trace: (id: string) => ["repo", lower(repo), "trace", id] as const,
 		/** A trace's full transcript. */
 		transcript: (id: string) => ["repo", lower(repo), "trace", id, "transcript"] as const,
+		/** The review measures of the last `days` days, or of all time (`null`). */
+		reviews: (days: number | null) => ["repo", lower(repo), "reviews", days ?? "all"] as const,
+		/** The review measures of every period. */
+		allReviews: () => ["repo", lower(repo), "reviews"] as const,
 		runs: () => ["repo", lower(repo), "runs"] as const,
 		blueprint: () => ["repo", lower(repo), "blueprint"] as const,
 		automations: () => ["repo", lower(repo), "automations"] as const,
