@@ -43,7 +43,7 @@ import {
 } from "./review.ts";
 import { reviewAgents, reviewPrompt } from "./review-prompt.ts";
 import { PostedReview, PostedReviewPages, ReviewedPull } from "./schemas/github.ts";
-import { ReviewConfig, type Blueprint } from "./schemas/blueprint.ts";
+import { ReviewConfig, type Blueprint, type Stage } from "./schemas/blueprint.ts";
 import { parse } from "./schemas/parse.ts";
 import { type Finding, type ReviewOutcome, type ReviewSettings, ReviewsResponse, type StoredReview } from "./schemas/review.ts";
 import { FinderReport, MergedFindings, type OpenBug, type ReviewOutputs, VerifierVotes } from "./schemas/review-files.ts";
@@ -53,7 +53,7 @@ import { heldTokens, heldTokensFile } from "./trace-capture.ts";
 import type { Definition } from "./types/definition.ts";
 import type { PullRef } from "./types/gates.ts";
 import type { Env, RelayOptions } from "./types/io.ts";
-import type { FixAnswers, Note, ReviewBrief, ReviewContext, ReviewDefinition, Reviewer, ReviewFolder, ReviewJob, ReviewReport, ReviewStep, VoteSet } from "./types/review.ts";
+import type { FixAnswers, Note, PreparedReview, ReviewBrief, ReviewContext, ReviewDefinition, ReviewDiff, Reviewer, ReviewFolder, ReviewInput, ReviewJob, ReviewReport, ReviewStep, VoteSet } from "./types/review.ts";
 
 const runnerDir = dirname(fileURLToPath(import.meta.url));
 /** What the hook runs from, besides `node_modules`. */
@@ -68,7 +68,7 @@ const warn = (text: string): void => console.log(`::warning::${text.replace(/\s*
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** The run stopped at its limit: the stage's own budget, or what was left of the task's. */
-class BudgetStop extends Error {}
+export class BudgetStop extends Error {}
 
 /**
  * The results of a finished run, from `read`. Throws the cause when there are none: how the run ended
@@ -119,6 +119,16 @@ export function loadReviews(def: Pick<Definition, "factory" | "worker" | "prompt
 	return out;
 }
 
+/** What a review runs with, as it is recorded. Its budget is the stage's own, not the task's. */
+export const settingsOf = ({ config, settings }: Pick<ReviewDefinition, "config" | "settings">, stage: Pick<Stage, "budget_usd"> | undefined): ReviewSettings => ({
+	model: settings.model,
+	effort: settings.effort,
+	lenses: config.lenses.map((l) => l.slice(0, 100)),
+	verifiers: config.verifiers,
+	quorum: config.quorum,
+	budget_usd: stage?.budget_usd ?? null,
+});
+
 // ---------- git ----------
 
 /** Without the settings and tools of whoever configured this git, which can change a diff's form. */
@@ -127,16 +137,8 @@ const DIFF = ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "
 /** The files a range changes; a renamed one counts under both names. */
 const changed = (git: Git, from: string, to: string): string[] => git(...DIFF, "--name-only", "--no-renames", "-z", from, to).split("\0").filter(Boolean);
 
-/** What one review covers. */
-interface Diff {
-	base: string;
-	full: boolean;
-	files: string[];
-	text: string;
-}
-
 /** The diff of a review of `head`: the whole pull request's, or only what changed since `last` in the files it still changes. */
-export function reviewDiff(checkout: string, { mergeBase, head, last }: { mergeBase: string; head: string; last: string | null }): Diff {
+export function reviewDiff(checkout: string, { mergeBase, head, last }: { mergeBase: string; head: string; last: string | null }): ReviewDiff {
 	const git = gitIn(checkout);
 	const pull = changed(git, mergeBase, head);
 	const full = needsFullDiff(last, (sha) => works(() => git("merge-base", "--is-ancestor", sha, head)));
@@ -182,7 +184,7 @@ export function hideTokens(env: Env = process.env): () => void {
 
 // ---------- the working folder ----------
 
-function makeFolder(env: Env): ReviewFolder {
+export function makeFolder(env: Env): ReviewFolder {
 	const root = mkdtempSync(join(env.RUNNER_TEMP ?? tmpdir(), "feanor-review-"));
 	const at = (name: string) => join(root, name);
 	const folder = { root, work: at("work"), head: at("head"), input: at("input"), finders: at("finders"), findings: at("findings.json"), votes: at("votes") };
@@ -191,7 +193,7 @@ function makeFolder(env: Env): ReviewFolder {
 }
 
 /** Writes the hook as it was when the job started, and gives its folder. */
-function writeHooks(root: string, files: ReviewDefinition["hooks"]): string {
+export function writeHooks(root: string, files: ReviewDefinition["hooks"]): string {
 	const dir = join(root, "runner");
 	for (const [path, text] of files) {
 		mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -199,6 +201,55 @@ function writeHooks(root: string, files: ReviewDefinition["hooks"]): string {
 	}
 	symlinkSync(join(runnerDir, "node_modules"), join(dir, "node_modules"));
 	return join(dir, "hooks");
+}
+
+/** The rule files a commit has, by name. */
+export const rulesAt = (git: Git, commit: string): Map<string, string> =>
+	new Map(RULE_FILES.filter((f) => works(() => git("cat-file", "-e", `${commit}:${f}`))).map((f) => [f, git("show", `${commit}:${f}`)]));
+
+/**
+ * The working folder, prompt and agents of one review: everything `claude` gets, and nothing about where
+ * the texts came from. The stage and the eval (eval-run.ts) both use it, so an eval tests the real review.
+ * `git` is the repository the head commit is checked out from.
+ */
+export function prepareReview({ name, def, repo, git, pull, head, diff, request, issue, rules, open = [], answers = new Map() }: ReviewInput): PreparedReview {
+	const folder = makeFolder(process.env);
+	let closed = false;
+	const close = () => {
+		if (closed) return;
+		closed = true;
+		if (!works(() => git("worktree", "remove", "--force", folder.head))) works(() => git("worktree", "prune"));
+		rmSync(folder.root, { recursive: true, force: true });
+	};
+	try {
+		git("worktree", "add", "--quiet", "--detach", folder.head, head);
+		const write = (path: string, data: unknown) => writeFileSync(join(folder.input, path), typeof data === "string" ? data : `${JSON.stringify(data, null, 2)}\n`);
+		write("diff.patch", diff.text);
+		write("files.txt", diff.files.map((f) => `${f}\n`).join(""));
+		write("pull.md", `# ${pull.title}\n\n${pull.html_url}\n\n${pull.body ?? ""}\n`);
+		write("request.json", request);
+		if (issue !== undefined) write("issue.json", issue);
+		for (const [file, text] of rules) write(`rules/${file}`, text);
+		if (open.length) {
+			write("open-bugs.json", open);
+			write("fixes.json", [...answers.values()]);
+		}
+		const gitConfig = join(folder.root, "gitconfig");
+		writeFileSync(gitConfig, "");
+		const hooks = writeHooks(folder.root, def.hooks);
+		const brief: ReviewBrief = { folder, repo, pr: pull.html_url, base: diff.base, head, full: diff.full, openBugs: open.length, rules: [...rules.keys()] };
+		const agents = join(folder.root, "agents.json");
+		writeFileSync(agents, JSON.stringify(reviewAgents(brief, def), null, 2));
+		return {
+			folder,
+			prompt: reviewPrompt(name, brief, def),
+			options: { cwd: folder.work, env: (env) => reviewEnv(env, { hooks, gitConfig }), agents, hookSettings: join(hooks, "settings.json"), hideTokens },
+			close,
+		};
+	} catch (e) {
+		close();
+		throw e;
+	}
 }
 
 // ---------- the results ----------
@@ -339,18 +390,10 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		if (found) throw new Error(`the value of ${found} was still in it after redaction`);
 	};
 
-	/** What the review ran with. Its budget is the stage's own, not the task's. */
-	const settings: ReviewSettings = {
-		model: def.settings.model,
-		effort: def.settings.effort,
-		lenses: config.lenses.map((l) => l.slice(0, 100)),
-		verifiers: config.verifiers,
-		quorum: config.quorum,
-		budget_usd: ctx.blueprint.stages[name]?.budget_usd ?? null,
-	};
+	const settings = settingsOf(def, ctx.blueprint.stages[name]);
 
 	/** Stores a review, then what it and the fixes before it mean for the earlier findings. A failure only means the next review covers more. */
-	const store = async (plan: Plan, id: string, diff: Pick<Diff, "base" | "full">, round: number, outcome: ReviewOutcome, findings: Finding[], traceId: string | null): Promise<void> => {
+	const store = async (plan: Plan, id: string, diff: Pick<ReviewDiff, "base" | "full">, round: number, outcome: ReviewOutcome, findings: Finding[], traceId: string | null): Promise<void> => {
 		if (!ctx.viaRelay) return;
 		const review = { id, issue, pr: plan.pull.number, run_url: ctx.runUrl, round, base_sha: diff.base, head_sha: plan.head, full_diff: diff.full, outcome, preset: def.settings.preset, trace_id: traceId, settings };
 		try {
@@ -464,7 +507,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 		});
 
 	/** A try that failed: once more unless the stage's own budget stopped it (the same budget would stop it again), then the task goes on without a complete review. */
-	const fail = async (e: unknown, known: { pull: ReviewedPull; others: string[] } | null, plan: Plan | null, diff: Diff | null, earlier: readonly Note[], traceId: string | null = null): Promise<ReviewStep> => {
+	const fail = async (e: unknown, known: { pull: ReviewedPull; others: string[] } | null, plan: Plan | null, diff: ReviewDiff | null, earlier: readonly Note[], traceId: string | null = null): Promise<ReviewStep> => {
 		const reason = String(redact(errorText(e))).replace(/\s*\n\s*/g, " ").slice(0, 300);
 		const before = previous();
 		const budget = e instanceof BudgetStop;
@@ -485,7 +528,7 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 	const start = async (): Promise<{ step: ReviewStep } | { job: ReviewJob }> => {
 		let known: { pull: ReviewedPull; others: string[] } | null = null;
 		let plan: Plan | null = null;
-		let diff: Diff | null = null;
+		let diff: ReviewDiff | null = null;
 		let earlier: Note[] = [];
 		let close = () => {};
 		try {
@@ -537,33 +580,24 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 				return { step: nothing };
 			}
 
-			const folder = makeFolder(process.env);
-			close = () => {
-				close = () => {};
-				if (!works(() => git("worktree", "remove", "--force", folder.head))) works(() => git("worktree", "prune"));
-				rmSync(folder.root, { recursive: true, force: true });
-			};
-			git("worktree", "add", "--quiet", "--detach", folder.head, head);
-			const write = (path: string, data: unknown) => writeFileSync(join(folder.input, path), typeof data === "string" ? data : `${JSON.stringify(data, null, 2)}\n`);
-			write("diff.patch", diff.text);
-			write("files.txt", diff.files.map((f) => `${f}\n`).join(""));
-			write("pull.md", `# ${pull.title}\n\n${pull.html_url}\n\n${pull.body ?? ""}\n`);
 			const { [name]: _, ...reports } = state.outputs ?? {};
-			write("request.json", { request: state.request, ...(state.earlier && { earlier_task: state.earlier }), replies: (state.thread ?? []).filter((t) => t.from === "requester").map((t) => t.text), reports });
-			if (ctx.current && "issue" in ctx.current) write("issue.json", ctx.current.issue);
 			const trusted = pull.base.repo.default_branch === pull.base.ref ? base : fetchCommit(git, `refs/heads/${pull.base.repo.default_branch}`);
-			const rules = RULE_FILES.filter((f) => works(() => git("cat-file", "-e", `${trusted}:${f}`)));
-			for (const f of rules) write(`rules/${f}`, git("show", `${trusted}:${f}`));
-			if (open.length) {
-				write("open-bugs.json", open);
-				write("fixes.json", [...answers.values()]);
-			}
-			const gitConfig = join(folder.root, "gitconfig");
-			writeFileSync(gitConfig, "");
-			const hooks = writeHooks(folder.root, def.hooks);
-			const brief: ReviewBrief = { folder, repo, pr: pull.html_url, base: diff.base, head, full: diff.full, openBugs: open.length, rules };
-			const agents = join(folder.root, "agents.json");
-			writeFileSync(agents, JSON.stringify(reviewAgents(brief, def), null, 2));
+			const prepared = prepareReview({
+				name,
+				def,
+				repo,
+				git,
+				pull,
+				head,
+				diff,
+				request: { request: state.request, ...(state.earlier && { earlier_task: state.earlier }), replies: (state.thread ?? []).filter((t) => t.from === "requester").map((t) => t.text), reports },
+				...(ctx.current && "issue" in ctx.current && { issue: ctx.current.issue }),
+				rules: rulesAt(git, trusted),
+				open,
+				answers,
+			});
+			close = prepared.close;
+			const { folder } = prepared;
 
 			const now = plan;
 			const covered = diff;
@@ -597,9 +631,9 @@ export function createReviewer(ctx: ReviewContext): Reviewer {
 			};
 			return {
 				job: {
-					prompt: reviewPrompt(name, brief, def),
+					prompt: prepared.prompt,
 					worker: def.worker,
-					options: { cwd: folder.work, env: (env) => reviewEnv(env, { hooks, gitConfig }), agents, hookSettings: join(hooks, "settings.json"), hideTokens },
+					options: prepared.options,
 					finish,
 					close: () => close(),
 				},

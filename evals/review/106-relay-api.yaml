@@ -1,0 +1,135 @@
+# A pull request with known bugs, for the incident eval (.factory/runner/eval.ts).
+# The review sees everything above `bugs`; only the judge sees the rest.
+pull: https://github.com/Jopgood/feanor/pull/106
+base: 48312bc74af07ec35c671462bf8abe1ec732b80d
+head: 6b21ac7442592ae03db32987f22984465322d082
+title: JOP-97 Add the relay API and the relay-url workflow input
+description: |
+  Step 1 of 3 of the approved spec [`specs/add-a-project.md`](https://github.com/Jopgood/feanor/blob/spec/add-a-project/specs/add-a-project.md) (#104). This step adds the relay side of **Add a project** and the `relay-url` workflow input. There's no console UI yet (that's step 2), and `/setup` works as before.
+
+  Part of JOP-64. Closes #105
+
+  ## What changed
+
+  **New `/api/projects/*` routes** ([`projects.ts`](.factory/relay/src/projects.ts)), called from `api.ts` after the console session check:
+  - `canManage`: the user must reach the repository's installation (`GET /user/installations` with their own token) and be an **admin** of the repository. Otherwise the route returns 404. The answer is cached per user and repository for 60 s, like `visibleRepos`.
+  - `GET /api/projects` lists the user's installations and their repositories, with `linked`, `admin` and `installationId`.
+  - `GET /api/projects/:o/:r` returns every step's state: permission gaps, links (plus a count of links in other Linear workspaces), the setup files and the setup pull request, and the secret. A step that fails returns `{error}` and the other steps still load.
+  - `PUT …/link` `{team, project?, confirm?}` upserts a link in the session's Linear workspace. Moving a team or project that already links to another repository needs `confirm: true`; without it the route returns 409 with `linkedTo`. `DELETE …/link` removes only the session workspace's links.
+  - `POST …/setup-pr` opens the setup pull request with the request's origin as `relay-url`. `POST …/setup-pr/merge` `{number}` merges it.
+  - `GET …/secret-key` returns `{key, key_id}`. `PUT …/secret` `{name, encrypted_value, key_id}` forwards exactly `{encrypted_value, key_id}` to GitHub.
+    - The body schema is strict (`z.strictObject`, unlike the other schemas): the two names only, base64, and at least 48 bytes once decoded. A body carrying a plain value is refused.
+    - The route stores nothing and logs neither the value nor the body.
+  - `GET /api/linear/teams` returns the session workspace's teams and projects.
+  - Every write checks `Origin`, on top of `SameSite=Lax`.
+
+  **Setup pull request** ([`setup-pr.ts`](.factory/relay/src/setup-pr.ts)):
+  - `openTemplatePr`, `pointAt` and `SETUP_FILES` moved here from `setup.ts`. `openTemplatePr` now takes `relayUrl` and returns `{url, number}`.
+  - New `setupPrState`: which setup files exist (an existing file is returned read-only, beside the template's version), and the newest open `feanor/setup-*` pull request with its files and contents.
+  - New `mergeBlockers`, which turns `mergeable_state` and `GET /rules/branches/{default}` into readable blockers.
+  - New `mergeSetupPr`. It only merges `feanor/setup-*` branches and refuses while anything blocks the merge. It merges at the head SHA it checked, with squash, else merge, else rebase. A 405 or 409 from GitHub becomes a 409 with GitHub's message.
+
+  **Permissions** ([`github-app.ts`](.factory/relay/src/github-app.ts), [`types/permissions.ts`](.factory/relay/src/types/permissions.ts)): `installationInfo` reads `GET /app/installations/{id}` with the App JWT. `permissionGaps` compares the result with the required permissions and events, and reports Secrets separately as optional, with read and write.
+
+  **Install and sign-in**: `handleGithubInstall`, `handleSignin` and `safeNext` moved unchanged to [`github-install.ts`](.factory/relay/src/github-install.ts). They still return to `/setup`; step 3 points them at `/#/add`.
+
+  **Connect Linear** ([`console-auth.ts`](.factory/relay/src/console-auth.ts)):
+  - `/console/auth/linear` and its callback run a Linear user OAuth (`actor=user`, `read`).
+  - The callback reads `organization.id` and requires that workspace to be in `workspaces`. Otherwise it offers **Add to Linear**.
+  - It then stores the workspace in the console cookie: `ConsoleSession` gains an optional `org`. The user's Linear token is used once and not kept.
+  - The Linear app's install callback also sets `org` on the console cookie when there's a console session.
+
+  **Workflow input**:
+  - `factory.yml` declares `on.workflow_call.inputs.relay-url` (optional string) and sets `FEANOR_RELAY_URL: ${{ vars.FEANOR_RELAY_URL || inputs.relay-url }}`.
+  - `factory-caller.yml` carries a commented `with: relay-url:` placeholder. `openTemplatePr` uncomments it and writes the origin only when it is given a relay URL.
+
+  ## Decisions and assumptions
+  - **`/setup` doesn't write `relay-url`.** Callers pin `@v1`, and `v1` doesn't have the input until the tag moves. A caller that passed it would fail with "input not defined". So `/setup/template` keeps the caller as is, and only the new console route writes the line. **Move `v1` to a release that includes this change before step 2 ships the console flow.**
+  - **Linked status.** "Linked" in the repository list means linked from any Linear workspace.
+  - **Merge blockers.** When `mergeable_state` is `clean`, `unstable` or `has_hooks`, nothing blocks the merge, whatever the rules say. A `blocked` state with no matching rule shows a generic "A branch rule or protection blocks the merge."
+  - **Admin check.** `canManage` uses the `installations` table (kept up to date by the webhook) to find the repository's installation.
+  - **Shared test fake.** The shared fake in `testing.ts` is `fakeAuth`. Each test file keeps its own GitHub router.
+
+  ## Validation
+  - [x] `canManage`: 404 without installation access, 404 without admin (reads and writes), allowed with both, cached per user (`projects.test.ts`).
+  - [x] Permission gaps: missing Issues write is reported, missing Secrets is optional, and a missing Pull request review event is reported (`github-install.test.ts`, plus an end-to-end state test in `projects.test.ts`).
+  - [x] Link: the upsert, a move without `confirm` returns 409 naming `o/other`, and a move with `confirm` works. Unlink deletes only the session workspace's rows.
+  - [x] Setup pull request (`setup-pr.test.ts`):
+    - files are added only when missing;
+    - the caller's `relay-url` is filled in;
+    - existing files are returned read-only with the template beside them;
+    - `mergeable_state` and branch rules map to blockers;
+    - a 405 merge response becomes a step error, both in the function and through the route.
+  - [x] Secret routes:
+    - only the two names are allowed;
+    - a value that isn't base64 or is under 48 bytes returns 400, and so do extra fields;
+    - the forwarded body equals `{encrypted_value, key_id}`;
+    - D1 is unchanged before and after;
+    - spies on `console.log` and `console.error` never see the value or `encrypted_value`, including on a GitHub 422 and on a 400.
+  - [x] Connect Linear: a read-only user authorization, the state check, the session gets `org`, and a workspace without Feanor gets **Add to Linear** with no cookie change (`console-auth.test.ts`).
+  - [x] Workflow: `actionlint` 1.7.12 reports nothing new on `factory.yml`: the same 9 findings before and after, all on lines this change doesn't touch.
+    - A local caller that passes `with: relay-url` lints clean.
+    - A misspelt `relay-urll` is reported as "input is not defined".
+    - Reviewed expression: `vars.FEANOR_RELAY_URL || inputs.relay-url`. An unset variable is `''` (falsy), so the input is used; a set variable wins.
+  - [x] Checks in `AGENTS.md`: no explicit `any`, runner typecheck and tests (68 pass), relay typecheck and tests (194 pass), console build and tests (19 pass).
+
+  ## Visual proof
+  Nothing a user can see changes in this step. It adds JSON API routes and a workflow input. The console UI for them is step 2, which carries the screenshots. `/setup` renders as before; its existing tests still pass.
+
+  ## Impact
+  **Verdict: large ⚠️**
+
+  The new routes touch sensitive areas:
+  - the console session cookie (a new optional `org`);
+  - a new OAuth flow (Connect Linear);
+  - repository admin checks;
+  - merging pull requests and setting an Actions secret with the App's token.
+
+  Each route on a repository is gated on installation access plus admin. A write from another origin is refused. Merges are limited to `feanor/setup-*` branches with no blockers. The secret body is strict and is never logged or stored.
+
+  Existing behavior is unchanged: `/setup`, the install and sign-in callbacks, `/api/repos`, and repositories that set the `FEANOR_RELAY_URL` variable (the variable still wins).
+
+  ## Rollback cost
+  **Verdict: low ✅**
+
+  No D1 migration, no data rewrite, and no tag move. The routes and the workflow input are additive, and a cookie without `org` still reads. A revert removes them cleanly. The only follow-up that is harder to undo is moving `v1`, and that's a separate, deliberate step.
+
+  **Merge risk: medium**
+
+  - **Alignment:** good ✅
+  - **Verification:** decent 👀. The relay tests cover every validation item with fakes. Nothing ran against real GitHub or Linear yet; the end-to-end check belongs to steps 2 and 3.
+    - Not verified live: the `allow_*_merge` fields with an installation token (when they're absent, the merge uses squash), and the shape of `GET /rules/branches` (when that read fails, the rules count as none).
+  - **Error detection:** decent 👀. Each step's failure is logged (`project …`, `merge …`, `setup pr …`) to Workers observability and returned as that step's `{error}`.
+
+  🤖 Generated with [Claude Code](https://claude.com/claude-code)
+request: |
+  JOP-97 Add the relay API and the relay-url workflow input
+
+  Tracking issue for Linear [JOP-97](https://linear.app/jopgood/issue/JOP-97/add-the-relay-api-and-the-relay-url-workflow-input), opened by Feanor.
+
+  Step 1 of 3 of JOP-64 (<issue id="5cebeaa1-557a-4fbe-b7fc-e53258145e46" label="JOP-64" href="https://linear.app/jopgood/issue/JOP-64/add-a-project-from-the-console" />).
+
+  The spec is approved: `specs/add-a-project.md`. Implement only this step, in its own pull request. It needs no new spec.
+
+  Ships the relay side of Add a project: `projects.ts` and the `/api/projects/*` routes, `setup-pr.ts` (setup pull request state and merge), `installationInfo` and the permissions check, the secret public-key and secret-set routes, Connect Linear, and the `relay-url` input in `factory.yml` and the caller template. `/setup` stays as it is. This is the first step, so it builds on nothing earlier.
+
+  Done when these hold:
+
+  * The relay tests (`projects.test.ts`, `setup-pr.test.ts`, `github-install.test.ts`, with the fakes in `testing.ts`) cover `canManage`: 404 without installation access, 404 without admin, allowed with both.
+  * They cover permission gaps: missing Issues write is reported, missing Secrets is optional, and a missing Pull request review event is reported.
+  * They cover link: the upsert, a move without `confirm` returning 409 that names the other repository, and a move with `confirm` working. Unlink deletes only the session org's rows.
+  * They cover the setup pull request: files are added only when missing, the caller's `relay-url` is filled in, existing files are returned read-only, `mergeable_state` and branch rules map to blockers, and a 405 merge response becomes a step error.
+  * They cover the secret routes: only allowed names, a 400 for a value that isn't base64 or is too short, the body forwarded to GitHub equals the request's `{encrypted_value, key_id}`, nothing is written to D1, and a spy on `console.log` and `console.error` never sees `encrypted_value` or the body.
+  * The workflow's `relay-url` reaches `FEANOR_RELAY_URL` when the variable is unset, and the variable wins when it is set. Check this with a scratch-repository run, or with `actionlint` plus a reviewed expression.
+  * The Checks in `AGENTS.md` pass.
+bugs:
+  - id: fetch-as-method
+    title: Every Add a project route fails in production with "Illegal invocation".
+    cause: "`handleApi` puts the global `fetch` in an object (`{ fetch: fetchImpl, … }`) and `projects.ts` calls it as `deps.fetch(…)`. Workers' `fetch` throws when it is called as a method of another object, so its `this` is wrong. Node's `fetch` doesn't, so the tests pass."
+    fix: 4ab5caaa9edf689463c03f5a6e41381fa3bc8cb0
+    fixed_in: https://github.com/Jopgood/feanor/pull/133
+  - id: unlisted-event
+    title: Add a project shows a missing-permission warning that no setting can clear.
+    cause: The permissions check requires the installation to list the `installation_repositories` webhook event. GitHub sends that event to every App without a subscription and never lists it in an installation's `events`, so the check reports it as missing for every repository.
+    fix: 9df9f3080f11499afb3384a0b1a9ca8aebb51002
+    fixed_in: https://github.com/Jopgood/feanor/pull/139

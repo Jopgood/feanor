@@ -1,0 +1,75 @@
+# A pull request with known bugs, for the incident eval (.factory/runner/eval.ts).
+# The review sees everything above `bugs`; only the judge sees the rest.
+pull: https://github.com/Jopgood/feanor/pull/79
+base: 17a5416a55338aeb17358cde695d6a279f2f6001
+head: f6b50d9b538ec3c22b1696210b27c5e8f84fb693
+title: JOP-70 Make the factory a reusable workflow with a self-call
+description: |
+  Closes #76
+
+  Part of JOP-58. Step 2 of 3 of `specs/reusable-factory.md`: the reusable workflow, the self-call, and the release docs.
+
+  ## What changed
+  - `.github/workflows/factory.yml` is now `on: workflow_call` with the `stop` and `run` jobs. A first "Locate Feanor" step takes the repository from `job.workflow_repository` (falling back to `owner/repo` parsed from `github.job_workflow_ref`) and the commit from `job.workflow_sha` (fallback `github.job_workflow_sha`). Both jobs then check that repository out (sparse: `.factory` without `relay/`) into `.feanor/`. No repository name is written in the workflow, so a fork calling its own `@v1` runs its own code, add `.feanor/` to `.git/info/exclude`, and run the runner from `.feanor/.factory/runner/`. The second checkout is skipped when that repository equals `github.repository`, where `FEANOR_DIR` is `.`.
+  - `concurrency` is per job with the same groups as before. The `run` job keeps its `if` pre-filter.
+  - `.factory/templates/factory-caller.yml`: the caller for other repositories (`@v1`, `secrets: inherit`, no `types:` on `repository_dispatch`, plus `workflow_dispatch`).
+  - `.github/workflows/factory-self.yml`: Feanor's own caller, using `./.github/workflows/factory.yml`.
+  - `workflow.test.mjs` rewritten for the new shape.
+  - README: layout, versions, overrides, upgrading and releasing.
+
+  ## Checks
+  Run locally: runner tests (44 pass), relay tests (101 pass), console build and tests (11 pass).
+
+  ## Live confirmation
+  The Locate step logs `Feanor: <repo> at <sha>`, and the checkout step shows the same repository and ref. The first live run of `factory-self.yml` (after merge) should show `Jopgood/feanor` with the called commit and no second checkout; I'll post the result here. A fork run would show the fork's name.
+
+  ## Not done yet (needs this merged)
+  - The `v1.0.0` release and the `v1` tag are cut from `main`, so they follow the merge.
+  - The live checks (a task through the hosted relay from `factory-self.yml`, and two events on one issue queuing) need the workflow on the default branch. The results will be posted here.
+
+  ## Visual proof
+  No UI change. The proof is the live run of `factory-self.yml`, which is pending as above.
+
+  ## Merge risk
+  **Impact — Verdict: large ⚠️.** This replaces the workflow every factory run goes through, and the caller trigger moves to `factory-self.yml`. Until this merges, `factory.yml` is not directly triggerable, so after merge Feanor's own runs depend on `factory-self.yml` working. Nothing else calls it yet; other repositories keep their copies.
+
+  **Rollback cost — Verdict: low ✅.** Reverting the commit restores the old workflow. No data or external state changes. The `v1` tag, once cut, can be moved back.
+request: |
+  JOP-70 Make the factory a reusable workflow with a self-call and cut v1
+
+  Tracking issue for Linear [JOP-70](https://linear.app/jopgood/issue/JOP-70/make-the-factory-a-reusable-workflow-with-a-self-call-and-cut-v1), opened by Feanor.
+
+  Step 2 of 3 of JOP-58 (<issue id="168b5945-3d85-42a6-a6dd-226db8d90f45" label="JOP-58" href="https://linear.app/jopgood/issue/JOP-58/ship-the-factory-as-a-versioned-reusable-workflow-not-a-copy-in-each" />).
+
+  The spec is approved: `specs/reusable-factory.md`. Implement only this step, in its own pull request. It needs no new spec.
+
+  Ships the reusable workflow and the first release.
+
+  What to build:
+
+  * Convert `.github/workflows/factory.yml` to `on: workflow_call`, keeping the `stop` and `run` jobs. Both jobs gain a second `actions/checkout` of `Jopgood/feanor` (sparse: `.factory` minus `relay/`) at `job.workflow_sha` into `.feanor/`. The calling repository stays at the workspace root. `github.job_workflow_sha` is the fallback if `job.workflow_sha` is not usable in `ref`.
+  * Run the runner from `.feanor/.factory/runner/`. Keep the "Choose pnpm" step, now editing the checked-out runner's `package.json`, and install the runner's dependencies in `.feanor/`.
+  * Add `.feanor/` to `.git/info/exclude` so workers never commit it.
+  * Set `concurrency` per job with the same groups as today: one task per issue, and `console-stop` in its own group. Keep the `run` job's `if` pre-filter.
+  * Add the caller as a template (for example `.factory/templates/factory-caller.yml`). It has `issues: [labeled]`, `issue_comment: [created]`, `repository_dispatch` with no `types:` list, `workflow_dispatch`, `run-name`, `permissions` (`actions`, `contents`, `issues`, `pull-requests` write and `id-token: write`), and one job that uses `Jopgood/feanor/.github/workflows/factory.yml@v1` with `secrets: inherit`.
+  * Add Feanor's own caller, for example `.github/workflows/factory-self.yml`, calling `./.github/workflows/factory.yml`. When Feanor runs on itself, both roots are the same directory and the second checkout is skipped.
+  * Add `workflow.test.mjs` for the reusable workflow's shape (`workflow_call`, second checkout, concurrency groups).
+  * Document the layout, versions, overrides and releasing in the README. Releases get a fixed tag (`v1.2.0`) and release notes, and `v1` is moved by hand with `gh`. A rollback is moving `v1` back. A breaking change gets `v2`.
+  * Cut the first release and the `v1` tag.
+
+  Builds on step 1: the runner must already resolve files from two roots and merge the blueprint.
+
+  Done when (spec Validation):
+
+  * `workflow.test.mjs` passes and the AGENTS.md checks pass.
+  * A run of Feanor's own `factory-self.yml` completes a task through the hosted relay.
+  * Verify on a live run that two events on one issue queue and do not cancel each other. If job-level `concurrency` does not hold, move the `concurrency` block into the caller and update the spec and template accordingly.
+  * The README explains versions and releasing.
+
+  Read `specs/reusable-factory.md`, behaviors 1, 2, 6, 7, 8 and 11, plus its Assumptions, first.
+bugs:
+  - id: unquoted-run-name
+    title: Every run is named only "factory", so Stop cancels nothing and the console can't tie a run to its issue.
+    cause: "`run-name: factory #${{ … }}` is unquoted in the caller workflows (`factory-self.yml` and `factory-caller.yml`). YAML reads ` #` as the start of a comment, so the name is cut to `factory`. The relay finds a task's runs by parsing the issue number out of that name (`parseRunName`)."
+    fix: 9df9f3080f11499afb3384a0b1a9ca8aebb51002
+    fixed_in: https://github.com/Jopgood/feanor/pull/139

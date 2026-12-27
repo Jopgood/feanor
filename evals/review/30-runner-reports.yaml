@@ -1,0 +1,60 @@
+# A pull request with known bugs, for the incident eval (.factory/runner/eval.ts).
+# The review sees everything above `bugs`; only the judge sees the rest.
+pull: https://github.com/Jopgood/feanor/pull/30
+base: 5676074e5e6d4fec69dccb0bfe42873f51b4aacb
+head: 4f783258c354dd09345e3b7a9782316345cdf0e2
+title: JOP-41 Report runner output to the control plane with Actions OIDC
+description: |
+  Part of JOP-37. Closes JOP-41 (step 4 of 6 of `specs/feanor-app.md`); tracking issue #29.
+
+  ## What
+  - `factory.yml`: `permissions: id-token: write`, and `FEANOR_RELAY_URL` from the repo variable of the same name.
+  - `runner/report.mjs`: requests an Actions OIDC token (audience = relay origin) and posts to `/runner/*`.
+  - `run-stage.mjs`: with `FEANOR_RELAY_URL` set, a Linear task's stage output goes to the relay: `/runner/activity` for an agent session, `/runner/message` otherwise, and `/runner/state` at each stage start in a session. Unset, nothing changes.
+  - `relay/src/runner.js` (hosted mode only): verifies the RS256 token against GitHub's JWKS (issuer, audience = relay origin, exp/nbf), then finds the session by the token's `repository` plus the tracking issue and posts to it with that workspace's app token.
+
+  ## Visual proof
+  No user-visible UI. Covered by tests; I could not run a live Linear/GitHub round trip here, so "stage messages appear in the Linear agent session" is not yet checked live (Linear payload shapes are still unverified live, as noted in step 2).
+
+  ## Tests
+  `node --test .factory/runner/*.test.mjs` and `.factory/relay/src/*.test.js` pass. New relay tests: missing, junk, expired, wrong-audience, wrong-issuer, forged-signature and wrong-repository tokens rejected; a valid token posts to the right session (activity, state, message); `/runner` is 404 in single mode.
+
+  **Merge risk: medium**
+
+  **Impact:** medium 👀
+  A new authenticated route and a workflow permission (`id-token: write`, which lets any step in the job mint an OIDC token). The route only exists in hosted mode; single mode is unchanged. Auth code is sensitive: review `verifyOidc` in `.factory/relay/src/runner.js`.
+
+  **Rollback cost:** low ✅
+  Revert the PR; no schema change, nothing stored. Set `FEANOR_RELAY_URL` empty to fall back immediately.
+
+  Notes: the workspace token is picked from `links` by repo, else the only workspace (links are filled by step 5). The workflow's `repository_dispatch` types don't list `linear-agent` yet; not changed here.
+
+  🤖 Generated with [Claude Code](https://claude.com/claude-code)
+request: |
+  JOP-41 Report runner output to the control plane with Actions OIDC
+
+  Tracking issue for Linear [JOP-41](https://linear.app/jopgood/issue/JOP-41/report-runner-output-to-the-control-plane-with-actions-oidc), opened by Feanor.
+
+  Step 4 of 6 of [JOP-37](https://linear.app/jopgood/issue/JOP-37/using-when-notifying-factory-has-conflicts-in-linear) ([https://linear.app/jopgood/issue/JOP-37/using-when-notifying-factory-has-conflicts-in-linear](<https://linear.app/jopgood/issue/JOP-37/using-when-notifying-factory-has-conflicts-in-linear>)).
+
+  The spec is approved: `specs/feanor-app.md`. Implement only this step, in its own pull request. It needs no new spec.
+
+  Lets the runner report back without a Linear key in the repository. Builds on step 2's agent sessions and step 3's installations.
+
+  **Ships**
+
+  * The factory workflow gains `permissions: id-token: write`.
+  * When `FEANOR_RELAY_URL` is set, `run-stage.mjs` posts each stage's `message`, activity and state to the control plane's `POST /runner/*` routes (`message`, `activity`, `state`), authenticated with the GitHub Actions OIDC token. With it unset (single mode), the runner posts to Linear directly as today.
+  * The control plane verifies the token against GitHub's JWKS (`https://token.actions.githubusercontent.com`), maps it to a linked repository, and posts to that issue's agent session (`sessions`).
+
+  **Done when**
+
+  * The relay tests cover `/runner/*`: missing, expired and wrong-repository tokens are rejected, and a valid token posts to the right session.
+  * On a test repository with no Linear key, a run's stage messages appear in its Linear agent session.
+  * Single-tenant mode (`FEANOR_MODE=single`, no `FEANOR_RELAY_URL`) behaves exactly as before.
+bugs:
+  - id: report-not-retried
+    title: A stage's report to the relay is lost when the request fails on the network.
+    cause: "`report.mjs` sends the OIDC token request and the post to the relay once each. A request that throws, such as on a connection that went stale during a long stage, is never tried again, so what it reported is lost."
+    fix: f64e07b8b0872eee058112e0942b6c67e62fb123
+    fixed_in: https://github.com/Jopgood/feanor/pull/138

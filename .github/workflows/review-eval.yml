@@ -1,0 +1,75 @@
+# The incident eval (specs/review-measures.md): replays the review stage over past pull requests with
+# known bugs. Started by hand only, since each run costs money. It posts, pushes and stores nothing:
+# the report is an artifact, and its tables are in the job's summary.
+name: review-eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: The blueprint preset to review with.
+        type: choice
+        options: [pipeline, bare]
+        default: pipeline
+      case:
+        description: One case's id (a file name in evals/review, without .yaml). Empty runs them all.
+        type: string
+        default: ""
+      set:
+        description: One setting to change, such as review.quorum=3.
+        type: string
+        default: ""
+      budget:
+        description: The most the whole eval may cost, in dollars.
+        type: string
+        default: "50"
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      # Every commit: the cases are old ones. No credentials stay on disk, where a review could read them.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: .factory/runner/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: pnpm install --dir .factory/runner --ignore-workspace --no-lockfile --prod --silent
+      - run: npm install -g @anthropic-ai/claude-code
+      - name: Run the eval
+        env:
+          # Only git reads it, to fetch the cases' commits; no `claude` run gets it.
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PRESET: ${{ inputs.preset }}
+          CASE: ${{ inputs.case }}
+          SET: ${{ inputs.set }}
+          BUDGET: ${{ inputs.budget }}
+        # The inputs are only ever arguments, never part of the script.
+        run: |
+          git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          args=(--preset "$PRESET" --budget "$BUDGET" --out "$RUNNER_TEMP/review-eval")
+          if [ -n "$CASE" ]; then args+=(--case "$CASE"); fi
+          if [ -n "$SET" ]; then args+=(--set "$SET"); fi
+          exec node .factory/runner/eval.ts "${args[@]}"
+      # Also after a failure or a cancel: the report is written after every case.
+      - name: Show the report
+        if: always()
+        run: if [ -f "$RUNNER_TEMP/review-eval/report.md" ]; then cat "$RUNNER_TEMP/review-eval/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: review-eval-${{ github.run_id }}
+          path: ${{ runner.temp }}/review-eval
+          if-no-files-found: ignore
+          retention-days: 90

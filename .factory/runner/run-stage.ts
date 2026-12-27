@@ -233,7 +233,8 @@ export function loadBlueprint(mine: Blueprint | undefined, resolve: (path: strin
 	return mergeBlueprint(preset, mine);
 }
 
-export function loadFactory(repo: string = repoDir, defaults: string = defaultsDir): Definition {
+/** The factory definition from both roots. `change` edits the repository's blueprint before it is merged over its preset (the eval's `--preset` and `--set`). */
+export function loadFactory(repo: string = repoDir, defaults: string = defaultsDir, change: (mine: Blueprint) => Blueprint = (mine) => mine): Definition {
 	const resolve = makeResolver(repo, defaults);
 	if (!existsSync(join(repo, "factory.yaml")))
 		throw new Error(
@@ -244,7 +245,7 @@ export function loadFactory(repo: string = repoDir, defaults: string = defaultsD
 		return parse(FactoryFile, parseYaml(readFileSync(path, "utf8")) ?? {}, path);
 	};
 	const merged = mergeFactory(yamlFile(defaults), yamlFile(repo));
-	const factory = { ...merged, blueprint: loadBlueprint(merged.blueprint, resolve) };
+	const factory = { ...merged, blueprint: loadBlueprint(change(merged.blueprint ?? {}), resolve) };
 	const read = (p: string) => {
 		const path = resolve(p);
 		return parseFrontmatter(readFileSync(path, "utf8"), `${path} frontmatter`);

@@ -260,6 +260,21 @@ When your review starts a run, its summary and line comments are recorded too, w
 
 **The Reviews page** of a repository in the console shows how the reviews of its merged pull requests turned out, for each preset, over 30 days, 90 days or all time: how many confirmed bugs were fixed, wrong, didn't matter or were left open, how many rounds it took to pass, and how many pull requests were reverted or not fully reviewed. Nits and pre-existing problems are in a table of their own. A pull request counts for the preset of its first review, and a merge or a revert can take an hour to show.
 
+**Testing a change to the review.** The incident eval replays the review over past pull requests with known bugs (`evals/review/<id>.yaml`) and reports how many it catches:
+
+```bash
+node .factory/runner/eval.ts --preset pipeline
+```
+
+Run it in a full clone, with `claude` installed and signed in. It reads lenses, prompts and presets from your working tree, and costs at most $50 (`--budget` changes that). You can also start the `review-eval` workflow by hand in Actions; nothing starts it on its own.
+
+- **One change at a time:** `--set review.quorum=3` changes one setting, and `--rules <folder>` uses other rule files. `--compare <report>` shows the difference from an earlier run, and `--case <id>` runs one case. `--help` lists the rest.
+- **What the review sees:** a clone that ends at the case's head commit, with `AGENTS.md` and `REVIEW.md` as they were at its base. Nothing is posted, pushed or stored. This is not a sandbox: your checkout, which has the fixes, is on the same machine, so the report flags a run that named its folder. The pull requests are also public, and a run could look one up.
+- **What counts:** a separate judge run, which alone sees the fixes, matches findings to the known bugs. Only a confirmed bug with the same root cause is a catch. One that was voted down, or confirmed as less than a bug, is a near miss.
+- **If you disagree with the judge,** edit `verdicts.json` in the report folder and run `--rescore <report>`. It costs nothing.
+
+There are only a few cases, so one extra catch is a hint: repeat the run before you keep a change.
+
 ### Run traces
 
 Every stage run that starts `claude` leaves a trace: what it did, turn by turn. The runner uploads it to the relay after the stage's message is posted, in two parts.
